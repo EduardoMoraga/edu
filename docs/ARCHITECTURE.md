@@ -138,16 +138,17 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | reflect | service | adapters, brain, context, core, engine, platform, skills |
 | workspace | service | adapters, brain, core, engine, platform |
 | setup | service | adapters, brain, core, detach, platform, reflect, update, vault, workspace |
-| orchestrator | service | brain, context, core, engine, evidence, platform, reflect, workspace |
+| route | service | brain |
+| orchestrator | service | brain, context, core, engine, evidence, platform, reflect, route, workspace |
 | crew | service | brain, context, core, engine, orchestrator, platform, workspace |
 | chat | service | brain, context, core, engine |
 | eval | service | brain, context |
 | bench | service | brain, core |
 | experiment | service | platform, skills |
 | connect | service | platform |
-| mcp | delivery | brain, context, core, crew, platform, presence, reflect, release |
+| mcp | delivery | brain, context, core, crew, platform, presence, reflect, release, route |
 | tui | delivery | core, crew, identity |
-| cli | delivery | adapters, bench, brain, chat, connect, context, core, crew, detach, doctor, engine, eval, evidence, experiment, identity, mcp, orchestrator, platform, presence, profile, reflect, release, setup, tui, update, vault, workspace |
+| cli | delivery | adapters, bench, brain, chat, connect, context, core, crew, detach, doctor, engine, eval, evidence, experiment, identity, mcp, orchestrator, platform, presence, profile, reflect, release, route, setup, tui, update, vault, workspace |
 | index | delivery | cli, core |
 <!-- /generated:dependencies -->
 
@@ -175,6 +176,7 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | `src/reflect/` | service | Self-improvement: reflection, consolidation, dreams, skill proposals, auto-maintain |
 | `src/workspace/` | service | Workspaces: init, config, create, scaffold, ingest and readers |
 | `src/setup/` | service | Native plugin setup, upgrade and uninstall for every host |
+| `src/route/` | service | Routes a task to the best playbook or skill from its triggers and description, with no model call |
 | `src/orchestrator/` | service | Plan, approve, build, verify, review and learn for one goal |
 | `src/crew/` | service | Crew jobs: headless and pane workers, status, approvals, cancel |
 | `src/chat/` | service | One chat turn with brain context |
@@ -221,6 +223,13 @@ Single sources worth knowing:
 - **A run.** `edu run` and detached orchestrations go through `orchestrator/session.ts`: brief → plan
   (lead, read-only) → spec approval → build → deterministic checks → review (read-only, another vendor
   when available) → learn. Every step emits `EduEvent`s to `runs/<runId>.jsonl` and an episode package.
+- **Routing.** `src/route/` scores a task against every playbook and skill with no model call. A quoted
+  phrase after `Triggers:` in a description adds 3 when the task contains it, and each task term the
+  description also uses adds 1 (case, accents and light inflection ignored). A route needs 2 to count; the
+  best playbook and the best skill are the picks, and a project entry shadows a global one, which shadows a
+  bundled one. `edu route "<task>"` and `edu_route` show the picks and the terms that matched. A run with
+  no playbook named (`--playbook`, or a `playbook` in `config.json` other than `default`) takes the top
+  playbook pick, else `default`, and the spec's `Playbook:` line records why.
 - **The crew.** `edu crew dispatch` and `edu_crew_dispatch` create a job under `crew/`. A headless job
   runs as a detached `edu crew worker`; a pane job runs visibly in a herdr pane. Jobs end as `done`,
   `failed` or `cancelled`; `awaiting-approval` waits for a decision.
@@ -254,6 +263,7 @@ tools. **Access** follows each tool's annotations: a crew worker can call only `
 | `edu_crew_result` | full | read-only | Wait for and read a job result (`waitSeconds` up to 600) |
 | `edu_crew_artifact` | full | read-only | Page a job's sanitized output or summary |
 | `edu_crew_cancel` | full | destructive | Stop a job's process tree or pane and mark it cancelled |
+| `edu_route` | full | read-only | Which playbook and skill fit a task, and why; no model runs |
 | `edu_orchestrate` | full | destructive | Start a detached orchestration with a visible spec |
 | `edu_crew_approve` | full | destructive | Decide the gate a job waits on; needs its `requestId`, recorded as `host-llm` |
 | `edu_crew_review` | full | destructive | Read-only review by a different available CLI |
@@ -279,6 +289,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu capabilities` | Describe this version, its limits and restart needs (alias `whats-new`) |
 | **Work** | |
 | `edu run` | Run a goal: plan, approve, build, verify, review, learn |
+| `edu route` | Show which playbook and skill fit a task, and why (no model runs) |
 | `edu ui` | Open the live view, or replay a recorded run |
 | `edu demo` | Watch a scripted crew in the live view (no LLM) |
 | `edu deck` | Show the brain, the latest spec and crew jobs (`--json` feeds the Edu Deck) |

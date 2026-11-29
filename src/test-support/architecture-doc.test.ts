@@ -63,7 +63,7 @@ describe('docs/ARCHITECTURE.md', () => {
     const documented = rows(section('MCP tools'), /^`edu_[a-z_]+`$/).map(([name, profiles, mode]) => ({ name: name!.slice(1, -1), profiles, access: mode }));
     const memoryNames = new Set(memory.map(tool => tool.name));
     expect(documented).toEqual(full.map(tool => ({ name: tool.name, profiles: memoryNames.has(tool.name) ? 'full, memory' : 'full', access: access(tool) })));
-    expect(full).toHaveLength(20);
+    expect(full).toHaveLength(21);
   });
 
   it('lists exactly the top-level CLI commands', () => {

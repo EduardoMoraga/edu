@@ -22,14 +22,16 @@ const FrontmatterSchema = z.object({
 export interface Playbook extends z.infer<typeof FrontmatterSchema> { body: string; path: string }
 export interface PlaybookLocations { globalRoot?: string; templatesDir?: string }
 
-/** Loads the project method before the personal method and bundled default. */
+/** The global and bundled folders a playbook is looked up in; the project folder is the caller's own. */
+export function resolveLocations(locations: PlaybookLocations = {}): Required<PlaybookLocations> {
+  return { globalRoot: locations.globalRoot ?? join(homedir(), '.edu'), templatesDir: locations.templatesDir ?? packageTemplatesDir() };
+}
+
+/** Loads the project method before the personal method and the bundled one of the same name. */
 export async function loadPlaybook(name: string, projectRoot: string, locations: PlaybookLocations = {}): Promise<Playbook> {
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name)) throw new Error(`Invalid playbook name '${name}'.`);
-  const paths = [
-    join(projectRoot, 'playbooks', `${name}.md`),
-    join(locations.globalRoot ?? join(homedir(), '.edu'), 'playbooks', `${name}.md`),
-    join(locations.templatesDir ?? packageTemplatesDir(), 'playbooks', 'default.md'),
-  ];
+  const { globalRoot, templatesDir } = resolveLocations(locations);
+  const paths = [join(projectRoot, 'playbooks', `${name}.md`), join(globalRoot, 'playbooks', `${name}.md`), join(templatesDir, 'playbooks', `${name}.md`)];
   for (const path of paths) {
     let markdown: string;
     try { markdown = await readFile(path, 'utf8'); }
@@ -37,7 +39,7 @@ export async function loadPlaybook(name: string, projectRoot: string, locations:
     const document = parseFrontmatter(markdown);
     if (!document) throw new Error(`Playbook '${path}' must begin with YAML frontmatter.`);
     const meta = FrontmatterSchema.parse(document.meta);
-    if (path !== paths[2] && meta.name !== name) throw new Error(`Playbook '${path}' declares name '${meta.name}', expected '${name}'.`);
+    if (meta.name !== name) throw new Error(`Playbook '${path}' declares name '${meta.name}', expected '${name}'.`);
     return { ...meta, body: document.body, path };
   }
   if (name !== 'default') throw new Error(`Playbook '${name}' not found in project, global, or bundled templates.`);

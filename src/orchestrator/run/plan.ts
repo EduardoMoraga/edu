@@ -35,7 +35,7 @@ export async function planPhase(run: RunState, playbook: Playbook): Promise<Plan
   // Every step's CLI is settled before anyone approves: a read-only step that no installed CLI can keep read-only
   // stops the run here, not after the spec was approved.
   const cliOf = new Map(plan.steps.map(step => [step.role, stepCli(run, step.role)]));
-  const spec = await writeSpec(dirname(deps.runsDir), goal, playbook.name, run.harnessLevel, plan, run.config, deps.available, deps.now?.() ?? new Date(), runId, role => cliOf.get(role) ?? stepCli(run, role));
+  const spec = await writeSpec(dirname(deps.runsDir), goal, run.playbookRoute ? `${playbook.name} (${run.playbookRoute})` : playbook.name, run.harnessLevel, plan, run.config, deps.available, deps.now?.() ?? new Date(), runId, role => cliOf.get(role) ?? stepCli(run, role));
   await emit(run, { type: 'spec.ready', path: spec.path, requirements: run.requirements, checks: plan.checks, steps: plan.steps.map(step => ({ id: step.id, role: step.role, cli: cliOf.get(step.role)!, task: step.task })), at: at(run) });
   return { plan, spec };
 }

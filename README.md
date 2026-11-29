@@ -224,13 +224,17 @@ Give Edu a goal and it directs the team with **your** method, not a generic one.
 1. **Playbook.** The lead plans with `.edu/playbooks/default.md` — spec first, observable
    requirements with deterministic checks, delegation by role, claim bands, learning at the
    close. Edit it to encode how you work. `quick` (small chores, no approval) and `research`
-   (read-only, no builder) ship alongside; pick one with `--playbook <name>`.
+   (read-only, no builder) ship alongside; pick one with `--playbook <name>`. Without it, Edu
+   scores the goal against each playbook's description and takes the best match, else `default`;
+   the spec's `Playbook:` line says why. `edu route "<goal>"` previews that choice, and the best
+   matching skill, with no model call. A `playbook` other than `default` in `config.json` turns it off.
 2. **Spec → approve.** Edu writes `.edu/specs/<date>-<slug>.md` with requirements (`R1`…) and
    the checks it will run. Nothing is built until you approve it.
 3. **Verified outcome.** Builders work, Edu runs the checks itself, a reviewer from another
    vendor looks at the result. "Done" means the checks passed — not that the model said so.
 
 ```bash
+edu route "fix a typo in the readme"                  # which playbook and skill fit, and why
 edu run "add a --json flag to the status command"   # from a terminal
 edu run "add a --json flag" --playbook default --yes  # approve the spec and steps automatically
 edu run "add a --json flag" --detach                  # continue as a watchable crew job
