@@ -8,19 +8,21 @@
 
 ## Tests
 
-Vitest runs three projects (`vitest.config.ts`):
+Vitest runs four projects (`vitest.config.ts`):
 
 | Project | What it holds |
 |---|---|
 | `unit` | Every `*.test.ts(x)` under `src/`, `test/`, `scripts/` and `templates/`, except the contracts. |
 | `contracts` | `src/adapters/pi-protocol.test.ts`: the real Pi loader, without a model or credentials. |
+| `journey` | `test/journey/`: the built `dist/cli.js` driven through the Edu Deck's parser (`deck-edu.ts`) in a sandbox, with no `claude` CLI and no network. Needs `npm run build` first. |
 | `perf` | The files with wall-clock budgets. Their behaviour also runs in `unit`; the budgets (`expectWithinBudget`) assert only here, with `EDU_PERF=1` and two retries. |
 
 | Script | Runs | Who runs it |
 |---|---|---|
 | `npm test` | `unit` and `contracts` | You, before every hand-off; CI on macOS and Windows |
 | `npm run test:perf` | `perf` | CI on Linux; you, when you touch a file listed in `PERF` |
-| `npm run test:all` | All three projects | You, before a release |
+| `npm run test:journey` | `journey` | CI on every OS right after the build; you, when you change `deck`, `crew approve` or `templates/claude-mod/deck-edu.ts` (build first) |
+| `npm run test:all` | All four projects (build first) | You, before a release |
 | `npm run test:coverage` | `unit` and `contracts` with v8 coverage and the ratchet | CI on Linux |
 | `npm run test:deck` | The Edu Deck engine tests with `claude plugin test` | You, when you change `templates/claude-mod/`; needs the `claude` CLI |
 | `npm run test:watch` | `unit` and `contracts` in watch mode | You |

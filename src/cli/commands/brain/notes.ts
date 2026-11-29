@@ -7,7 +7,7 @@ import type { ClaimBand, TransitiveKind } from '../../../core/contracts.js';
 import type { CliContext } from '../../context.js';
 import { t } from '../../i18n.js';
 import { action, printJson } from '../../kit.js';
-import { exists, openWorkspace } from '../../workspace.js';
+import { announcePresence, exists, openWorkspace } from '../../workspace.js';
 import { oneOf, writableWorkspace } from './shared.js';
 
 const KINDS: TransitiveKind[] = ['decision', 'hypothesis', 'commitment', 'lesson'];
@@ -65,6 +65,7 @@ export function registerBrainNotes(brain: Command, ctx: CliContext): void {
             ? (es ? 'No hay cerebro global inicializado — ejecuta: edu init --global' : 'No global brain found — run: edu init --global')
             : (es ? 'No hay cerebro de proyecto aquí — ejecuta: edu init' : 'No project brain here — run: edu init'));
         }
+        await announcePresence(ctx);
         const result = await ws.brain.resolve(reference ?? '');
         if (!result) throw new Error(t(g.lang, 'brain.readMissing', { reference: reference ?? '' }));
         if ('candidates' in result) throw new Error(`${t(g.lang, 'brain.readAmbiguous', { reference: reference ?? '', via: result.via, count: result.candidates.length })} ${result.candidates.map(note => note.meta.id).join(', ')}`);

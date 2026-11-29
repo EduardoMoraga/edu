@@ -400,6 +400,16 @@ started. Without that flag they stay.
 shows the hash; `expected_hash` refuses a stale update), every note records its host, agent and
 session, and secrets are redacted before writing.
 
+Several agents can work in one profile at once. Set `EDU_AGENT` to `claude`, `codex`, `pi`,
+`opencode`, `agy`, `cursor` or `grok-bot` (unset means `cli`, a person at a terminal). Each agent
+registers its presence, takes a turn before it writes the brain, and appends to its own journal,
+`0-index/journal/<host>-<agent>.md`, so machines never conflict in a journal.
+
+```bash
+edu presence                          # agents live in this profile (--json for scripts)
+edu presence touch                    # register or heartbeat the agent named by EDU_AGENT (hooks, copy-paste doors)
+```
+
 ## Evidence and metrics
 
 A change counts when it is verified, not when it looks right. Edu records context, tool,
