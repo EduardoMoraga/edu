@@ -198,6 +198,8 @@ export interface DeterministicCheck {
   command: string;
   expect: { exitCode?: number; stdoutIncludes?: string };
   timeoutMs: number;
+  /** The brain note this check enforces; `edu doctor` runs the check while it is accepted. */
+  correction?: string;
 }
 
 // ─── Engines (the CLIs Edu drives) ───────────────────────────────────────────

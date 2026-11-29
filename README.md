@@ -401,9 +401,16 @@ verification, attribution and intervention traces per episode, following
 
 ```bash
 edu checks run         # deterministic checks Edu runs itself
+edu checks add --correction <note-id> --cmd "<command>"   # a recorded lesson becomes a check that edu doctor runs
 edu metrics --by cli    # AVSR, human-intervention rate, verification autonomy
 edu bench               # memory: retrieval quality and context cost, in temporary brains
 ```
+
+A correction you recorded (`edu brain remember --kind lesson`) can guard itself. Register its command with
+`edu checks add --correction <note-id> --cmd "<command>"` and `edu doctor` runs it, showing ✓ or ✗ with the
+note's id and title. A failing one makes `edu doctor` exit non-zero. Doctor runs correction checks only after
+you review the set and run `edu checks accept` on your machine. Until then, and after any edit to
+`checks.json`, it runs nothing and says how many are waiting.
 
 ## Standalone
 
