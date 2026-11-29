@@ -74,7 +74,9 @@ A session has one profile, `personal` or `cheil`. The profile binds the Edu home
 
 A parsed profile cannot swap those bindings. `profile.json` in the home declares the profile. No `profile.json` means the implicit `personal` profile. The home is `EDU_HOME` when set, and otherwise `~/.edu` (`HOME`, then `USERPROFILE`). The brain is `<home>/brain`.
 
-`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` is refused for cheil until each profile has its own Windows task (`EduSync` is still one name).
+`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
+
+`edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 
 A host without the MCP server copies one door, not both. Personal and Grok Bot copy `templates/doors/personal/AGENTS.md`. The `cheil-vault-edu` environment copies `templates/doors/cheil/AGENTS.md`. Each door names `edu brief`, `edu recall` (`edu brain recall`) and `edu join --cloud` with that profile, and it keeps `EDU_HOME`. `npm run build:plugins` writes the same files under `plugins/doors/`. The guide is `docs/guides/without-mcp.md`.
 
@@ -121,7 +123,7 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | evidence | domain | brain, core, platform |
 | adapters | service | brain, core, platform, skills |
 | detach | service | adapters, platform |
-| doctor | service | adapters, core, detach, platform |
+| doctor | service | adapters, brain, core, detach, platform, profile |
 | release | service | platform |
 | vault | service | brain, core, platform, profile |
 | update | service | brain, platform, release |
@@ -157,7 +159,7 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | `src/evidence/` | domain | Episode packages, check registry, attribution and metrics |
 | `src/adapters/` | service | Per-host install plans: managed blocks, JSON/TOML merges, manifests, host files |
 | `src/detach/` | service | Removes other tools from host configs, with backups and undo |
-| `src/doctor/` | service | Health checks: CLI integration, native plugins, context weight |
+| `src/doctor/` | service | Health checks: CLI integration, native plugins, context weight, profile copies |
 | `src/release/` | service | Release capabilities of the running version |
 | `src/vault/` | service | Obsidian vault link and Git sync with conflict copies |
 | `src/update/` | service | Verified self-update and workspace migrations |
@@ -255,7 +257,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu install` | Connect Edu to coding CLIs through managed files (reversible) |
 | `edu uninstall` | Remove what `edu setup` and `edu install` added; the brain is kept |
 | `edu update` | Update to the latest verified GitHub release |
-| `edu doctor` | Check Node, coding CLIs, integrations, brains and the Obsidian link |
+| `edu doctor` | Check Node, coding CLIs, integrations, brains, profiles and the Obsidian link |
 | `edu detach` | Reversibly remove competing instructions, hooks, MCP servers and plugins |
 | `edu capabilities` | Describe this version, its limits and restart needs (alias `whats-new`) |
 | **Work** | |

@@ -18,7 +18,6 @@ export const PERSONAL_REMOTE = 'EduardoMoraga/edu-vault' as const;
 export const CHEIL_REMOTE = 'EduardoMCheil/cheil-vault' as const;
 
 const CHEIL_ROOT = 'c:\\cheil';
-/** Cheil's vault on the Windows machine. Join uses this as the default path. */
 export const CHEIL_VAULT_DIR = 'C:\\Cheil';
 
 export type ProfileErrorCode = 'invalid' | 'unreadable' | 'remote-mismatch' | 'cheil-root' | 'vault-root' | 'home-mismatch';
@@ -69,12 +68,9 @@ export interface SessionSource extends ProfileOptions {
 type Paths = typeof path.win32;
 export type ProfileId = Profile['id'];
 
-/** The profile a join attaches, before the vault path exists. The remote is the profile's, not the URL's. */
-export interface JoinBinding {
-  readonly id: ProfileId;
-  readonly home: string;
-  readonly remote: typeof PERSONAL_REMOTE | typeof CHEIL_REMOTE;
-}
+export type JoinBinding =
+  | { readonly id: 'personal'; readonly home: string; readonly remote: typeof PERSONAL_REMOTE }
+  | { readonly id: 'cheil'; readonly home: string; readonly remote: typeof CHEIL_REMOTE };
 
 const ProfileFileSchema = z.object({
   id: z.enum(['personal', 'cheil'], { error: 'must be personal or cheil' }),
@@ -97,21 +93,34 @@ function defaultRealpath(file: string): string | undefined {
 
 function invalidMessage(error: z.ZodError): string {
   return error.issues.slice(0, 3).map(issue => {
+    if (issue.code === 'unrecognized_keys') return `${issue.keys.join(', ')} is not a profile field`;
     const field = issue.path.length ? issue.path.join('.') : 'profile';
     return `${field} ${issue.message}`;
   }).join('; ');
 }
 
-/** True when `file` is `C:\Cheil` or a directory inside it. POSIX paths are never inside that root. */
+/** True when `file` is `C:\Cheil` or a directory inside it. A POSIX path is never inside that root. */
 function underCheil(file: string): boolean {
-  if (!/^[a-zA-Z]:[\\/]/.test(file)) return false;
+  const windowsAbsolute = /^[a-zA-Z]:[\\/]/.test(file) || /^[\\/]{2}[^\\/]/.test(file);
+  if (!windowsAbsolute) return false;
   const folded = path.win32.resolve(file).replace(/\//g, '\\').toLowerCase();
   const rel = path.win32.relative(CHEIL_ROOT, folded);
-  return rel === '' || (!path.win32.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..\\'));
+  const parent = `..${path.win32.sep}`;
+  return rel === '' || (!path.win32.isAbsolute(rel) && rel !== '..' && !rel.startsWith(parent));
+}
+
+/** A junction target, or undefined when the path is missing. A throw stays on the spelled path. */
+function linkedPath(file: string, realpath: (file: string) => string | undefined): string | undefined {
+  try {
+    const found = realpath(file);
+    return found || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function assertOutsideCheil(field: 'home' | 'brain' | 'vault', file: string, realpath: (file: string) => string | undefined): void {
-  const linked = realpath(file);
+  const linked = linkedPath(file, realpath);
   if (underCheil(file) || (linked !== undefined && underCheil(linked))) {
     throw new ProfileError('cheil-root', `personal profile ${field} must stay outside C:\\Cheil`);
   }
@@ -123,7 +132,7 @@ function canonicalRemote(raw: string): string | undefined {
   const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]*)/i.exec(text)?.[1];
   if (authority?.includes('@')) {
     const user = authority.slice(0, authority.lastIndexOf('@'));
-    if (user !== 'git') return undefined;
+    if (!(text.startsWith('ssh://') && user === 'git')) return undefined;
   }
   const stripped = text.endsWith('.git') ? text.slice(0, -4) : text;
   const ownerRepo = /^git@github\.com:(.+)$/.exec(stripped)?.[1]
@@ -138,6 +147,46 @@ function canonicalRemote(raw: string): string | undefined {
 
 function requiredRemote(id: ProfileId): typeof PERSONAL_REMOTE | typeof CHEIL_REMOTE {
   return id === 'personal' ? PERSONAL_REMOTE : CHEIL_REMOTE;
+}
+
+const OTHER_REMOTE: Record<ProfileId, typeof PERSONAL_REMOTE | typeof CHEIL_REMOTE> = {
+  personal: CHEIL_REMOTE,
+  cheil: PERSONAL_REMOTE,
+};
+
+/** Drops `user:token@` from an http(s) URL; `ssh://git@` stays, since `canonicalRemote` needs it. */
+function withoutUserInfo(raw: string): string {
+  return raw.trim().replace(/^(https?:\/\/)[^/\s@]+@/i, '$1');
+}
+
+export function remoteBelongsToOtherProfile(profile: Profile, remote: string): boolean {
+  const canonical = canonicalRemote(withoutUserInfo(remote));
+  return canonical !== undefined && canonical.toLowerCase() === OTHER_REMOTE[profile.id].toLowerCase();
+}
+
+function windowsPath(file: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(file) || file.startsWith('\\\\');
+}
+
+function containsPath(parent: string, child: string): boolean {
+  if (windowsPath(parent) !== windowsPath(child)) return false;
+  const paths = windowsPath(child) ? path.win32 : path.posix;
+  const fold = (value: string) => {
+    const resolved = paths.resolve(value);
+    return windowsPath(child) ? resolved.replace(/\//g, '\\').toLowerCase() : resolved;
+  };
+  const rel = paths.relative(fold(parent), fold(child));
+  return rel === '' || (!paths.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..\\') && !rel.startsWith('../'));
+}
+
+function windowsPathOutsideCheil(profile: Profile, resolved: string, vault: string | undefined): boolean {
+  if (underCheil(resolved) || containsPath(profile.home, resolved) || containsPath(profile.brain, resolved)) return false;
+  if (vault !== undefined && containsPath(vault, resolved)) return false;
+  return windowsPath(resolved);
+}
+
+export function pathBelongsToOtherProfile(profile: Profile, resolved: string, anchors: { vault?: string } = {}): boolean {
+  return profile.id === 'personal' ? underCheil(resolved) : windowsPathOutsideCheil(profile, resolved, anchors.vault);
 }
 
 function absolutePath(field: 'home' | 'brain', value: string, paths: Paths): string {
@@ -171,12 +220,14 @@ export function parseProfileId(value: string): ProfileId {
   throw new ProfileError('invalid', 'profile must be personal or cheil');
 }
 
-/** The session home joined as `id`. A personal home inside `C:\\Cheil` is refused. */
 export function joinBinding(id: ProfileId, home: string, options: ProfileOptions = {}): JoinBinding {
   const platform = options.platform ?? process.platform;
   const resolved = absolutePath('home', home, pathsFor(platform));
-  if (id === 'personal') assertOutsideCheil('home', resolved, options.realpath ?? defaultRealpath);
-  return { id, home: resolved, remote: requiredRemote(id) };
+  if (id === 'personal') {
+    assertOutsideCheil('home', resolved, options.realpath ?? defaultRealpath);
+    return { id, home: resolved, remote: PERSONAL_REMOTE };
+  }
+  return { id, home: resolved, remote: CHEIL_REMOTE };
 }
 
 export function sameProfileHome(left: string, right: string, platform: NodeJS.Platform = process.platform): boolean {
@@ -184,30 +235,21 @@ export function sameProfileHome(left: string, right: string, platform: NodeJS.Pl
   return sameHome(paths.resolve(left), paths.resolve(right), platform);
 }
 
-/** Refuses a GitHub remote that belongs to the other profile. A filesystem path has no GitHub identity. */
 export function assertProfileRemote(binding: JoinBinding, url: string): void {
-  const stripped = url.trim().replace(/^(https?:\/\/)[^/\s@]+@/i, '$1');
-  const canonical = canonicalRemote(stripped);
-  if (canonical === binding.remote) return;
-  if (canonical || /github\.com/i.test(url)) {
-    throw new ProfileError('remote-mismatch', `${binding.id} profile remote must be ${binding.remote}`);
-  }
+  const github = canonicalRemote(withoutUserInfo(url));
+  if (github === undefined && !/github\.com/i.test(url)) return;
+  if (github !== binding.remote) throw new ProfileError('remote-mismatch', `${binding.id} profile remote must be ${binding.remote}`);
 }
 
-/** Cheil on Windows clones into `C:\\Cheil` when the caller does not pass a path. */
 export function defaultVaultDir(binding: JoinBinding, platform: NodeJS.Platform): string | undefined {
   return binding.id === 'cheil' && platform === 'win32' ? CHEIL_VAULT_DIR : undefined;
 }
 
 function insideCheil(file: string, realpath: (file: string) => string | undefined): boolean {
-  const linked = realpath(file);
+  const linked = linkedPath(file, realpath);
   return underCheil(file) || (linked !== undefined && underCheil(linked));
 }
 
-/**
- * Where this profile may keep its vault. On Windows, cheil stays inside `C:\\Cheil` and personal stays outside.
- * Other platforms have no `C:\\Cheil` ceiling; the remote check still applies.
- */
 export function assertProfileVault(binding: JoinBinding, repo: string, brain: string, options: ProfileOptions = {}): void {
   const platform = options.platform ?? process.platform;
   if (platform !== 'win32') return;
@@ -222,7 +264,6 @@ export function assertProfileVault(binding: JoinBinding, repo: string, brain: st
   }
 }
 
-/** `profile.json` text for a binding that already passed `parseProfile`. */
 export function profileJson(profile: Profile, options: ProfileOptions = {}): string {
   const parsed = parseProfile(
     { id: profile.id, home: profile.home, brain: profile.brain, remote: profile.remote },
@@ -259,10 +300,6 @@ export function resolveSessionHome(source: Pick<SessionSource, 'env' | 'platform
   return sessionHome(source.env, pathsFor(platform), source.homedir ?? osHomedir);
 }
 
-/**
- * The profile declared in this home, or undefined when `profile.json` is absent.
- * A missing file is not the implicit personal profile; `loadSessionProfile` adds that.
- */
 export async function readHomeProfile(source: SessionSource): Promise<Profile | undefined> {
   const platform = source.platform ?? process.platform;
   const paths = pathsFor(platform);
