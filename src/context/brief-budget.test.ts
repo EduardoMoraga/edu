@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openBrain, type Brain } from '../brain/index.js';
 import { BRIEF_TOKENS_ENV, DEFAULT_BRIEF_TOKENS, resolveBriefBudget } from './budget.js';
 import { brief } from './brief.js';
-import { buildBriefContext } from './pack.js';
+import { buildBriefContext, buildContext } from './pack.js';
 import { estimateTokens } from './tokens.js';
 
 const roots: string[] = [];
@@ -53,15 +53,46 @@ describe('brief budget', () => {
   it('gives lessons a place next to decisions when a brain has many decisions', async () => {
     const { brain, eduMdPath } = await fixture();
     const ids = await seedMixedBrain(brain);
-    const pack = await buildBriefContext(brain, 1500, { eduMdPath });
+    const pack = await buildBriefContext(brain, 900, { eduMdPath });
     expect(includedIds(pack)).toContain(ids.proven);
     expect(pack.deferred).toEqual(expect.arrayContaining([ids.decisions[0]]));
+  });
+
+  it('never lets episodes or canonical hits take the index pointer, at any budget, with or without a query', async () => {
+    const { brain, eduMdPath } = await fixture();
+    for (const [index, title] of ['Release standard', 'Report standard'].entries()) {
+      const note = await brain.proposeCanonical({ tier: 'canonical', kind: 'standard', title, body: `Checksum rule ${index}. ${FILLER}` });
+      await brain.acceptCanonical(note.meta.id);
+    }
+    await seedMixedBrain(brain);
+    const now = new Date('2026-10-08T00:00:00Z');
+    // From 200 tokens up the pointer fits after the identity core and the open work of this brain.
+    for (const query of [undefined, 'checksum']) {
+      for (let budget = 200; budget <= 1700; budget += 3) {
+        const pack = await buildContext(brain, { budgetTokens: budget, ...(query ? { query } : {}) }, { eduMdPath, now, trackUsage: false });
+        const titles = pack.sections.map(section => section.title);
+        const message = `budget ${budget}${query ? `, query "${query}"` : ''}`;
+        expect(pack.tokens, message).toBeLessThanOrEqual(budget);
+        if (titles.includes('Last 3 episodes') || titles.includes('Canonical hits')) expect(titles, message).toContain('Index pointer');
+        // Without a query open work comes first and the pointer never yields to anything.
+        if (!query) expect(titles, message).toContain('Index pointer');
+      }
+    }
+  });
+
+  it('puts open work before the index pointer in a query brief, as in a brief without one', async () => {
+    const { brain, eduMdPath } = await fixture();
+    await seedMixedBrain(brain);
+    const pack = await buildContext(brain, { query: 'checksum', budgetTokens: 120 }, { eduMdPath, trackUsage: false });
+    const titles = pack.sections.map(section => section.title);
+    expect(titles).toContain('Active commitments & open hypotheses');
+    expect(pack.tokens).toBeLessThanOrEqual(120);
   });
 
   it('keeps a verified user decision and defers a hypothesis-band candidate under a tight budget', async () => {
     const { brain, eduMdPath } = await fixture();
     const ids = await seedMixedBrain(brain);
-    const pack = await buildBriefContext(brain, 450, { eduMdPath });
+    const pack = await buildBriefContext(brain, 300, { eduMdPath });
     expect(includedIds(pack)).toContain(ids.verifiedUser);
     expect(pack.text).toContain('Pin checksum V9');
     expect(pack.deferred).toContain(ids.weak);
@@ -85,6 +116,32 @@ describe('brief budget', () => {
     expect(largeIds).toContain(ids.proven);
     expect(largeIds).toContain(ids.weak);
     expect(large.deferred).toEqual([]);
+  });
+
+  it('lists at least five decisions and five lessons at the default budget on a brain with real-sized notes', async () => {
+    const { root, brain } = await fixture();
+    // The size of a working brain: a ~400-token identity core, four accepted profile notes, long self-describing titles
+    // (their slug ids repeat them) and bodies of several sentences.
+    const eduMdPath = join(root, 'EDU.md');
+    await writeFile(eduMdPath, `# Edu\n<!-- edu:core -->\n${'Reuse the injected brief and keep the session id; recall then read on demand. '.repeat(18)}\n<!-- /edu:core -->`);
+    for (const [kind, title] of [['person', 'Ada profile'], ['preference', 'How to work with Ada'], ['standard', 'Commit style'], ['identity', 'Agent voice']] as const) {
+      const note = await brain.proposeCanonical({ tier: 'canonical', kind, title, body: `${title}. ${'Short answers by default, one question at a time, evidence before agreement. '.repeat(8)}` });
+      await brain.acceptCanonical(note.meta.id);
+    }
+    const body = (n: number) => `Stated on 2026-11-${String(n % 28 + 1).padStart(2, '0')}. ${'The reason is that the first rollout skipped the checksum review and the report went out wrong. '.repeat(6)}`;
+    const subjects = ['payments retry window', 'weekly report checksum review', 'dashboard refresh schedule', 'vendor price export', 'staging database restore', 'release branch naming', 'alert routing for the night shift', 'invoice rounding for exports'];
+    for (let i = 0; i < 30; i++) await brain.write({ tier: 'transitive', kind: 'decision', band: i % 3 ? 'inferred' : 'verified', source: i % 2 ? 'claude' : 'user', title: `The ${subjects[i % subjects.length]} stays as agreed with the client (round ${i})`, body: body(i), created: at(i % 28 + 1) });
+    for (let i = 0; i < 50; i++) await brain.write({ tier: 'transitive', kind: 'lesson', status: i % 5 ? 'candidate' : 'proven', band: 'verified', title: `When the ${subjects[i % subjects.length]} fails, check the last rollout first (case ${i})`, body: body(i), created: at(i % 28 + 1) });
+    await brain.write({ tier: 'transitive', kind: 'commitment', title: 'Finish the vendor benchmark', body: 'Open.', due: '2026-12-01' });
+    for (let i = 0; i < 3; i++) await brain.write({ tier: 'transitive', kind: 'hypothesis', band: 'hypothesis', title: `Open question number ${i} about the weekly report`, body: 'Maybe.' });
+    for (let i = 1; i <= 3; i++) await brain.write({ tier: 'episodic', title: `Episode ${i}`, body: 'Summary of the session.', created: at(i) });
+
+    const pack = await buildBriefContext(brain, DEFAULT_BRIEF_TOKENS, { eduMdPath });
+    const listed = (prefix: string) => pack.text.split('\n').filter(line => line.startsWith(`- [[${prefix}-`)).length;
+    expect(listed('D')).toBeGreaterThanOrEqual(5);
+    expect(listed('L')).toBeGreaterThanOrEqual(5);
+    expect(pack.tokens).toBeLessThanOrEqual(DEFAULT_BRIEF_TOKENS);
+    expect(pack.text).toContain('## Index pointer');
   });
 
   it('is byte-identical whatever the clock or the exposure', async () => {

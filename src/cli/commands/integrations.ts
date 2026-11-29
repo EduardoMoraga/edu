@@ -11,7 +11,7 @@ export function registerIntegrations(program: Command, ctx: CliContext): void {
     .command('brief')
     .description('print the session brief (same as the session-start hook and the edu_brief MCP tool); with a query, add the notes that match it')
     .argument('[query...]', 'optional goal to recall notes for')
-    .option('--budget <tokens>', 'size of the brief in tokens (default: EDU_BRIEF_TOKENS, then brief.budgetTokens in config.json, then 1500)')
+    .option('--budget <tokens>', 'size of the brief in tokens (default: EDU_BRIEF_TOKENS, then brief.budgetTokens in config.json, then 2400)')
     .option('--json', 'machine-readable output')
     .action(
       action<{ json?: boolean; budget?: string }>(ctx, async ({ g, opts, cmd }) => {

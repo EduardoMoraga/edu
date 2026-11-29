@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { openBrain } from '../brain/index.js';
-import { brief, estimateTokens } from '../context/index.js';
+import { brief, DEFAULT_BRIEF_TOKENS, estimateTokens } from '../context/index.js';
 import { createEduMcpServer } from '../mcp/server.js';
 import { captureContext, err, out, runCli, type Captured } from '../test-support/cli.js';
 import { defaultConfig, EduConfigSchema } from '../workspace/config.js';
@@ -34,9 +34,9 @@ async function briefJson(c: Captured, ...args: string[]) {
 }
 
 describe('edu brief budget', () => {
-  it('resolves flag, then EDU_BRIEF_TOKENS, then config, then 1500', async () => {
+  it('resolves flag, then EDU_BRIEF_TOKENS, then config, then the default', async () => {
     const c = await populated();
-    expect((await briefJson(c)).budgetTokens).toBe(1500);
+    expect((await briefJson(c)).budgetTokens).toBe(DEFAULT_BRIEF_TOKENS);
     await setBriefBudget(c, 700);
     expect((await briefJson(c)).budgetTokens).toBe(700);
     c.ctx.env.EDU_BRIEF_TOKENS = '900';
@@ -85,7 +85,7 @@ describe('edu brief budget', () => {
     await runCli(c, ['hook', 'session-start']);
     const fallback = out(c);
     expect(estimateTokens(fallback)).toBeGreaterThan(900);
-    expect(estimateTokens(fallback)).toBeLessThanOrEqual(1500);
+    expect(estimateTokens(fallback)).toBeLessThanOrEqual(DEFAULT_BRIEF_TOKENS);
     await setBriefBudget(c, 500);
     c.stdout.length = 0;
     await runCli(c, ['hook', 'session-start']);
@@ -153,7 +153,7 @@ describe('edu_brief budget', () => {
     } finally { await close(); }
   });
 
-  it('resolves maxTokens, then EDU_BRIEF_TOKENS, then the config, then 1500', async () => {
+  it('resolves maxTokens, then EDU_BRIEF_TOKENS, then the config, then the default', async () => {
     const c = await populated();
     const tokens = async (env: NodeJS.ProcessEnv, args?: Record<string, unknown>) => {
       const { call, close } = await connect(c, env);
@@ -161,7 +161,7 @@ describe('edu_brief budget', () => {
     };
     const fallback = await tokens({});
     expect(fallback).toBeGreaterThan(1000);
-    expect(fallback).toBeLessThanOrEqual(1500);
+    expect(fallback).toBeLessThanOrEqual(DEFAULT_BRIEF_TOKENS);
     await setBriefBudget(c, 700);
     const configured = await tokens({});
     expect(configured).toBeLessThanOrEqual(700);

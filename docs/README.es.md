@@ -323,7 +323,7 @@ demanda (`edu_recall`, `edu_read`), de modo que el contexto se mantiene ligero. 
 `edu brief [objetivo]` imprime el mismo brief y `edu brain read <ref>` una nota.
 
 **El brief cabe en un presupuesto de tokens.** Su tamaño es `--budget <n>` en `edu brief` (o `maxTokens`
-en `edu_brief`), si no `EDU_BRIEF_TOKENS`, si no `brief.budgetTokens` en `.edu/config.json`, si no 1500.
+en `edu_brief`), si no `EDU_BRIEF_TOKENS`, si no `brief.budgetTokens` en `.edu/config.json`, si no 2400.
 Las decisiones y lecciones lo llenan por rango: decisiones activas, lecciones probadas, lecciones
 candidatas; dentro de cada grupo, banda más fuerte, notas de `user` y las más nuevas. Un presupuesto
 mayor admite más notas, uno menor conserva las mejores, y el mismo cerebro imprime siempre el mismo
