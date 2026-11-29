@@ -2,7 +2,7 @@ import {
   eduHomeOf,
   listWorkspaces,
   selectWorkspace
-} from "./chunk-2KQHR4RY.js";
+} from "./chunk-HMFLFIQU.js";
 import {
   withHostLock
 } from "./chunk-UPSPAYW3.js";
@@ -15,7 +15,7 @@ import {
 } from "./chunk-INM7AZTU.js";
 import {
   createCrew
-} from "./chunk-3WGGXQR7.js";
+} from "./chunk-MKD5IXWX.js";
 import {
   isTerminalCrewJobStatus
 } from "./chunk-X4DEIY6R.js";
@@ -753,4 +753,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-QRCBORCV.js.map
+//# sourceMappingURL=chunk-2AOQ6KR3.js.map

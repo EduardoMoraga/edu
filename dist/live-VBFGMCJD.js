@@ -1,9 +1,9 @@
 import {
   executeRun
-} from "./chunk-FUNNB5AX.js";
+} from "./chunk-FUAIFJYF.js";
 import {
   createCommandHandler
-} from "./chunk-2ZEYTBIP.js";
+} from "./chunk-LJ3YXVU7.js";
 import {
   t,
   uiLang
@@ -12,7 +12,7 @@ import "./chunk-QNEUTXM7.js";
 import {
   exists,
   openWorkspace
-} from "./chunk-5KLZJ5HS.js";
+} from "./chunk-C5R5MAHH.js";
 import "./chunk-2CLZXNQJ.js";
 import "./chunk-DRWKZUPB.js";
 import {
@@ -21,7 +21,7 @@ import {
 import {
   initBrain
 } from "./chunk-7WZILF2I.js";
-import "./chunk-ORYLFQE5.js";
+import "./chunk-YVKFWUWE.js";
 import "./chunk-6KC4FDV7.js";
 import "./chunk-KDSAKUP2.js";
 import {
@@ -273,4 +273,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-QTVIVYDB.js.map
+//# sourceMappingURL=live-VBFGMCJD.js.map
