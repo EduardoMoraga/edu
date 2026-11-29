@@ -41,7 +41,9 @@ describe('buildPlugins', () => {
     expect(codex.version).toBe('2.3.4');
     expect(claudeMcp.edu).toEqual({ command: 'edu', args: ['mcp'] });
     // Codex filters an MCP server's environment: a worker's server must still see EDU_CREW_JOB (worker mode).
-    expect(codexMcp.mcpServers.edu).toEqual({ command: 'edu', args: ['mcp'], env_vars: expect.arrayContaining(['EDU_CREW_JOB', 'EDU_HOME']) });
+    // Neither Codex nor Antigravity gives its MCP server a variable that names it, so the entry does.
+    expect(codexMcp.mcpServers.edu).toEqual({ command: 'edu', args: ['mcp'], env_vars: expect.arrayContaining(['EDU_CREW_JOB', 'EDU_HOME']), env: { EDU_AGENT: 'codex' } });
+    expect(JSON.parse(await readFile(join(root, 'plugins/agy/mcp_config.json'), 'utf8')).mcpServers.edu).toEqual({ command: 'edu', args: ['mcp'], env: { EDU_AGENT: 'agy' } });
     expect(claudeHooks.hooks.SessionStart[0].hooks[0].command).toBe('edu hook session-start');
     expect(codexHooks.hooks.SessionStart[0].hooks[0].command).toBe('edu hook session-start --host codex');
     // Large imported brains on slow Windows disks need headroom: the hook timeout is in seconds.

@@ -185,12 +185,16 @@ describe('crew jobs', () => {
     expect(calls).not.toContainEqual(['pane', 'close', 'pane-live']);
   });
 
-  it('does not choose Antigravity as its own reviewer when its environment identifies the caller', async () => {
+  it('does not choose the caller as its own reviewer when its environment identifies it', async () => {
     const f = await fixture();
-    const crew = createCrew({ brainRoot: f.root, store: f.store, callerEnv: { ANTIGRAVITY: '1' },
-      detectClis: async () => ['agy', 'codex'], diff: async () => '',
-      engineFactory: cli => engine(cli, [{ type: 'agent.text', agentId: 'r', text: 'Review.', at: new Date().toISOString() }]) });
-    expect((await crew.review()).cli).toBe('codex');
+    const reviewBy = async (callerEnv: NodeJS.ProcessEnv) => (await createCrew({ brainRoot: f.root, store: f.store, callerEnv,
+      detectClis: async () => ['claude', 'codex'], diff: async () => '',
+      engineFactory: cli => engine(cli, [{ type: 'agent.text', agentId: 'r', text: 'Review.', at: new Date().toISOString() }]) }).review()).cli;
+    expect(await reviewBy({ CLAUDECODE: '1' })).toBe('codex');
+    expect(await reviewBy({ CODEX_THREAD_ID: 't-1' })).toBe('claude');
+    // Codex started by Claude Code sees both hosts' variables: nobody is named, so nobody is ruled out.
+    expect(await reviewBy({ CLAUDECODE: '1', CODEX_THREAD_ID: 't-1' })).toBe('claude');
+    expect(await reviewBy({})).toBe('claude');
   });
 
   it('keeps a pane job alive while the agent waits for a human answer, then delivers the task', async () => {

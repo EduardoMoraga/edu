@@ -7,7 +7,7 @@ import { planAgyRefresh } from './agy-upgrade.js';
 import { eduOwnedRoot, resolvesInPlace } from './native-files.js';
 import { pluginRecoveryPath, resumeRegistrationRecovery, withRegistrationRecovery } from './plugin-recovery.js';
 import { eduMcpLaunch, spawnCli, type McpLaunch } from '../platform/index.js';
-import { codexMcpEntry } from '../platform/child-env.js';
+import { agyMcpEntry, codexMcpEntry } from '../platform/child-env.js';
 import { access, lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { CliId } from '../core/contracts.js';
@@ -270,7 +270,7 @@ export async function localizePluginsForPlatform(packageRoot: string, platform: 
   const targets: Array<[CliId, string, (edu: McpLaunch) => unknown]> = [
     ['claude', 'plugins/claude-code/.mcp.json', edu => ({ edu })],
     ['codex', 'plugins/codex/.mcp.json', edu => ({ mcpServers: { edu: codexMcpEntry(edu) } })],
-    ['agy', 'plugins/agy/mcp_config.json', edu => ({ mcpServers: { edu } })],
+    ['agy', 'plugins/agy/mcp_config.json', edu => ({ mcpServers: { edu: agyMcpEntry(edu) } })],
   ];
   const written: string[] = [];
   for (const [cli, relative, shape] of targets) {

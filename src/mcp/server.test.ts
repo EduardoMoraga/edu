@@ -170,10 +170,12 @@ describe('tool annotations', () => {
 describe('caller detection', () => {
   it('prefers the MCP client name and falls back to environment hints', async () => {
     const { detectCallerCli } = await import('./server.js');
-    expect(detectCallerCli({}, 'antigravity-cli')).toBe('agy');
+    expect(detectCallerCli({}, 'antigravity-client')).toBe('agy');
     expect(detectCallerCli({}, 'claude-code')).toBe('claude');
     expect(detectCallerCli({}, 'codex-mcp-client')).toBe('codex');
-    expect(detectCallerCli({ OPENCODE: '1' })).toBe('opencode');
+    expect(detectCallerCli({ OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_1' })).toBe('opencode');
+    // Codex under Claude Code sees both hosts' variables; its client name settles it.
+    expect(detectCallerCli({ CLAUDECODE: '1', CODEX_THREAD_ID: 't-1' }, 'codex-mcp-client')).toBe('codex');
     expect(detectCallerCli({})).toBeUndefined();
   });
 });
