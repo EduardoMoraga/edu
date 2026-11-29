@@ -18,6 +18,7 @@ export const EduConfigSchema = z.object({
   playbook: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i).default('default'),
   roles: z.array(RoleSchema).min(1), approvals: z.enum(['always-ask', 'ask-on-write', 'auto']),
   context: z.object({ budgetTokens: z.number().int().positive() }),
+  brief: z.object({ budgetTokens: z.number().int().positive() }).strict().optional(),
   routing: z.object({
     executor: z.object({ cli: CliSchema, model: z.string().min(1).optional() }).optional(),
     advisor: z.object({ cli: CliSchema, model: z.string().min(1).optional() }).optional(),

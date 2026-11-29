@@ -304,6 +304,13 @@ start with a small brief; everything else is pulled on demand (`edu_recall`, `ed
 context stays lean. In a shell, `edu brief [goal]` prints the same session brief and
 `edu brain read <ref>` prints one note.
 
+**The brief fits a token budget.** The size is `--budget <n>` on `edu brief` (or `maxTokens` on
+`edu_brief`), else `EDU_BRIEF_TOKENS`, else `brief.budgetTokens` in `.edu/config.json`, else 1500.
+Decisions and lessons fill it in rank order: active decisions, proven lessons, candidate lessons;
+within each, stronger claim band, notes from `user`, then newest. A bigger budget admits more notes,
+a smaller one keeps the best, and the same brain always prints the same brief.
+`edu brief --json` adds `budgetTokens`, `tokens` and `deferred` (count and ids).
+
 **Nothing is lost.** Creating a note never overwrites a file: a taken name gets `-2`, `-3`. A file
 whose frontmatter Edu cannot read is quarantined: recall skips it, `edu brain lint` lists it as
 `unreadable` and the brief names it, so you can repair it.

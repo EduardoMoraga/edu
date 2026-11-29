@@ -70,6 +70,8 @@ export type Register = <Shape extends z.ZodRawShape>(
   description: string,
   shape: Shape,
   operation: (input: z.output<z.ZodObject<Shape>>) => Promise<string>,
+  /** The reply bound when the caller gives no `maxTokens`; 800 by default. Resolved per call, after the workspace is bound. */
+  defaultTokens?: () => Promise<number>,
 ) => void;
 
 export interface ToolContext {
@@ -159,10 +161,11 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
     }
     return text;
   };
-  const respond = async (maxTokens: number | undefined, operation: () => Promise<string>, jsonCapabilities = false) => {
-    const limit = maxTokens ?? 800;
+  const respond = async (maxTokens: number | undefined, operation: () => Promise<string>, jsonCapabilities = false, defaultTokens?: () => Promise<number>) => {
+    let limit = maxTokens ?? 800;
     try {
       await bind();
+      if (maxTokens === undefined && defaultTokens) limit = await defaultTokens();
       const text = await operation();
       return { content: [{ type: 'text' as const, text: jsonCapabilities ? text : truncateToTokens(text, limit) }] };
     } catch (error) {
@@ -172,7 +175,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   };
 
   const listed: ListedTool[] = [];
-  const register: Register = (name, description, shape, operation) => {
+  const register: Register = (name, description, shape, operation, defaultTokens) => {
     if (profile === 'memory' && (name.startsWith('edu_crew_') || name === 'edu_orchestrate' || name === 'edu_route')) return;
     const strict = z.object(shape);
     // The SDK validates before invoking a tool. Catch invalid field values at its
@@ -194,7 +197,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
         const parsed = strict.safeParse(args);
         if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'} ${issue.message}`).join('; ')}`);
         return operation(parsed.data);
-      }, name === 'edu_capabilities');
+      }, name === 'edu_capabilities', defaultTokens);
     });
   };
 
