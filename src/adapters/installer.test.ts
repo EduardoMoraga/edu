@@ -205,7 +205,9 @@ describe('installer', () => {
     const opencode = JSON.parse(await readFile(join(opts.root, 'opencode.json'), 'utf8'));
     expect(opencode.agent.builder.mode).toBe('subagent');
     // OpenCode starts the server with no variable that names it, so the entry does.
-    expect(opencode.mcp.edu).toMatchObject({ type: 'local', command: ['edu', 'mcp'], environment: { EDU_AGENT: 'opencode' } });
+    expect(opencode.mcp.edu).toMatchObject({ type: 'local', environment: { EDU_AGENT: 'opencode' } });
+    // Windows wraps the command in `cmd /c`, so only its end is the same everywhere.
+    expect(opencode.mcp.edu.command.slice(-2)).toEqual(['edu', 'mcp']);
     const diagnoses = await diagnose({ ...opts, detectBinary: async () => false });
     expect(diagnoses.find(entry => entry.cli === 'agy')).toMatchObject({ integrated: true, drift: false });
     await uninstall({ manifestPath: join(opts.root, '.edu/manifest.json') });
