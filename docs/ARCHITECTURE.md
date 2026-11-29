@@ -78,6 +78,8 @@ A parsed profile cannot swap those bindings. `profile.json` in the home declares
 
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 
+A host without the MCP server copies one door, not both. Personal and Grok Bot copy `templates/doors/personal/AGENTS.md`. The `cheil-vault-edu` environment copies `templates/doors/cheil/AGENTS.md`. Each door names `edu brief`, `edu recall` (`edu brain recall`) and `edu join --cloud` with that profile, and it keeps `EDU_HOME`. `npm run build:plugins` writes the same files under `plugins/doors/`. The guide is `docs/guides/without-mcp.md`.
+
 ## 3. Layers
 
 Every top-level folder of `src/` is one module, and every module sits in one layer. A module may import
