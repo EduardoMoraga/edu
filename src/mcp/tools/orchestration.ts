@@ -41,5 +41,5 @@ export function registerOrchestrationTools(ctx: ToolContext): void {
 
   register('edu_crew_review', 'Read-only review by a different available CLI', {
     cli: cliIds.optional(), base: z.string().optional(), maxTokens: tokenLimit,
-  }, async ({ cli, base }) => JSON.stringify(await ctx.crew.review({ cli, base, callerCli: detectCallerCli(process.env, ctx.server.server.getClientVersion()?.name) })));
+  }, async ({ cli, base }) => JSON.stringify(await ctx.crew.review({ cli, base, callerCli: detectCallerCli(ctx.env, ctx.server.server.getClientVersion()?.name) })));
 }

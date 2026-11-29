@@ -15,7 +15,7 @@ async function plan(scope: InstallScope, root: string, options: IntegrationOptio
   return [
     ...instructionActions('opencode', scope, root, options),
     ...await skillActions('opencode', scope, root, options),
-    { cli: 'opencode', kind: 'json-merge', path: paths.mcp!, description: 'Register Edu MCP server and agents', jsonPatch: { mcp: { edu: { type: 'local', command: [launch.command, ...launch.args], enabled: true } }, agent: agents } },
+    { cli: 'opencode', kind: 'json-merge', path: paths.mcp!, description: 'Register Edu MCP server and agents', jsonPatch: { mcp: { edu: { type: 'local', command: [launch.command, ...launch.args], environment: { EDU_AGENT: 'opencode' }, enabled: true } }, agent: agents } },
   ];
 }
 

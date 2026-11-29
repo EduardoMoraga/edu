@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runJsonlProcess } from '../engine/process.js';
-import { childEnv, codexMcpEntry, configuredPassthrough } from './child-env.js';
+import { agyMcpEntry, childEnv, cliOf, codexMcpEntry, configuredPassthrough } from './child-env.js';
 
 const roots: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -79,7 +79,12 @@ describe('childEnv', () => {
   });
 
   it('describes the Codex MCP entry with the variables Codex must forward', () => {
-    expect(codexMcpEntry({ command: 'edu', args: ['mcp'] })).toEqual({ command: 'edu', args: ['mcp'], env_vars: expect.arrayContaining(['EDU_CREW_JOB', 'EDU_HOME']) });
+    expect(codexMcpEntry({ command: 'edu', args: ['mcp'] })).toEqual({ command: 'edu', args: ['mcp'], env_vars: expect.arrayContaining(['EDU_CREW_JOB', 'EDU_HOME']), env: { EDU_AGENT: 'codex' } });
+  });
+
+  it('names the agent in the Codex and Antigravity MCP entries, the hosts that give their MCP servers no variable that does', () => {
+    expect(codexMcpEntry({ command: 'edu', args: ['mcp'] }).env).toEqual({ EDU_AGENT: 'codex' });
+    expect(agyMcpEntry({ command: 'edu', args: ['mcp'] })).toEqual({ command: 'edu', args: ['mcp'], env: { EDU_AGENT: 'agy' } });
   });
 });
 
@@ -97,5 +102,22 @@ describe('agent CLI spawn', () => {
     expect(seen).not.toHaveProperty('FAKE_API_KEY');
     expect(seen).not.toHaveProperty('AWS_SECRET_ACCESS_KEY');
     expect(seen).not.toHaveProperty('GITHUB_TOKEN');
+  });
+
+  it('starts each agent CLI as itself, whoever dispatched it', async () => {
+    expect(['claude', '/usr/bin/codex', 'C:\\bin\\pi.cmd', 'opencode', 'agy.exe', 'node', 'grok'].map(cliOf)).toEqual(['claude', 'codex', 'pi', 'opencode', 'agy', undefined, undefined]);
+    const home = await mkdtemp(join(tmpdir(), 'edu-child-agent-')); roots.push(home);
+    vi.stubEnv('EDU_HOME', join(home, '.edu'));
+    vi.stubEnv('EDU_AGENT', 'claude'); // the dispatcher is Claude Code; the worker is not
+    const seen = async (command: string) => {
+      let env: Record<string, string> = {};
+      for await (const _event of runJsonlProcess({ command, args: ['-e', 'console.log(JSON.stringify(process.env))'] }, process.cwd(), 'job-8', line => { env = JSON.parse(line); return []; })) { /* drain */ }
+      return env;
+    };
+    expect((await seen(process.execPath)).EDU_AGENT).toBeUndefined();
+    if (process.platform === 'win32') return; // a program named like a CLI needs a link; Windows names it by extension
+    const codex = join(home, 'codex');
+    await symlink(process.execPath, codex);
+    expect(await seen(codex)).toMatchObject({ EDU_AGENT: 'codex', EDU_CREW_JOB: 'job-8' });
   });
 });

@@ -19,12 +19,12 @@ async function fixture() {
   return { root, home, templatesDir: packageTemplatesDir() };
 }
 
-/** The `[mcp_servers.edu]` table of a config.toml, one `key = value` per line. */
+/** The `[mcp_servers.edu]` table of a config.toml, one `key = value` per line (an inline table is read as the object it is). */
 function eduTable(toml: string): Record<string, unknown> {
   const table = /^\[mcp_servers\.edu\]\n((?:[^[\n].*\n?)*)/m.exec(toml)?.[1] ?? '';
   return Object.fromEntries(table.split('\n').filter(line => line.includes(' = ')).map(line => {
     const [key, value] = line.split(/ = (.*)/s) as [string, string];
-    return [key.trim(), JSON.parse(value)];
+    return [key.trim(), JSON.parse(value.replace(/^\{ (\w+) = (.*) \}$/, '{"$1": $2}'))];
   }));
 }
 
@@ -37,5 +37,7 @@ describe('Codex config.toml', () => {
     expect(table).toEqual(codexMcpEntry(eduMcpLaunch(platform)));
     expect(table.env_vars).toEqual([...MCP_FORWARDED_ENV]);
     expect(table.env_vars).toContain('EDU_CREW_JOB');
+    // Codex starts the server with no variable that names it, so the entry does.
+    expect(table.env).toEqual({ EDU_AGENT: 'codex' });
   });
 });

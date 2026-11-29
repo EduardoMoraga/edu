@@ -7,6 +7,10 @@ agents in the `cheil-vault-edu` environment are two of them. The agent still use
 Copy **one** door into that environment as `AGENTS.md`. Do not copy both. Do not add an
 `AGENTS.md` at the root of this repository.
 
+Each door tells the agent to set `EDU_AGENT` to its host. Edu does not name Grok Bot from its shell's
+variables, so without it a Grok Bot session is recorded as `cli`
+([how Edu names the agent](agent-identity.md)).
+
 | Host | Copy this file | Profile |
 |---|---|---|
 | Personal, including Grok Bot | [`templates/doors/personal/AGENTS.md`](../../templates/doors/personal/AGENTS.md) | `personal` |
