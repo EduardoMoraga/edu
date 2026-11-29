@@ -4,7 +4,7 @@ import { listCanonicalProposals, reviewCanonicalProposals } from '../../../brain
 import { isCrewWorker } from '../../../crew/store.js';
 import type { CliContext } from '../../context.js';
 import { action, look, printJson } from '../../kit.js';
-import { openWorkspace } from '../../workspace.js';
+import { announcePresence, openWorkspace } from '../../workspace.js';
 import { collect } from './shared.js';
 
 const REVIEW = {
@@ -79,6 +79,7 @@ export function registerBrainReview(brain: Command, ctx: CliContext): void {
         if (!ctx.stdinIsTTY && !opts.yes) throw new Error(m.needTty);
         if (!ids.length && !opts.all && !reject.length) throw new Error(m.nothing);
         const ws = await openWorkspace(ctx, g.cwd);
+        await announcePresence(ctx);
         const result = await reviewCanonicalProposals(ws.brain, { approve: ids, all: Boolean(opts.all), reject, reason: opts.reason });
         if (result.accepted.length || result.rejected.length) await ws.brain.rebuildIndex();
         if (result.errors.length) ctx.setExitCode(1);

@@ -31,6 +31,7 @@
     "lint": "eslint .",
     "test": "vitest run --project unit --project contracts",
     "test:perf": "vitest run --project perf",
+    "test:journey": "vitest run --project journey",
     "test:all": "vitest run",
     "test:coverage": "vitest run --coverage --testTimeout=60000 --project unit --project contracts",
     "build:plugins": "node --experimental-strip-types scripts/build-plugins.ts",

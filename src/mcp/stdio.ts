@@ -3,8 +3,10 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { openBrain } from '../brain/index.js';
+import { agentFromEnv } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import { resolveBrainLocations } from '../brain/locations.js';
+import { startHeartbeat } from '../presence/presence.js';
 import { selectWorkspace } from './projects.js';
 import { createEduMcpServer } from './server.js';
 import { getCapabilities } from '../release/capabilities.js';
@@ -17,10 +19,12 @@ export interface StdioOptions {
   toolProfile?: 'full' | 'memory';
 }
 
-/** Initialize the primary brain and attach the MCP server to stdio. */
+/** Initialize the primary brain and attach the MCP server to stdio; the agent registers its presence while it serves. */
 export async function runStdioServer(opts: StdioOptions = {}) {
   const server = await createStdioServer(opts);
   await server.connect(new StdioServerTransport());
+  const env = opts.env ?? process.env;
+  await startHeartbeat(env, agentFromEnv(env));
   return server;
 }
 
@@ -46,7 +50,7 @@ export async function createStdioServer(opts: StdioOptions = {}) {
     });
   }
   const locations = await resolveBrainLocations(cwd, env);
-  const brain = openBrain(locations);
+  const brain = openBrain(locations, { agent: agentFromEnv(env) });
   await brain.init(locations[0]!);
   return createEduMcpServer({
     locations,

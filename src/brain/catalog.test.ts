@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openBrain } from './brain.js';
-import { formatLogLine, noteSummary, parseLog, wikiTarget } from './catalog.js';
+import { formatLogLine, journalName, noteSummary, readJournal, wikiTarget } from './catalog.js';
 import { resetLedgerCache } from './ledger.js';
 import { resetNoteCache } from './store.js';
 
@@ -117,7 +117,7 @@ describe('catalog', () => {
   });
 });
 
-describe('log.md', () => {
+describe('journal', () => {
   it('appends one grep-parseable line per operation', async () => {
     const root = await temp(); const brain = openBrain([{ scope: 'project', root }]);
     const old = await brain.write({ tier: 'transitive', kind: 'decision', title: 'Use Redis | fast', body: 'x' });
@@ -134,10 +134,11 @@ describe('log.md', () => {
     const commitment = await brain.write({ tier: 'transitive', kind: 'commitment', title: 'Ship it', body: 'c', due: '2020-01-01' });
     await brain.maintain();
 
-    const text = await readFile(join(root, 'brain', '0-index', 'log.md'), 'utf8');
-    expect(text.startsWith('# Brain log\n')).toBe(true);
+    const text = await readFile(join(root, 'brain', '0-index', 'journal', journalName('cli')), 'utf8');
+    expect(text.startsWith('# Brain journal')).toBe(true);
     for (const line of text.split('\n').filter(line => line.startsWith('## '))) expect(line).toMatch(/^## \[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] \S+ \| \S+ \| .*$/);
-    const ops = parseLog(text).map(entry => `${entry.op} ${entry.id}`);
+    const journal = await readJournal(join(root, 'brain'));
+    const ops = journal.map(entry => `${entry.op} ${entry.id}`);
     expect(ops).toEqual([
       `write ${old.meta.id}`,
       `supersede ${old.meta.id}`,
@@ -153,7 +154,8 @@ describe('log.md', () => {
       `write ${commitment.meta.id}`,
       `maintain:overdue ${commitment.meta.id}`,
     ]);
-    expect(parseLog(text)[0]!.title).toBe('Use Redis / fast');
+    expect(journal[0]!.title).toBe('Use Redis / fast');
+    await expect(readFile(join(root, 'brain', '0-index', 'log.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('formats UTC minutes', () => {

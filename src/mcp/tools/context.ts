@@ -11,6 +11,7 @@ import { NoteConflictError, openBrain, type Brain } from '../../brain/index.js';
 import { cleanTitle } from '../../brain/clean-text.js';
 import { brainPath, isInside } from '../../brain/location.js';
 import { truncateToTokens } from '../../context/index.js';
+import { agentFromEnv } from '../../core/agent.js';
 import type { BrainLocation, Note, NoteOrigin } from '../../core/contracts.js';
 import { createCrew, type CrewOptions } from '../../crew/index.js';
 import { boundedCapabilities } from '../capabilities.js';
@@ -70,6 +71,8 @@ export type Register = <Shape extends z.ZodRawShape>(
   description: string,
   shape: Shape,
   operation: (input: z.output<z.ZodObject<Shape>>) => Promise<string>,
+  /** The reply bound when the caller gives no `maxTokens`; 800 by default. Resolved per call, after the workspace is bound. */
+  defaultTokens?: () => Promise<number>,
 ) => void;
 
 export interface ToolContext {
@@ -109,7 +112,8 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   const env = opts.env ?? process.env;
   // The person's global home: the crew reads its safety policy and keeps approval decisions there, outside the workspace.
   const crewOptions = { ...opts.crewOptions, globalRoot: opts.crewOptions?.globalRoot ?? eduHomeOf(env) };
-  let brain = openBrain(opts.locations);
+  const agent = agentFromEnv(env);
+  let brain = openBrain(opts.locations, { agent });
   let crew = createCrew({ ...crewOptions, locations: opts.crewOptions?.locations ?? opts.locations });
   let eduMdPath = opts.eduMdPath ?? join(opts.locations[0]!.root, 'EDU.md');
   let brainRoot = opts.locations[0]!.root;
@@ -120,7 +124,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   let workspace = opts.workspace ?? label(opts.locations);
   let switched = false;
   const use = (next: BrainLocation[]) => {
-    brain = openBrain(next);
+    brain = openBrain(next, { agent });
     crew = createCrew({ ...crewOptions, locations: next });
     eduMdPath = join(next[0]!.root, 'EDU.md');
     brainRoot = next[0]!.root;
@@ -159,10 +163,11 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
     }
     return text;
   };
-  const respond = async (maxTokens: number | undefined, operation: () => Promise<string>, jsonCapabilities = false) => {
-    const limit = maxTokens ?? 800;
+  const respond = async (maxTokens: number | undefined, operation: () => Promise<string>, jsonCapabilities = false, defaultTokens?: () => Promise<number>) => {
+    let limit = maxTokens ?? 800;
     try {
       await bind();
+      if (maxTokens === undefined && defaultTokens) limit = await defaultTokens();
       const text = await operation();
       return { content: [{ type: 'text' as const, text: jsonCapabilities ? text : truncateToTokens(text, limit) }] };
     } catch (error) {
@@ -172,7 +177,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   };
 
   const listed: ListedTool[] = [];
-  const register: Register = (name, description, shape, operation) => {
+  const register: Register = (name, description, shape, operation, defaultTokens) => {
     if (profile === 'memory' && (name.startsWith('edu_crew_') || name === 'edu_orchestrate')) return;
     const strict = z.object(shape);
     // The SDK validates before invoking a tool. Catch invalid field values at its
@@ -194,7 +199,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
         const parsed = strict.safeParse(args);
         if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'} ${issue.message}`).join('; ')}`);
         return operation(parsed.data);
-      }, name === 'edu_capabilities');
+      }, name === 'edu_capabilities', defaultTokens);
     });
   };
 

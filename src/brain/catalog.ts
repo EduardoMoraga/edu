@@ -6,26 +6,33 @@
  *   point at no note. It is named `catalog.md`, not `index.md`, because `index.md` and `INDEX.md` are the
  *   same file on case-insensitive filesystems (macOS, Windows). It carries no timestamp: an unchanged brain
  *   produces a byte-identical catalog (no sync churn).
- * - `0-index/log.md` is append-only, one grep-parseable line per brain operation:
- *   `## [YYYY-MM-DD HH:MM] <op> | <id> | <title>` (UTC). It is never regenerated; in git it merges with
- *   `merge=union`.
+ * - `0-index/journal/<host>-<agent>.md` is append-only, one grep-parseable line per brain operation:
+ *   `## [YYYY-MM-DD HH:MM] <op> | <id> | <title>` (UTC). Each file has one writer (an agent on a host), so
+ *   machines never conflict in it. It is never regenerated. `readJournal` merges every journal with the legacy
+ *   shared `0-index/log.md`, which is no longer written.
  */
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
+import type { AgentId } from '../core/agent.js';
 import { INDEX_DIR, type Note, type Tier } from '../core/contracts.js';
 import { withLogLock } from './note-lock.js';
 import { assertInsideBrain, isUnsafeBrainPath } from './safe-path.js';
 import { atomicWrite } from './store.js';
 
 export const CATALOG_FILE = 'catalog.md';
+/** The legacy shared log: read by `readJournal`, never written. */
 export const LOG_FILE = 'log.md';
+export const JOURNAL_DIR = 'journal';
 const SUMMARY_MAX = 120;
 const TIER_ORDER: Tier[] = ['canonical', 'transitive', 'episodic'];
 
-/** Operations recorded in `log.md`. `status:<new>` for other lifecycle changes, `maintain:<new>` for maintenance. */
+/** Operations recorded in the journal. `status:<new>` for other lifecycle changes, `maintain:<new>` for maintenance. */
 export type LogOp = 'write' | 'supersede' | 'accept' | 'reject' | 'close-session' | `status:${string}` | `maintain:${string}` | `move:${string}`;
 
 export interface LogEntry { at: string; op: string; id: string; title: string }
+/** An entry of the merged journal; `by` is the journal file it came from (`<host>-<agent>`), absent for the legacy log. */
+export interface JournalEntry extends LogEntry { by?: string }
 
 /** Not historical: superseded, retired and reverted notes leave the catalog (they stay readable by id). */
 export function isLiveNote(note: Note): boolean {
@@ -149,7 +156,7 @@ export function formatLogLine(entry: { op: string; id: string; title: string; at
   return `## [${stamp.slice(0, 10)} ${stamp.slice(11, 16)}] ${field(entry.op)} | ${field(entry.id)} | ${field(entry.title)}`;
 }
 
-/** Parses `log.md` lines; anything else in the file is ignored. */
+/** Parses journal and `log.md` lines; anything else in the file is ignored. */
 export function parseLog(text: string): LogEntry[] {
   const out: LogEntry[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -159,22 +166,43 @@ export function parseLog(text: string): LogEntry[] {
   return out;
 }
 
+/** This machine's name as a file name part: letters, digits, `.`, `_` and `-` only. */
+const safeHost = () => hostname().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').slice(0, 64) || 'host';
+
+/** The journal file of an agent on this machine, relative to `0-index/journal/`. */
+export const journalName = (agent: AgentId) => `${safeHost()}-${agent}.md`;
+
 /**
- * Appends one line to `0-index/log.md` (creating it with a header). Appends are small single writes, so
- * concurrent writers interleave whole lines. Best effort: a log failure never fails the brain operation.
- * A log that is (or sits under) a symbolic link is never appended to: the line is skipped with a warning.
+ * Every operation of a brain folder: the legacy `log.md` and each `journal/*.md`, oldest first. Entries with the
+ * same minute keep the legacy log first, then journals by file name, then file order.
  */
-export async function appendLog(brainDir: string, entry: { op: LogOp; id: string; title: string; at?: Date }): Promise<void> {
+export async function readJournal(brainDir: string): Promise<JournalEntry[]> {
+  const index = join(brainDir, INDEX_DIR);
+  const names = (await readdir(join(index, JOURNAL_DIR)).catch(() => [])).filter(name => name.endsWith('.md')).sort();
+  const sources = [{ file: join(index, LOG_FILE), by: undefined }, ...names.map(name => ({ file: join(index, JOURNAL_DIR, name), by: name.slice(0, -3) }))];
+  const entries = (await Promise.all(sources.map(async ({ file, by }) =>
+    parseLog(await readFile(file, 'utf8').catch(() => '')).map(entry => by === undefined ? entry : { ...entry, by })))).flat();
+  return entries.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+}
+
+/**
+ * Appends one line to this agent's journal, `0-index/journal/<host>-<agent>.md` (creating it with a header).
+ * Appends are small single writes, so concurrent writers of one file interleave whole lines. Best effort: a
+ * journal failure never fails the brain operation. A journal that is (or sits under) a symbolic link is never
+ * appended to: the line is skipped with a warning.
+ */
+export async function appendLog(brainDir: string, entry: { op: LogOp; id: string; title: string; at?: Date; agent?: AgentId }): Promise<void> {
   const write = async () => {
-    const dir = join(brainDir, INDEX_DIR);
-    const path = join(dir, LOG_FILE);
+    const dir = join(brainDir, INDEX_DIR, JOURNAL_DIR);
+    const name = journalName(entry.agent ?? 'cli');
+    const path = join(dir, name);
     try { await assertInsideBrain(brainDir, path); } catch (error) { warnUnsafe(error); return; }
     await mkdir(dir, { recursive: true });
-    await writeFile(path, '# Brain log\n\nAppend-only. One line per operation: `## [YYYY-MM-DD HH:MM] op | id | title` (UTC).\n\n', { flag: 'wx' })
+    await writeFile(path, `# Brain journal: ${name.slice(0, -3)}\n\nAppend-only. One line per operation: \`## [YYYY-MM-DD HH:MM] op | id | title\` (UTC).\n\n`, { flag: 'wx' })
       .catch(error => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
     await appendFile(path, `${formatLogLine(entry)}\n`);
   };
-  // Under the log lock, so `edu sync` never rewrites the log between our append and its merge.
+  // Under the log lock, so `edu sync` never rewrites the journal between our append and its merge.
   // If the lock cannot be taken, the line is still appended: losing it would be worse.
   let locked = false;
   try {
@@ -183,6 +211,6 @@ export async function appendLog(brainDir: string, entry: { op: LogOp; id: string
     // A lock folder that is (or sits under) a link means the brain's content is hostile: skip, never write around it.
     if (isUnsafeBrainPath(error)) { warnUnsafe(error); return; }
     if (!locked) await write().catch(() => undefined);
-    /* the log is an aid, not the source of truth */
+    /* the journal is an aid, not the source of truth */
   }
 }

@@ -3,7 +3,7 @@ import type { Command } from 'commander';
 import { resolveGlobals, type CliContext } from '../context.js';
 import { agySessionStart, codexNotify, safeHook, sessionEnd, sessionStart, workspaceBrief } from '../hooks.js';
 import { t } from '../i18n.js';
-import { action, printJson } from '../kit.js';
+import { action, parseIntOption, printJson } from '../kit.js';
 import { statuslineText } from '../statusline.js';
 
 export function registerIntegrations(program: Command, ctx: CliContext): void {
@@ -11,15 +11,17 @@ export function registerIntegrations(program: Command, ctx: CliContext): void {
     .command('brief')
     .description('print the session brief (same as the session-start hook and the edu_brief MCP tool); with a query, add the notes that match it')
     .argument('[query...]', 'optional goal to recall notes for')
+    .option('--budget <tokens>', 'size of the brief in tokens (default: EDU_BRIEF_TOKENS, then brief.budgetTokens in config.json, then 1500)')
     .option('--json', 'machine-readable output')
     .action(
-      action<{ json?: boolean }>(ctx, async ({ g, opts, cmd }) => {
+      action<{ json?: boolean; budget?: string }>(ctx, async ({ g, opts, cmd }) => {
         const query = (cmd.args as string[]).join(' ').trim();
-        const result = await workspaceBrief(ctx, g.cwd);
+        const result = await workspaceBrief(ctx, g.cwd, opts.budget !== undefined ? { budgetTokens: parseIntOption(opts.budget, '--budget') } : {});
         if (!result) throw new Error(t(g.lang, 'brief.noBrain'));
         const hits = query ? await result.ws.brain.recall(query, { limit: 5 }) : [];
         if (g.json || opts.json) {
-          return printJson(ctx, { text: result.text, ...(query ? { query, hits: hits.map((h) => ({ id: h.note.meta.id, title: h.note.meta.title, band: h.note.meta.band, status: h.note.meta.status, why: h.why })) } : {}) });
+          const { pack } = result;
+          return printJson(ctx, { text: result.text, budgetTokens: pack.budgetTokens, tokens: pack.tokens, deferred: { count: pack.deferred.length, ids: pack.deferred }, ...(query ? { query, hits: hits.map((h) => ({ id: h.note.meta.id, title: h.note.meta.title, band: h.note.meta.band, status: h.note.meta.status, why: h.why })) } : {}) });
         }
         ctx.out(result.text);
         if (!query) return;

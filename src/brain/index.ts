@@ -1,5 +1,5 @@
 export { openBrain } from './brain.js';
-export type { Brain, BrainStats, MaintenanceReport, NewNote, RecallOptions, RememberResult, UpdateOptions } from './brain.js';
+export type { Brain, BrainOptions, BrainStats, MaintenanceReport, NewNote, RecallOptions, RememberResult, UpdateOptions } from './brain.js';
 export { listCanonicalProposals, proposalWhy, reviewCanonicalProposals } from './proposals.js';
 export type { CanonicalProposal, ReviewResult } from './proposals.js';
 export { parseMarkdown, serializeMarkdown } from './frontmatter.js';
@@ -17,8 +17,8 @@ export { REDACTED_TAG, redactSecrets } from './redact.js';
 export type { RedactionResult } from './redact.js';
 export { compileNote } from './compile.js';
 export type { CompileReport, PossibleConflict } from './compile.js';
-export { CATALOG_FILE, LOG_FILE, buildCatalog, findGaps, isLiveNote, noteSummary, parseLog } from './catalog.js';
-export type { LogEntry, LogOp } from './catalog.js';
+export { CATALOG_FILE, LOG_FILE, buildCatalog, findGaps, isLiveNote, journalName, noteSummary, parseLog, readJournal } from './catalog.js';
+export type { JournalEntry, LogEntry, LogOp } from './catalog.js';
 export { brainPath, isInside, readWorkspaceSettings, resolveBrainDir, vaultFolder, withBrainDir } from './location.js';
 export type { WorkspaceSettings } from './location.js';
 export { importAlbert } from './import/albert.js';

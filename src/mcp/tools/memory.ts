@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { contentHash } from '../../brain/index.js';
 import { compileReportLines } from '../../brain/compile.js';
-import { brief, estimateTokens, truncateToTokens } from '../../context/index.js';
+import { brief, estimateTokens, resolveBriefBudget, truncateToTokens } from '../../context/index.js';
 import type { ClaimBand, Tier } from '../../core/contracts.js';
 import { noteLine as line, type ToolContext } from './context.js';
 import { altQueries, bands, canonicalKinds, dueDate, oneLine, optionalInt, tiers, titleField, tokenLimit, transitiveKinds } from './schema.js';
@@ -14,8 +14,10 @@ const moreHits = (count: number) => `… ${count} more hit${count === 1 ? '' : '
 export function registerMemoryTools(ctx: ToolContext): void {
   const { register } = ctx;
 
+  const briefBudget = (maxTokens?: number) => resolveBriefBudget(ctx.brainRoot, ctx.env, maxTokens);
   register('edu_brief', 'Session-start brief', { maxTokens: tokenLimit },
-    async ({ maxTokens }) => brief(ctx.brain, maxTokens ?? 800, { eduMdPath: ctx.eduMdPath, now: ctx.opts.now }));
+    async ({ maxTokens }) => brief(ctx.brain, await briefBudget(maxTokens), { eduMdPath: ctx.eduMdPath, now: ctx.opts.now }),
+    () => briefBudget());
 
   register('edu_recall', 'Search notes', {
     query: z.string().min(1),
