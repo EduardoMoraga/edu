@@ -74,7 +74,7 @@ A session has one profile, `personal` or `cheil`. The profile binds the Edu home
 
 A parsed profile cannot swap those bindings. `profile.json` in the home declares the profile. No `profile.json` means the implicit `personal` profile. The home is `EDU_HOME` when set, and otherwise `~/.edu` (`HOME`, then `USERPROFILE`). The brain is `<home>/brain`.
 
-`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` is refused for cheil until each profile has its own Windows task (`EduSync` is still one name).
+`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
 
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 

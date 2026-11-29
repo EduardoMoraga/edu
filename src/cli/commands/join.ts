@@ -10,8 +10,6 @@ import { parseMinutes, printSync, scheduleSync } from './sync.js';
 
 interface JoinOpts { path?: string; subdir?: string; branch?: string; cloud?: boolean; install?: boolean; minutes?: string; host?: string; json?: boolean; profile?: string }
 
-const CHEIL_SCHEDULE_REFUSED = 'edu join --install is refused for a cheil profile until each profile has its own Windows task. EduSync is still one name. Run edu sync by hand.';
-
 async function resolveJoinBinding(ctx: CliContext, flag: string | undefined): Promise<JoinBinding | undefined> {
   const source = { env: ctx.env, platform: process.platform };
   if (!flag) {
@@ -39,15 +37,14 @@ export function registerJoin(program: Command, ctx: CliContext): void {
     .option('--subdir <dir>', 'folder inside the repository that holds the brain (personal: 01-CONOCIMIENTO, cheil: _CONOCIMIENTO)')
     .option('--branch <name>', 'branch to follow', 'main')
     .option('--cloud', 'cloud sandbox: keep usage counters and Obsidian bases local')
-    .option('--install', 'also schedule `edu sync` (refused for cheil until each profile has its own task; EduSync is still one name)')
-    .option('--minutes <n>', 'schedule interval with --install', '5')
+    .option('--install', 'also schedule `edu sync` under this profile\'s own task (EduSync-personal or EduSync-cheil on Windows)')
+    .option('--minutes <n>', 'schedule interval with --install (default 5 for personal, 15 for cheil)')
     .option('--host <name>', 'machine label in commits, conflict branches and kept local copies')
     .option('--json', 'machine-readable output')
     .action(action<JoinOpts>(ctx, async ({ g, opts }, url) => {
       const binding = await resolveJoinBinding(ctx, opts.profile);
       const eduHome = binding?.home ?? globalHome(ctx);
-      if (opts.install && binding?.id === 'cheil') throw new Error(CHEIL_SCHEDULE_REFUSED);
-      const minutes = opts.install ? parseMinutes(opts.minutes) : 5;
+      const minutes = parseMinutes(opts.minutes, binding?.id);
       const cloud = Boolean(opts.cloud) || ctx.env.EDU_SYNC_CLOUD === '1';
       const report = await joinBrain({
         url: url!, eduHome, binding, path: opts.path ? resolve(g.cwd, opts.path) : undefined, subdir: opts.subdir,
@@ -57,7 +54,7 @@ export function registerJoin(program: Command, ctx: CliContext): void {
       let schedule: ScheduleResult | undefined;
       let scheduleError: string | undefined;
       if (opts.install) {
-        try { schedule = await scheduleSync(ctx, { minutes, cloud, ...(binding ? { eduHome } : {}) }); } catch (error) { scheduleError = (error as Error).message; }
+        try { schedule = await scheduleSync(ctx, { minutes, cloud, ...(binding ? { eduHome, profileId: binding.id } : {}) }); } catch (error) { scheduleError = (error as Error).message; }
       }
       const failed = (report.sync && ALERT.has(report.sync.state)) || scheduleError !== undefined;
       if (failed) ctx.setExitCode(1);
@@ -75,6 +72,7 @@ export function registerJoin(program: Command, ctx: CliContext): void {
       if (schedule) {
         ctx.out(`Scheduled sync (${schedule.kind}, every ${minutes} min): ${schedule.files.join(', ')}`);
         if (!schedule.started) ctx.err('The schedule files are written but could not be started; start them by hand.');
+        for (const file of schedule.legacy) ctx.out(`Legacy sync agent also runs: ${file} (edu sync --install --replace-legacy removes it)`);
       }
       if (scheduleError) ctx.err(`Scheduling failed: ${scheduleError}`);
     }));

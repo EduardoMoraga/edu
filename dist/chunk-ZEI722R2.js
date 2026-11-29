@@ -4548,7 +4548,6 @@ async function ensureIdentity(repo, host, env) {
 }
 
 // src/cli/commands/join.ts
-var CHEIL_SCHEDULE_REFUSED = "edu join --install is refused for a cheil profile until each profile has its own Windows task. EduSync is still one name. Run edu sync by hand.";
 async function resolveJoinBinding(ctx, flag) {
   const source = { env: ctx.env, platform: process.platform };
   if (!flag) {
@@ -4565,11 +4564,10 @@ var SAID = {
   "already-joined": "already joined; synced"
 };
 function registerJoin(program, ctx) {
-  program.command("join").description("attach this profile's home to its shared brain (clone or merge, then sync). One home, one vault.").argument("<repo-url>", "Git URL of the brain repository; credentials come from Git or GH_TOKEN").option("--profile <personal|cheil>", "profile this home joins: personal (EduardoMoraga/edu-vault) or cheil (EduardoMCheil/cheil-vault)").option("--path <dir>", "where the repository lives (default ~/.edu/brain, ~/.edu/vault with --subdir, or C:\\Cheil for cheil on Windows)").option("--subdir <dir>", "folder inside the repository that holds the brain (personal: 01-CONOCIMIENTO, cheil: _CONOCIMIENTO)").option("--branch <name>", "branch to follow", "main").option("--cloud", "cloud sandbox: keep usage counters and Obsidian bases local").option("--install", "also schedule `edu sync` (refused for cheil until each profile has its own task; EduSync is still one name)").option("--minutes <n>", "schedule interval with --install", "5").option("--host <name>", "machine label in commits, conflict branches and kept local copies").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }, url) => {
+  program.command("join").description("attach this profile's home to its shared brain (clone or merge, then sync). One home, one vault.").argument("<repo-url>", "Git URL of the brain repository; credentials come from Git or GH_TOKEN").option("--profile <personal|cheil>", "profile this home joins: personal (EduardoMoraga/edu-vault) or cheil (EduardoMCheil/cheil-vault)").option("--path <dir>", "where the repository lives (default ~/.edu/brain, ~/.edu/vault with --subdir, or C:\\Cheil for cheil on Windows)").option("--subdir <dir>", "folder inside the repository that holds the brain (personal: 01-CONOCIMIENTO, cheil: _CONOCIMIENTO)").option("--branch <name>", "branch to follow", "main").option("--cloud", "cloud sandbox: keep usage counters and Obsidian bases local").option("--install", "also schedule `edu sync` under this profile's own task (EduSync-personal or EduSync-cheil on Windows)").option("--minutes <n>", "schedule interval with --install (default 5 for personal, 15 for cheil)").option("--host <name>", "machine label in commits, conflict branches and kept local copies").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }, url) => {
     const binding = await resolveJoinBinding(ctx, opts.profile);
     const eduHome = binding?.home ?? globalHome(ctx);
-    if (opts.install && binding?.id === "cheil") throw new Error(CHEIL_SCHEDULE_REFUSED);
-    const minutes = opts.install ? parseMinutes(opts.minutes) : 5;
+    const minutes = parseMinutes(opts.minutes, binding?.id);
     const cloud = Boolean(opts.cloud) || ctx.env.EDU_SYNC_CLOUD === "1";
     const report = await joinBrain({
       url,
@@ -4588,7 +4586,7 @@ function registerJoin(program, ctx) {
     let scheduleError;
     if (opts.install) {
       try {
-        schedule = await scheduleSync(ctx, { minutes, cloud, ...binding ? { eduHome } : {} });
+        schedule = await scheduleSync(ctx, { minutes, cloud, ...binding ? { eduHome, profileId: binding.id } : {} });
       } catch (error) {
         scheduleError = error.message;
       }
@@ -4609,6 +4607,7 @@ function registerJoin(program, ctx) {
     if (schedule) {
       ctx.out(`Scheduled sync (${schedule.kind}, every ${minutes} min): ${schedule.files.join(", ")}`);
       if (!schedule.started) ctx.err("The schedule files are written but could not be started; start them by hand.");
+      for (const file of schedule.legacy) ctx.out(`Legacy sync agent also runs: ${file} (edu sync --install --replace-legacy removes it)`);
     }
     if (scheduleError) ctx.err(`Scheduling failed: ${scheduleError}`);
   }));
@@ -5236,4 +5235,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-BGZFPPCO.js.map
+//# sourceMappingURL=chunk-ZEI722R2.js.map

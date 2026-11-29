@@ -1,9 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { PERSONAL_REMOTE } from '../../profile/profile.js';
 import { captureContext, err, out, runCli, type Captured } from '../../test-support/cli.js';
+import type { ScheduleOptions } from '../../vault/sync-service.js';
+
+// Real schedule files; the service manager is recorded, never run, so no test enables a real timer or task.
+const managerCalls: string[][] = [];
+vi.mock('../../vault/sync-service.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../vault/sync-service.js')>();
+  const run = async (cmd: string, args: string[]) => { managerCalls.push([cmd, ...args]); return 0; };
+  return { ...actual, installSchedule: (options: ScheduleOptions) => actual.installSchedule({ ...options, run }) };
+});
 
 const gitEnv = { GIT_AUTHOR_NAME: 'Edu', GIT_AUTHOR_EMAIL: 'edu@example.com', GIT_COMMITTER_NAME: 'Edu', GIT_COMMITTER_EMAIL: 'edu@example.com', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: { ...process.env, ...gitEnv }, encoding: 'utf8' }).trim();
@@ -114,7 +123,7 @@ it('joins a personal profile and does not join it again', async () => {
   expect(JSON.parse(out(c)).action).toBe('already-joined');
 });
 
-it('refuses a cheil join of the personal vault, a mismatched home, and --install', async () => {
+it('refuses a cheil join of the personal vault and a mismatched home', async () => {
   const { c, remote } = await setup();
   const cheilRoot = existsSync('C:\\Cheil');
   await runCli(c, ['join', 'https://user:s3cret@github.com/EduardoMoraga/edu-vault.git', '--profile', 'cheil']);
@@ -139,15 +148,40 @@ it('refuses a cheil join of the personal vault, a mismatched home, and --install
   await runCli(c, ['join', 'https://github.com/EduardoMCheil/cheil-vault.git', '--profile', 'work']);
   expect(c.exitCode).toBe(1);
   expect(err(c)).toContain('personal or cheil');
+});
 
-  c.stderr.length = 0;
-  await runCli(c, ['join', 'https://github.com/EduardoMCheil/cheil-vault.git', '--profile', 'cheil', '--install', '--subdir', '_CONOCIMIENTO']);
-  expect(c.exitCode).toBe(1);
-  expect(err(c)).toContain('EduSync');
-  expect(existsSync(join(c.dirs.eduHome, 'brain'))).toBe(false);
-  expect(existsSync(join(c.dirs.eduHome, 'edu-sync.cmd'))).toBe(false);
-  expect(existsSync(join(c.dirs.home, '.config', 'systemd', 'user', 'edu-sync.service'))).toBe(false);
-  expect(existsSync('C:\\Cheil')).toBe(cheilRoot);
+// On Windows a cheil vault must sit under C:\\Cheil, which tests never touch.
+it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('schedules a cheil join under its own task and home', async () => {
+  const { c, remote } = await setup();
+  const seed = join(c.dirs.cwd, '..', 'seed');
+  mkdirSync(join(seed, '_CONOCIMIENTO'), { recursive: true });
+  writeFileSync(join(seed, '_CONOCIMIENTO', 'note.md'), 'cheil\n');
+  git(seed, 'add', '-A');
+  git(seed, 'commit', '-qm', 'subdir');
+  git(seed, 'push', '-q', remote, 'main');
+  managerCalls.length = 0;
+  await runCli(c, ['join', remote, '--profile', 'cheil', '--subdir', '_CONOCIMIENTO', '--install', '--host', 'cli', '--json']);
+  expect(err(c)).toBe('');
+  expect(c.exitCode).toBeUndefined();
+  const report = JSON.parse(out(c)) as { schedule: { kind: string; files: string[]; started: boolean } };
+  expect(report.schedule.started).toBe(true);
+  expect(readFileSync(join(c.dirs.eduHome, 'brain', 'note.md'), 'utf8')).toBe('cheil\n');
+  if (process.platform === 'linux') {
+    const dir = join(c.dirs.home, '.config', 'systemd', 'user');
+    expect(report.schedule.files).toEqual([join(dir, 'edu-sync-cheil.service'), join(dir, 'edu-sync-cheil.timer')]);
+    expect(readFileSync(join(dir, 'edu-sync-cheil.service'), 'utf8')).toContain(`Environment=EDU_HOME=${c.dirs.eduHome}`);
+    expect(readFileSync(join(dir, 'edu-sync-cheil.timer'), 'utf8')).toContain('OnUnitActiveSec=15min');
+    expect(existsSync(join(dir, 'edu-sync-personal.service'))).toBe(false);
+    expect(managerCalls).toContainEqual(['systemctl', '--user', 'enable', '--now', 'edu-sync-cheil.timer']);
+  } else {
+    const plist = join(c.dirs.home, 'Library', 'LaunchAgents', 'dev.edu.sync.cheil.plist');
+    expect(report.schedule.files).toEqual([plist]);
+    const content = readFileSync(plist, 'utf8');
+    expect(content).toContain('<string>dev.edu.sync.cheil</string>');
+    expect(content).toContain(`<key>EDU_HOME</key><string>${c.dirs.eduHome}</string>`);
+    expect(content).toContain('<integer>900</integer>');
+    expect(managerCalls).toContainEqual(['launchctl', 'load', '-w', plist]);
+  }
 });
 
 it('never prints a token from the repository URL', async () => {
