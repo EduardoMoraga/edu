@@ -9,7 +9,7 @@ import {
   exists,
   lessonCount,
   openWorkspace
-} from "./chunk-5B3MN32P.js";
+} from "./chunk-4XL45WOS.js";
 import {
   identityName
 } from "./chunk-3KJLMBHD.js";
@@ -179,4 +179,4 @@ export {
   sessionEnd,
   codexNotify
 };
-//# sourceMappingURL=chunk-FU5FFYL4.js.map
+//# sourceMappingURL=chunk-XQZ4SOM5.js.map
