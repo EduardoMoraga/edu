@@ -99,5 +99,9 @@ describe('dispatchHeadless', () => {
     expect(env!.OPENAI_API_KEY).toBe('sk-openai');
     expect(env!.NODE_EDU_TEST).toBe('kept');
     expect(env!.GITHUB_TOKEN).toBeUndefined();
+    // On Windows a worker still exiting holds its cwd and log inside the temp root, and cleanup fails with EBUSY.
+    const alive = () => { try { process.kill(started.pid!, 0); return true; } catch { return false; } };
+    while (alive() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    expect(alive()).toBe(false);
   });
 });

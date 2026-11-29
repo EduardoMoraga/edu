@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { appendLog, journalName } from '../brain/catalog.js';
 import { logLockDir } from '../brain/note-lock.js';
 import { CHEIL_REMOTE } from '../profile/profile.js';
@@ -32,20 +32,31 @@ const write = (m: { vault: string }, path: string, text: string) => {
 const read = (m: { vault: string }, path: string) => readFileSync(join(m.vault, path), 'utf8');
 const sync = (m: { home: string }, host: string, cloud = false) => syncBrain({ eduHome: m.home, host, cloud, env });
 
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'edu-sync-'));
-  env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig');
+// The seeded remote is built once per file and copied per test: on Windows every git spawn costs, and the
+// per-test setup must stay well inside the hook timeout.
+let template: string;
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), 'edu-sync-template-'));
+  env.GIT_CONFIG_GLOBAL = join(template, 'gitconfig');
   writeFileSync(env.GIT_CONFIG_GLOBAL, '');
-  git(root, 'init', '-q', '--bare', '-b', 'main', 'remote.git');
-  const seed = join(root, 'seed');
-  git(root, 'init', '-q', '-b', 'main', seed);
+  git(template, 'init', '-q', '--bare', '-b', 'main', 'remote.git');
+  const seed = join(template, 'seed');
+  git(template, 'init', '-q', '-b', 'main', seed);
   mkdirSync(join(seed, '01-CONOCIMIENTO', '0-index'), { recursive: true });
   mkdirSync(join(seed, '01-CONOCIMIENTO', '1-canonical'), { recursive: true });
   writeFileSync(join(seed, '01-CONOCIMIENTO', '0-index', 'INDEX.md'), 'Generated: 0\n');
   writeFileSync(join(seed, '01-CONOCIMIENTO', '1-canonical', 'D-x.md'), note('first'));
   git(seed, 'add', '-A');
   git(seed, 'commit', '-qm', 'seed');
-  git(seed, 'push', '-q', join(root, 'remote.git'), 'main');
+  git(seed, 'push', '-q', join(template, 'remote.git'), 'main');
+});
+afterAll(() => rmSync(template, { recursive: true, force: true }));
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'edu-sync-'));
+  env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig');
+  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
+  cpSync(join(template, 'remote.git'), join(root, 'remote.git'), { recursive: true });
   a = machine('a');
   b = machine('b');
 });
