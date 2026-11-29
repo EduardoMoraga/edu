@@ -308,7 +308,7 @@ context stays lean. In a shell, `edu brief [goal]` prints the same session brief
 `edu brain read <ref>` prints one note.
 
 **The brief fits a token budget.** The size is `--budget <n>` on `edu brief` (or `maxTokens` on
-`edu_brief`), else `EDU_BRIEF_TOKENS`, else `brief.budgetTokens` in `.edu/config.json`, else 1500.
+`edu_brief`), else `EDU_BRIEF_TOKENS`, else `brief.budgetTokens` in `.edu/config.json`, else 2400.
 Decisions and lessons fill it in rank order: active decisions, proven lessons, candidate lessons;
 within each, stronger claim band, notes from `user`, then newest. A bigger budget admits more notes,
 a smaller one keeps the best, and the same brain always prints the same brief.

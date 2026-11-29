@@ -508,7 +508,7 @@ interface EduConfig {
     context: {
         budgetTokens: number;
     };
-    /** The session brief (hook, `edu brief`, `edu_brief`): `budgetTokens` is its size; `EDU_BRIEF_TOKENS` and a flag override it. Default 1500. */
+    /** The session brief (hook, `edu brief`, `edu_brief`): `budgetTokens` is its size; `EDU_BRIEF_TOKENS` and a flag override it. Default 2400. */
     brief?: {
         budgetTokens: number;
     };

@@ -212,12 +212,14 @@ Single sources worth knowing:
   `edu brief` and the `edu_brief` tool.
 - **The brief budget.** `resolveBriefBudget` (`src/context/budget.ts`) sizes the brief for all three: the
   caller's request (`edu brief --budget`, `maxTokens`), then `EDU_BRIEF_TOKENS`, then `brief.budgetTokens`
-  in the config, then 1500. Without a query, `assembleContext` fills the budget with decisions and lessons
-  in a fixed rank: active decision, proven lesson, candidate lesson; then claim band (verified, inferred,
-  hypothesis or none), then `source: user`, then newest `created`, then id. The first note that does not
-  fit ends the walk and the rest are `deferred`. The rank reads only note content, never the clock or
-  exposure, so the same brain gives byte-identical output; `edu brief --json` reports `budgetTokens`,
-  `tokens` and `deferred`.
+  in the config, then 2400. Without a query, `assembleContext` fills the budget with decisions and lessons,
+  alternating the two ranked lists; each list ranks proven lessons before candidates, then claim band
+  (verified, inferred, hypothesis or none), then `source: user`, then newest `created`, then id. Each note
+  shows its title and a 60-token gist (a query keeps a 120-token window of the matching text). The first note
+  that does not fit ends the walk and the rest are `deferred`. The room for the index pointer is held until the
+  pointer itself is added, so neither episodes nor canonical hits can crowd it out (open work in a query
+  brief outranks it). The rank reads only note content, never the clock or exposure, so the same brain
+  gives byte-identical output; `edu brief --json` reports `budgetTokens`, `tokens` and `deferred`.
 - **Memory.** Hosts call the MCP tools. Writes go through `brain` (exclusive create, note locks, redaction,
   claim bands); invalid notes are quarantined, reported by lint, doctor and the brief, never overwritten.
 - **A run.** `edu run` and detached orchestrations go through `orchestrator/session.ts`: brief → plan
