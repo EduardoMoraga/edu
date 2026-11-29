@@ -317,6 +317,13 @@ muestran como `unbanded`. Cada sesión empieza con un brief breve; el resto se c
 demanda (`edu_recall`, `edu_read`), de modo que el contexto se mantiene ligero. En una terminal,
 `edu brief [objetivo]` imprime el mismo brief y `edu brain read <ref>` una nota.
 
+**El brief cabe en un presupuesto de tokens.** Su tamaño es `--budget <n>` en `edu brief` (o `maxTokens`
+en `edu_brief`), si no `EDU_BRIEF_TOKENS`, si no `brief.budgetTokens` en `.edu/config.json`, si no 1500.
+Las decisiones y lecciones lo llenan por rango: decisiones activas, lecciones probadas, lecciones
+candidatas; dentro de cada grupo, banda más fuerte, notas de `user` y las más nuevas. Un presupuesto
+mayor admite más notas, uno menor conserva las mejores, y el mismo cerebro imprime siempre el mismo
+brief. `edu brief --json` añade `budgetTokens`, `tokens` y `deferred` (cantidad e ids).
+
 **No se pierde nada.** Crear una nota nunca sobrescribe un archivo: un nombre ocupado recibe
 `-2`, `-3`. Un archivo cuyo frontmatter Edu no puede leer queda en cuarentena: la búsqueda lo
 omite, `edu brain lint` lo lista como `unreadable` y el brief lo nombra, para que usted lo repare.

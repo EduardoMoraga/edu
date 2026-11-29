@@ -412,6 +412,8 @@ export interface EduConfig {
   roles: RoleSpec[];
   approvals: ApprovalPolicy;
   context: { budgetTokens: number };
+  /** The session brief (hook, `edu brief`, `edu_brief`): `budgetTokens` is its size; `EDU_BRIEF_TOKENS` and a flag override it. Default 1500. */
+  brief?: { budgetTokens: number };
   /** Explicit routes override solo/crew heuristics; unavailable routes fail closed. */
   routing?: Partial<Record<'executor' | 'advisor' | 'reviewer', { cli: CliId; model?: string }>>;
   execution?: { maxSpawns: number; maxConcurrency: number; timeoutMs: number; maxAdvisorCalls: number };

@@ -26,7 +26,7 @@ export function stopsAtCeiling(parent: string, env: NodeJS.ProcessEnv = process.
   return list.split(delimiter).filter(Boolean).some(entry => norm(entry) === target);
 }
 
-export interface WorkspaceSettings { brainDir?: string; sourcesDir?: string; identity?: WorkspaceIdentity; lang?: 'en' | 'es' }
+export interface WorkspaceSettings { brainDir?: string; sourcesDir?: string; identity?: WorkspaceIdentity; lang?: 'en' | 'es'; briefBudgetTokens?: number }
 
 /** The brain folder of a location. */
 export function brainPath(location: BrainLocation): string {
@@ -65,6 +65,8 @@ export async function readWorkspaceSettings(eduRoot: string): Promise<WorkspaceS
   const sourcesDir = text(config.sourcesDir);
   if (sourcesDir) settings.sourcesDir = sourcesDir;
   if (config.lang === 'en' || config.lang === 'es') settings.lang = config.lang;
+  const briefBudget = (config.brief as { budgetTokens?: unknown } | null | undefined)?.budgetTokens;
+  if (typeof briefBudget === 'number' && Number.isSafeInteger(briefBudget) && briefBudget > 0) settings.briefBudgetTokens = briefBudget;
   const identity = config.identity as Record<string, unknown> | undefined;
   const name = text(identity?.name);
   if (identity && typeof identity === 'object' && name) {
