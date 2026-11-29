@@ -1,6 +1,6 @@
 ---
 name: edu-remember
-description: "Save something durable to the Edu second brain: a decision, hypothesis, commitment or lesson, or propose a canonical truth. Triggers: 'remember this', 'note that we decided', 'save this lesson', 'I promise to', 'remind me'; 'recuerda esto', 'anota que decidimos', 'guarda esta lección', 'me comprometo a', 'apúntalo'."
+description: "Save something durable to the Edu second brain: a decision, hypothesis, commitment or lesson, or propose a canonical truth. Triggers: 'remember this', 'note that we decided', 'save this lesson', 'I promise to', 'remind me'; 'recuerda esto', 'anota que decidimos', 'guarda esta lección', 'me comprometo a', 'apúntalo', 'anótalo', 'anota esto', 'anota que usamos'."
 ---
 
 # Edu remember
