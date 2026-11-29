@@ -1,6 +1,6 @@
 ---
 name: quick
-description: "Small chores (a rename, a config tweak, a typo, a one-file fix): one builder, one deterministic check, no spec approval."
+description: "Small chores (a rename, a config tweak, a typo, a one-file fix): one builder, one deterministic check, no spec approval. Triggers: 'arregla el typo', 'corrige el typo', 'cámbiale el nombre', 'cambia el nombre', 'renombra', 'un cambio chico', 'un cambio pequeño', 'un arreglo rápido', 'arreglo rápido', 'un ajuste chico', 'un solo archivo'."
 harness: H2
 requireSpecApproval: false
 maxFixRounds: 1
