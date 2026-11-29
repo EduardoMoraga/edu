@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -39,13 +39,52 @@ describe('crew MCP tools', () => {
       expect(status.isError).not.toBe(true);
       expect(text.length).toBeGreaterThan(0);
       expect(estimateTokens(text)).toBeLessThanOrEqual(8);
-      const review = await client.callTool({ name: 'edu_crew_review', arguments: { base: 'main', maxTokens: 32 } });
+      const review = await client.callTool({ name: 'edu_crew_review', arguments: { base: 'main' } });
       expect(review.isError).not.toBe(true);
-      expect(review.content.find(item => item.type === 'text')?.text).toMatch(/"cli":"(?:codex|claude)"/);
+      const report = JSON.parse(review.content.find(item => item.type === 'text')?.text ?? '{}');
+      // The default panel is two reviewers.
+      expect(report.panel.map((member: { cli: string }) => member.cli).sort()).toEqual(['claude', 'codex']);
+      // A reply bound tight still opens with the readable summary.
+      const bounded = await client.callTool({ name: 'edu_crew_review', arguments: { base: 'main', maxTokens: 32 } });
+      expect(bounded.content.find(item => item.type === 'text')?.text).toMatch(/^\{"summary":"Reviewed the diff against main/);
     } finally {
       await client.close();
       await server.close();
     }
+  });
+
+  it('reviews a plan with an explicit panel through edu_crew_review and refuses bad panel arguments', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edu-crew-review-mcp-')); roots.push(root);
+    const location = { scope: 'project' as const, root };
+    await openBrain([location]).init(location);
+    await writeFile(join(root, 'plan.md'), '# Plan\n1. Migrate.\n');
+    const finding = '```json\n{"findings":[{"severity":"high","claim":"The migration has no rollback path"}]}\n```';
+    const asked: CliId[] = [];
+    const engineFactory = (cli: CliId): Engine => ({
+      cli, available: async () => true, capabilities: { readonly: 'enforced', isolation: 'host', limitations: [] },
+      async *run() { asked.push(cli); yield { type: 'agent.text', agentId: 'review', text: finding, at: new Date().toISOString() } satisfies EduEvent; },
+    });
+    const server = createEduMcpServer({ locations: [location], env: {}, crewOptions: { brainRoot: root, workspaceRoot: root, detectClis: async () => ['claude', 'codex', 'pi'], engineFactory } });
+    const client = new Client({ name: 'crew-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport); await client.connect(clientTransport);
+    try {
+      const tool = (await client.listTools()).tools.find(entry => entry.name === 'edu_crew_review')!;
+      expect(Object.keys(tool.inputSchema.properties ?? {}).sort()).toEqual(['base', 'cli', 'clis', 'maxTokens', 'plan', 'reviewers']);
+      const text = async (args: Record<string, unknown>) => {
+        const reply = await client.callTool({ name: 'edu_crew_review', arguments: args });
+        return { isError: reply.isError, text: reply.content.find(item => item.type === 'text')?.text ?? '' };
+      };
+      const ok = await text({ plan: 'plan.md', clis: ['pi', 'codex'] });
+      expect(ok.isError).not.toBe(true);
+      const report = JSON.parse(ok.text);
+      expect(report.panel.map((member: { cli: string }) => member.cli)).toEqual(['pi', 'codex']);
+      expect(report.findings).toMatchObject([{ reviewers: ['pi', 'codex'], severity: 'high' }]);
+      expect(asked.sort()).toEqual(['codex', 'pi']);
+      for (const args of [{ reviewers: 0 }, { reviewers: 6 }, { clis: ['gpt'] }, { clis: [] }, { plan: 'plan.md', base: 'main' }, { plan: '../outside.md' }]) {
+        expect((await text(args)).isError, JSON.stringify(args)).toBe(true);
+      }
+    } finally { await client.close(); await server.close(); }
   });
 
   it('pages a sanitized crew artifact through MCP and rejects invalid offsets', async () => {

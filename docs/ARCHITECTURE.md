@@ -271,7 +271,7 @@ tools. **Access** follows each tool's annotations: a crew worker can call only `
 | `edu_route` | full | read-only | Which playbook and skill fit a task, and why; no model runs |
 | `edu_orchestrate` | full | destructive | Start a detached orchestration with a visible spec |
 | `edu_crew_approve` | full | destructive | Decide the gate a job waits on; needs its `requestId`, recorded as `host-llm` |
-| `edu_crew_review` | full | destructive | Read-only review by a different available CLI |
+| `edu_crew_review` | full | destructive | Read-only review of a diff or plan by a panel of independent CLIs; one merged findings list with who raised each |
 
 ## 7. CLI commands (*checked*)
 
@@ -298,7 +298,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu ui` | Open the live view, or replay a recorded run |
 | `edu demo` | Watch a scripted crew in the live view (no LLM) |
 | `edu deck` | Show the brain, the latest spec and crew jobs (`--json` feeds the Edu Deck) |
-| `edu crew` | Dispatch, inspect, cancel, approve or reject crew jobs |
+| `edu crew` | Dispatch, inspect, cancel, approve or reject crew jobs; `edu crew review` runs a read-only review panel |
 | `edu watch` | Watch crew jobs live |
 | `edu presence` | List the agents live in this profile; `edu presence touch` registers one |
 | `edu experiment` | Run approved commands in disposable workspace copies |

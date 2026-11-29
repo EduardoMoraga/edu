@@ -219,9 +219,13 @@ configuración de OpenCode no niegue. Las opciones exactas por CLI están en la
 /edu:review main
 ```
 
-Un revisor de solo lectura de **otro proveedor** revisa su diff (`edu_crew_review`) y
-devuelve hallazgos ordenados por severidad. Si no hay otro proveedor instalado, Edu solicita
-que seleccione explícitamente un revisor disponible.
+Un panel de dos revisores independientes de solo lectura (primero otros proveedores, luego su
+propia CLI como instancia nueva) revisa su diff o un archivo de plan (`edu_crew_review`, o
+`edu crew review --base main` en una terminal) y devuelve **una lista unificada de hallazgos que
+indica qué revisores los señalaron**. Edu los une por archivo, línea y redacción, sin otra llamada
+a un modelo. Si un revisor falla, el panel sigue. Con un solo revisor instalado la revisión se
+ejecuta igual y avisa que su evidencia es más débil. Pida `--reviewers 3` o nombre revisores con
+`--cli claude codex`.
 
 **Centro de control.** `edu watch` en una segunda terminal muestra cada trabajo del equipo en
 vivo: agentes, estado, tokens y costo, incluidos los que esperan su aprobación.

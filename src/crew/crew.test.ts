@@ -187,9 +187,10 @@ describe('crew jobs', () => {
 
   it('does not choose the caller as its own reviewer when its environment identifies it', async () => {
     const f = await fixture();
+    // A panel of one shows who is picked first: never the caller when another reviewer is available.
     const reviewBy = async (callerEnv: NodeJS.ProcessEnv) => (await createCrew({ brainRoot: f.root, store: f.store, callerEnv,
-      detectClis: async () => ['claude', 'codex'], diff: async () => '',
-      engineFactory: cli => engine(cli, [{ type: 'agent.text', agentId: 'r', text: 'Review.', at: new Date().toISOString() }]) }).review()).cli;
+      detectClis: async () => ['claude', 'codex'], diff: async () => 'diff --git a/x b/x\n+changed',
+      engineFactory: cli => engine(cli, [{ type: 'agent.text', agentId: 'r', text: 'Review.', at: new Date().toISOString() }]) }).review({ reviewers: 1 })).panel[0]!.cli;
     expect(await reviewBy({ CLAUDECODE: '1' })).toBe('codex');
     expect(await reviewBy({ CODEX_THREAD_ID: 't-1' })).toBe('claude');
     // Codex started by Claude Code sees both hosts' variables: nobody is named, so nobody is ruled out.
@@ -336,16 +337,17 @@ describe('crew jobs', () => {
   it('chooses a different available vendor for read-only reviews and returns a queued timeout result', async () => {
     const f = await fixture();
     const job = await f.store.create({ cli: 'codex', task: 'Pending task', mode: 'headless', cwd: f.root, autonomy: 'ask' });
-    let actualCli: CliId | undefined;
+    const askedClis: CliId[] = [];
     let autonomy = '';
     const reviewer = engine('claude', [{ type: 'agent.text', agentId: 'r', text: 'No blockers.', at: new Date().toISOString() }], request => {
-      actualCli = request.cli;
+      askedClis.push(request.cli);
       autonomy = request.autonomy;
     });
     const crew = createCrew({ brainRoot: f.root, store: f.store, engineFactory: () => reviewer, detectClis: async () => ['codex', 'claude'], diff: async base => `diff ${base}` });
     const review = await crew.review({ callerCli: 'codex', base: 'main' });
-    expect(review.cli).toBe('claude');
-    expect(actualCli).toBe('claude');
+    // The other vendor first, then the caller's own CLI as a fresh instance.
+    expect(review.panel.map(member => member.cli)).toEqual(['claude', 'codex']);
+    expect(askedClis.sort()).toEqual(['claude', 'codex']);
     expect(autonomy).toBe('readonly');
     let clock = 1000;
     const waitingCrew = createCrew({ brainRoot: f.root, store: f.store, clock: () => clock, sleep: async ms => { clock += ms; } });
@@ -353,7 +355,7 @@ describe('crew jobs', () => {
     expect(clock).toBe(1500);
     const failingCrew = createCrew({ brainRoot: f.root, store: f.store, engineFactory: () => engine('claude', [
       { type: 'agent.end', agentId: 'review', ok: false, summary: 'Provider failed.', at: new Date().toISOString() },
-    ]), detectClis: async () => ['claude'], diff: async () => '' });
+    ]), detectClis: async () => ['claude'], diff: async () => 'diff --git a/x b/x\n+changed' });
     await expect(failingCrew.review({ cli: 'claude', callerCli: 'codex', base: 'main' })).rejects.toThrow('reviewer ended unsuccessfully');
   });
 

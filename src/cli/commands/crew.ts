@@ -1,7 +1,7 @@
 /** `edu crew` commands for dispatch, job inspection, and the detached worker. */
 import type { Command } from 'commander';
 import { CLI_IDS, type CliId } from '../../core/contracts.js';
-import { createCrew, runWorker } from '../../crew/index.js';
+import { createCrew, runWorker, type CrewOptions } from '../../crew/index.js';
 import { CREW_BRAIN_ENV } from '../../crew/headless.js';
 import { isCrewWorker } from '../../crew/store.js';
 import { CREW_POLICY_ENV, decodeWorkerPolicy } from '../../workspace/config.js';
@@ -16,9 +16,9 @@ function parseCli(value: string): CliId {
 }
 
 export function registerCrew(program: Command, ctx: CliContext): void {
-  const crew = async (cwd: string) => {
+  const crew = async (cwd: string, extra: CrewOptions = {}) => {
     const ws = await openWorkspace(ctx, cwd);
-    return createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: cwd });
+    return createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: cwd, ...extra });
   };
   /** People get a short view; `--json` keeps the job record for scripts (compact, one line, as before 6.0). */
   const print = (json: boolean | undefined, value: unknown, view: () => string[]) => { ctx.out(json ? JSON.stringify(value) : view().join('\n')); };
@@ -75,6 +75,22 @@ export function registerCrew(program: Command, ctx: CliContext): void {
         ctx.out(JSON.stringify(await (await crew(g.cwd)).approve(id!, approved, { by: opts.via, requestId: opts.request, env: ctx.env })));
       }));
   }
+  root.command('review')
+    .description('independent read-only review of a diff or a plan by several CLIs, merged into one findings list')
+    .option('--base <ref>', 'git ref to diff against (default HEAD)')
+    .option('--plan <file>', 'review a plan or spec file in the workspace instead of a diff')
+    .option('--reviewers <n>', 'how many reviewers to ask (default 2, at most every installed read-only CLI)')
+    .option('--cli <id...>', 'ask exactly these CLIs, in this order (claude, codex, pi)')
+    .option('--json', 'print the report (for scripts)')
+    .action(action<{ base?: string; plan?: string; reviewers?: string; cli?: string[]; json?: boolean }>(ctx, async ({ g, opts }) => {
+      // Like its MCP tool, a review starts agents: a crew worker never does.
+      if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot start reviews');
+      const detectClis = ctx.availableClis ? async () => ctx.availableClis! : ctx.detectClis;
+      const report = await (await crew(g.cwd, { callerEnv: ctx.env, engineFactory: ctx.engineFactory, detectClis })).review({
+        base: opts.base, plan: opts.plan, reviewers: opts.reviewers === undefined ? undefined : Number(opts.reviewers), clis: opts.cli?.map(parseCli),
+      });
+      print(opts.json || g.json, report, () => report.summary.split('\n'));
+    }));
   root.command('worker <id>')
     .description('run a queued crew job (internal detached entry point)')
     .action(async (id: string) => {

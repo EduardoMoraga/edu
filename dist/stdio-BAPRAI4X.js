@@ -1,6 +1,6 @@
 import {
   createEduMcpServer
-} from "./chunk-66IEL6QY.js";
+} from "./chunk-M2LU6AIA.js";
 import {
   selectWorkspace
 } from "./chunk-V7PY3J53.js";
@@ -12,7 +12,7 @@ import {
   startHeartbeat
 } from "./chunk-2XG4GDFC.js";
 import "./chunk-QD5ELPAA.js";
-import "./chunk-R2T3KICD.js";
+import "./chunk-PG3FKJ6H.js";
 import {
   identifyAgent
 } from "./chunk-VSUT5F4U.js";
@@ -127,4 +127,4 @@ export {
   resolveReboundLocations,
   runStdioServer
 };
-//# sourceMappingURL=stdio-5IRP3ZCA.js.map
+//# sourceMappingURL=stdio-BAPRAI4X.js.map

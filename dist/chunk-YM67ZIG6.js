@@ -134,7 +134,7 @@ import {
   CREW_BRAIN_ENV,
   createCrew,
   runWorker
-} from "./chunk-R2T3KICD.js";
+} from "./chunk-PG3FKJ6H.js";
 import {
   identifyAgent
 } from "./chunk-VSUT5F4U.js";
@@ -291,7 +291,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-MDN4C6YE.js");
+      const { runContextBench } = await import("./bench-context-7EY3LVCX.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -1295,9 +1295,9 @@ function parseCli2(value) {
   return value;
 }
 function registerCrew(program, ctx) {
-  const crew = async (cwd) => {
+  const crew = async (cwd, extra = {}) => {
     const ws = await openWorkspace(ctx, cwd);
-    return createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: cwd });
+    return createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: cwd, ...extra });
   };
   const print = (json2, value, view) => {
     ctx.out(json2 ? JSON.stringify(value) : view().join("\n"));
@@ -1333,6 +1333,17 @@ function registerCrew(program, ctx) {
       ctx.out(JSON.stringify(await (await crew(g.cwd)).approve(id, approved, { by: opts.via, requestId: opts.request, env: ctx.env })));
     }));
   }
+  root.command("review").description("independent read-only review of a diff or a plan by several CLIs, merged into one findings list").option("--base <ref>", "git ref to diff against (default HEAD)").option("--plan <file>", "review a plan or spec file in the workspace instead of a diff").option("--reviewers <n>", "how many reviewers to ask (default 2, at most every installed read-only CLI)").option("--cli <id...>", "ask exactly these CLIs, in this order (claude, codex, pi)").option("--json", "print the report (for scripts)").action(action(ctx, async ({ g, opts }) => {
+    if (isCrewWorker(ctx.env)) throw new Error("A crew worker cannot start reviews");
+    const detectClis = ctx.availableClis ? async () => ctx.availableClis : ctx.detectClis;
+    const report = await (await crew(g.cwd, { callerEnv: ctx.env, engineFactory: ctx.engineFactory, detectClis })).review({
+      base: opts.base,
+      plan: opts.plan,
+      reviewers: opts.reviewers === void 0 ? void 0 : Number(opts.reviewers),
+      clis: opts.cli?.map(parseCli2)
+    });
+    print(opts.json || g.json, report, () => report.summary.split("\n"));
+  }));
   root.command("worker <id>").description("run a queued crew job (internal detached entry point)").action(async (id) => {
     const globalRoot = globalHome(ctx);
     const refuse = (why) => {
@@ -3687,7 +3698,7 @@ function registerIntegrations(program, ctx) {
   );
   program.command("mcp").description("serve the brain over MCP (stdio) for any MCP-capable CLI").action(
     action(ctx, async ({ g }) => {
-      const { runStdioServer } = await import("./stdio-5IRP3ZCA.js");
+      const { runStdioServer } = await import("./stdio-BAPRAI4X.js");
       await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -3812,7 +3823,7 @@ function registerMcpProject(program, ctx) {
   mcp.option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <full|memory>", "tool surface: full (default) or memory only (env EDU_MCP_PROFILE)").action(
     action(ctx, async ({ g, opts }) => {
       if (opts.profile && opts.profile !== "full" && opts.profile !== "memory") throw new Error("Unknown MCP tool profile; use full or memory");
-      const { runStdioServer } = await import("./stdio-5IRP3ZCA.js");
+      const { runStdioServer } = await import("./stdio-BAPRAI4X.js");
       await runStdioServer({ cwd: g.cwd, project: opts.project, toolProfile: opts.profile, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -4005,7 +4016,7 @@ function registerLive(program, ctx) {
       }
       if (!text) throw new Error("a goal is required");
       if (opts.detach) {
-        const [{ createCrew: createCrew2 }, { isCrewWorker: isCrewWorker2 }] = await Promise.all([import("./crew-PHV45ROD.js"), import("./store-C7HCJYHQ.js")]);
+        const [{ createCrew: createCrew2 }, { isCrewWorker: isCrewWorker2 }] = await Promise.all([import("./crew-GIKETK47.js"), import("./store-C7HCJYHQ.js")]);
         if (isCrewWorker2(ctx.env)) throw new Error("A crew worker cannot start detached runs");
         const ws = await openWorkspace(ctx, g.cwd);
         const job = await createCrew2({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: g.cwd, engineFactory: ctx.engineFactory, detectClis: ctx.detectClis }).orchestrate({
@@ -5124,4 +5135,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-ALF6NYB3.js.map
+//# sourceMappingURL=chunk-YM67ZIG6.js.map
