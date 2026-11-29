@@ -20,7 +20,7 @@ import type { BrainLocation } from '../core/contracts.js';
 import { createEduMcpServer } from '../mcp/server.js';
 import { seedCorpus } from '../bench/retrieval.js';
 import type { CliContext } from './context.js';
-import { SESSION_BRIEF_TOKENS, sessionStart, workspaceBrief } from './hooks.js';
+import { sessionStart, workspaceBrief } from './hooks.js';
 
 export interface ToolCost { name: string; tokens: number }
 export interface ToolProfileCost { tools: number; tokens: number; bytes: number; perTool: ToolCost[] }
@@ -120,7 +120,7 @@ export async function runContextBench(options: { tmpRoot?: string } = {}): Promi
     const prefixTokens = estimateTokens(prefix);
     const locations: BrainLocation[] = [{ scope: 'project', root: join(cwd, '.edu') }];
     return {
-      brief: { budgetTokens: SESSION_BRIEF_TOKENS, tokens: estimateTokens(plain.text), bytes: bytes(plain.text), hookTokens: estimateTokens(first), hookBytes: bytes(first) },
+      brief: { budgetTokens: plain.pack.budgetTokens, tokens: estimateTokens(plain.text), bytes: bytes(plain.text), hookTokens: estimateTokens(first), hookBytes: bytes(first) },
       stability: {
         identical: first === second,
         firstTokens: estimateTokens(first),
