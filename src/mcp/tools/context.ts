@@ -11,7 +11,7 @@ import { NoteConflictError, openBrain, type Brain } from '../../brain/index.js';
 import { cleanTitle } from '../../brain/clean-text.js';
 import { brainPath, isInside } from '../../brain/location.js';
 import { truncateToTokens } from '../../context/index.js';
-import { agentFromEnv } from '../../core/agent.js';
+import { identifyAgent } from '../../core/agent.js';
 import type { BrainLocation, Note, NoteOrigin } from '../../core/contracts.js';
 import { createCrew, type CrewOptions } from '../../crew/index.js';
 import { boundedCapabilities } from '../capabilities.js';
@@ -112,7 +112,10 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   const env = opts.env ?? process.env;
   // The person's global home: the crew reads its safety policy and keeps approval decisions there, outside the workspace.
   const crewOptions = { ...opts.crewOptions, globalRoot: opts.crewOptions?.globalRoot ?? eduHomeOf(env) };
-  const agent = agentFromEnv(env);
+  // The MCP client names itself in `initialize`, after this server exists (and hosts like Codex give the server no
+  // variables), so each write asks who is writing now. A bad EDU_AGENT refuses to start here, not at the first write.
+  const agent = () => identifyAgent({ env, clientName: server.server.getClientVersion()?.name });
+  agent();
   let brain = openBrain(opts.locations, { agent });
   let crew = createCrew({ ...crewOptions, locations: opts.crewOptions?.locations ?? opts.locations });
   let eduMdPath = opts.eduMdPath ?? join(opts.locations[0]!.root, 'EDU.md');

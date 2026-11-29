@@ -46,7 +46,7 @@ export function registerOrchestrationTools(ctx: ToolContext): void {
     base: z.string().optional().describe('Git ref to diff against (default HEAD)'), plan: z.string().optional().describe('A plan or spec file in the workspace, instead of a diff'),
     reviewers: optionalInt(1, 5, 'Panel size (default 2)'), clis: reviewClis, cli: cliIds.optional(), maxTokens: tokenLimit,
   }, async ({ cli, clis, reviewers, base, plan }) => {
-    const { summary, ...report } = await ctx.crew.review({ cli, clis, reviewers, base, plan, callerCli: detectCallerCli(process.env, ctx.server.server.getClientVersion()?.name) });
+    const { summary, ...report } = await ctx.crew.review({ cli, clis, reviewers, base, plan, callerCli: detectCallerCli(ctx.env, ctx.server.server.getClientVersion()?.name) });
     // The summary leads: a reply cut at maxTokens still starts with the ranked list.
     return JSON.stringify({ summary, ...report });
   }, async () => REVIEW_REPLY_TOKENS);

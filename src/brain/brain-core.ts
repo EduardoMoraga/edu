@@ -63,7 +63,7 @@ export interface BrainCore {
   /** The first location: new notes, shadows and the index go here. */
   readonly primary: BrainLocation;
   readonly viewOptions: ViewOptions;
-  /** Whose writes these are: the owner of the turn and the journal file of every log line. */
+  /** Whose writes these are, as of now: the owner of the turn and the journal file of every log line. */
   readonly agent: AgentId;
   /** The location owning a file (by brain folder); the primary when none does. */
   locationOf(path: string): BrainLocation;
@@ -93,7 +93,7 @@ export interface BrainCore {
   batch<T>(work: () => Promise<T>): Promise<T>;
 }
 
-export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOptions, agent: AgentId): BrainCore {
+export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOptions, agent: () => AgentId): BrainCore {
   const primary = locations[0]!;
   const locationOf = (path: string) => locations.find(loc => isInside(brainPath(loc), path)) ?? primary;
   const withExposure = async (notes: Note[]): Promise<Note[]> => {
@@ -114,7 +114,7 @@ export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOpt
     lastProblems = scan.problems;
     return withExposure(scan.notes);
   };
-  const log = (note: Note, op: LogOp) => appendLog(brainPath(locationOf(note.path)), { op, id: note.meta.id, title: note.meta.title, agent });
+  const log = (note: Note, op: LogOp) => appendLog(brainPath(locationOf(note.path)), { op, id: note.meta.id, title: note.meta.title, agent: agent() });
   const rootOf = (path: string) => locationOf(path).root;
   const withRoots = async <T>(roots: string[], body: () => Promise<T>): Promise<T> => {
     // Canonical real paths: an alias or junction to the same root must not take the same lock twice (self-timeout),
@@ -186,7 +186,8 @@ export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOpt
   };
 
   return {
-    locations, primary, viewOptions, agent,
+    locations, primary, viewOptions,
+    get agent() { return agent(); },
     locationOf, rootOf, withExposure, all,
     find: async (id: string) => (await all()).find(note => note.meta.id === id),
     problems: async () => lastProblems ?? (await overlayScan(locations)).problems,

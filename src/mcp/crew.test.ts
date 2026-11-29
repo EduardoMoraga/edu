@@ -216,11 +216,16 @@ describe('crew MCP tools', () => {
     } finally { await client.close(); await server.close(); }
   });
 
-  it('detects caller vendors from host environment hints', () => {
+  it('detects caller vendors from the variables each host sets', () => {
     expect(detectCallerCli({ CLAUDECODE: '1' })).toBe('claude');
-    expect(detectCallerCli({ CODEX_SESSION: '1' })).toBe('codex');
-    expect(detectCallerCli({ PI_MODEL: 'x' })).toBe('pi');
-    expect(detectCallerCli({ OPENCODE: '1' })).toBe('opencode');
+    expect(detectCallerCli({ CODEX_THREAD_ID: 't-1' })).toBe('codex');
+    expect(detectCallerCli({ PI_CODING_AGENT: 'true' })).toBe('pi');
+    expect(detectCallerCli({ OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_1' })).toBe('opencode');
+    expect(detectCallerCli({ ANTIGRAVITY_AGENT: '1' })).toBe('agy');
+    // User input is not a host, a host the crew cannot start is no caller, and nested hosts name no one.
+    expect(detectCallerCli({ CODEX_HOME: '/x', PI_OFFLINE: '1' })).toBeUndefined();
+    expect(detectCallerCli({ CURSOR_AGENT: '1' })).toBeUndefined();
+    expect(detectCallerCli({ CLAUDECODE: '1', CODEX_THREAD_ID: 't-1' })).toBeUndefined();
     expect(detectCallerCli({})).toBeUndefined();
   });
 });

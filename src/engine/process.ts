@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { spawnCli } from '../platform/index.js';
-import { childEnv } from '../platform/child-env.js';
+import { childEnv, cliOf } from '../platform/child-env.js';
 import { killTree, trackChild } from '../platform/process-tree.js';
 import { access } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -51,7 +51,9 @@ export async function* runJsonlProcess(
 ): AsyncIterable<EduEvent> {
   let child: ChildProcess;
   try {
-    child = spawnCli(spec.command, spec.args, { cwd, env: childEnv(spec.command, { EDU_CREW_JOB: agentId }), detached: process.platform !== 'win32', stdio: [spec.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    // The worker names itself: its Edu MCP server gets no host variable from Codex, Cursor, OpenCode or Antigravity,
+    // and the dispatcher's EDU_AGENT is not forwarded (the allowlist drops it), so a worker never writes as its caller.
+    child = spawnCli(spec.command, spec.args, { cwd, env: childEnv(spec.command, { EDU_CREW_JOB: agentId, EDU_AGENT: cliOf(spec.command) }), detached: process.platform !== 'win32', stdio: [spec.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     if (spec.stdin !== undefined) {
       child.stdin?.on('error', () => undefined); // a child that exits early must not crash Edu with EPIPE
       child.stdin?.end(spec.stdin);

@@ -3,6 +3,7 @@ import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { cliOfAgent, identifyAgent } from '../core/agent.js';
 import type { Autonomy, BrainLocation, CliId, CrewDecisionBy, CrewJob, CrewJobMode, Engine, HarnessLevel, OrchestrationMode } from '../core/contracts.js';
 import { detectEngines, createEngine } from '../engine/index.js';
 import { enforcesReadonly } from '../engine/autonomy.js';
@@ -249,8 +250,7 @@ export function createCrew(options: CrewOptions = {}) {
     },
     async review(input: ReviewInput = {}): Promise<ReviewReport> {
       const available = await detect();
-      const callerEnv = options.callerEnv ?? process.env;
-      const caller = input.callerCli ?? (callerEnv.ANTIGRAVITY || callerEnv.ANTIGRAVITY_AGENT || callerEnv.GEMINI_CLI ? 'agy' : undefined);
+      const caller = input.callerCli ?? cliOfAgent(identifyAgent({ env: options.callerEnv ?? process.env }));
       // The diff under review is untrusted input: only a CLI that enforces read-only may see it.
       const choice = selectPanel({ available, caller, enforced: readonlyEnforced, clis: input.clis ?? (input.cli ? [input.cli] : undefined), reviewers: input.reviewers });
       if (input.plan !== undefined && input.base !== undefined) throw new Error('Review a diff (base) or a plan, not both');

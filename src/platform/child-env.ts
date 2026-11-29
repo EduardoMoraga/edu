@@ -62,7 +62,8 @@ export interface ChildEnvOptions {
 }
 
 const CLI_IDS = new Set<string>(Object.keys(CLI_AUTH));
-const cliOf = (command: string): CliId | undefined => {
+/** The agent CLI a command starts (`claude`, `/usr/bin/codex`, `pi.cmd`), or undefined for any other program. */
+export const cliOf = (command: string): CliId | undefined => {
   const name = command.replace(/\\/g, '/').split('/').pop()!.replace(/\.(?:cmd|exe|bat|ps1)$/i, '').toLowerCase();
   return CLI_IDS.has(name) ? name as CliId : undefined;
 };
@@ -135,7 +136,15 @@ export function configuredPassthrough(source: NodeJS.ProcessEnv = process.env): 
  */
 export const MCP_FORWARDED_ENV = ['EDU_CREW_JOB', 'EDU_HOME', 'EDU_PROJECT', 'EDU_LOCK_WORKSPACE', 'EDU_MCP_PROFILE', 'EDU_CEILING_DIRECTORIES'] as const;
 
-/** Codex's MCP server entry for Edu: the launch command plus the variables Codex must forward (`env_vars`). */
-export function codexMcpEntry<T extends { command: string; args: string[] }>(launch: T): T & { env_vars: string[] } {
-  return { ...launch, env_vars: [...MCP_FORWARDED_ENV] };
+/**
+ * Codex's MCP server entry for Edu: the launch command, the variables Codex must forward (`env_vars`), and the agent
+ * it names (`env`). Codex gives its MCP servers no variable that says it is the host, so the entry says so.
+ */
+export function codexMcpEntry<T extends { command: string; args: string[] }>(launch: T): T & { env_vars: string[]; env: { EDU_AGENT: 'codex' } } {
+  return { ...launch, env_vars: [...MCP_FORWARDED_ENV], env: { EDU_AGENT: 'codex' } };
+}
+
+/** Antigravity's MCP server entry for Edu: Antigravity gives its MCP servers no host variable either. */
+export function agyMcpEntry<T extends { command: string; args: string[] }>(launch: T): T & { env: { EDU_AGENT: 'agy' } } {
+  return { ...launch, env: { EDU_AGENT: 'agy' } };
 }
