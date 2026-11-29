@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openBrain } from './brain.js';
-import { appendLog } from './catalog.js';
+import { appendLog, journalName, readJournal } from './catalog.js';
 import { resetLedgerCache } from './ledger.js';
 import { atomicWrite, resetNoteCache } from './store.js';
 
@@ -36,15 +36,24 @@ async function fixture() {
 }
 
 describe.runIf(posix)('brain writes never follow symbolic links out of the brain', () => {
-  it('skips a log.md that is a symlink to an external file (remote-controlled log)', async () => {
+  it('skips a journal file that is a symlink to an external file (remote-controlled journal)', async () => {
     const { brainDir, sentinel, brain } = await fixture();
-    await symlink(sentinel, join(brainDir, '0-index', 'log.md'));
+    await mkdir(join(brainDir, '0-index', 'journal'), { recursive: true });
+    await symlink(sentinel, join(brainDir, '0-index', 'journal', journalName('cli')));
     const { note } = await brain.remember({ tier: 'transitive', kind: 'lesson', title: 'Injected external append', body: 'Review test' });
     expect(await readFile(note.path, 'utf8')).toContain('Review test');
     expect(await readFile(sentinel, 'utf8')).toBe('SENTINEL\n');
-    expect(warnings.some(w => /log\.md.*symbolic link/.test(w))).toBe(true);
+    expect(warnings.some(w => /journal.*symbolic link/.test(w))).toBe(true);
     await appendLog(brainDir, { op: 'write', id: 'x', title: 'direct append' });
     expect(await readFile(sentinel, 'utf8')).toBe('SENTINEL\n');
+  });
+
+  it('skips a journal folder that is a symlink to an external folder', async () => {
+    const { brainDir, outside, brain } = await fixture();
+    await symlink(outside, join(brainDir, '0-index', 'journal'));
+    await brain.remember({ tier: 'transitive', kind: 'lesson', title: 'Through a linked journal folder', body: 'Review test' });
+    expect(await readdir(outside)).toEqual(['sentinel.txt']);
+    expect(warnings.some(w => /journal is a symbolic link/.test(w))).toBe(true);
   });
 
   it('skips catalog, INDEX, views and log when 0-index is a symlink to an external folder', async () => {
@@ -110,7 +119,7 @@ describe.runIf(posix)('brain writes never follow symbolic links out of the brain
     await brain.rebuildIndex();
     expect(await readFile(join(real, '3-transitive', `${note.meta.id}.md`), 'utf8')).toContain('Through the link');
     expect(await readFile(join(real, '0-index', 'catalog.md'), 'utf8')).toContain(note.meta.id);
-    expect(await readFile(join(real, '0-index', 'log.md'), 'utf8')).toContain(note.meta.id);
+    expect((await readJournal(join(root, 'brain'))).map(entry => entry.id)).toContain(note.meta.id);
     // A target spelled through the root's real path is inside too.
     await atomicWrite(join(real, '0-index', 'extra.md'), 'x', { root: join(root, 'brain') });
     expect(warnings).toEqual([]);

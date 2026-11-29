@@ -23,6 +23,7 @@ import { registerLearn } from './commands/learn.js';
 import { registerMcpProject } from './commands/mcp.js';
 import { registerPluginSetup } from './commands/plugins.js';
 import { registerRoute } from './commands/route.js';
+import { registerPresence } from './commands/presence.js';
 import { registerWatch } from './commands/watch.js';
 import { openHome, registerLive } from './commands/live.js';
 import { registerSetup } from './commands/setup.js';
@@ -36,7 +37,7 @@ import { packageVersion } from '../platform/package.js';
 
 const GROUPS: Array<[string, string[]]> = [
   ['Get started:', ['setup', 'create', 'init', 'vault', 'sync', 'join', 'install', 'uninstall', 'update', 'doctor', 'detach', 'capabilities', 'help']],
-  ['Work:', ['run', 'route', 'ui', 'demo', 'deck', 'crew', 'watch', 'experiment']],
+  ['Work:', ['run', 'route', 'ui', 'demo', 'deck', 'crew', 'watch', 'presence', 'experiment']],
   ['Brain:', ['brief', 'brain', 'context', 'reflect', 'dream', 'proposals', 'metrics', 'checks', 'eval', 'bench']],
   ['Integrations:', ['mcp', 'connect', 'statusline', 'hook']],
 ];
@@ -106,6 +107,7 @@ export function createProgram(overrides: Partial<CliContext> = {}, options: Prog
   registerCrew(program, ctx);
   registerDeck(program, ctx);
   registerWatch(program, ctx);
+  registerPresence(program, ctx);
   registerUpdate(program, ctx);
 
   // The root has an action (home/help), so commander adds no implicit `help` command; add it explicitly.

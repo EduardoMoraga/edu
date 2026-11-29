@@ -40,6 +40,7 @@ code changes, the test names what to update here.
 ├── .edu-local/approvals/<key>/ open crew gates (<jobId>.gate.json) and decisions, per job brain, outside every workspace
 ├── .edu-local/checks/<key>.json the check set a person accepted for a workspace (`edu checks accept`)
 ├── projects.json               registered workspaces (src/brain/registry.ts)
+├── state/presence/<agent>.json which agents are live in this profile (see Presence, turns and journals)
 ├── manifest.json               install manifest of `edu install` (global scope)
 ├── plugin-setup.json           what `edu setup` registered natively in each host
 └── …                           everything a project brain has (below)
@@ -48,7 +49,7 @@ code changes, the test names what to update here.
 ├── EDU.md                      the contract: identity, memory rules, protocol
 ├── config.json                 EduConfig (src/core/contracts.ts, validated in src/workspace/config.ts)
 ├── brain/                      the notes (`brainDir` in config.json can move them, e.g. into an Obsidian vault)
-│   ├── 0-index/                generated: INDEX.md, catalog.md, log.md, localized Obsidian Bases
+│   ├── 0-index/                generated: INDEX.md, catalog.md, localized Obsidian Bases; journal/<host>-<agent>.md is append-only, one writer each (a legacy log.md is still read)
 │   ├── 1-canonical/<kind>/     stable truth; proposed → accepted only by a person
 │   ├── 2-episodic/             one note per session, immutable once closed
 │   └── 3-transitive/           decisions, hypotheses, commitments and lessons (D-, H-, C-, L-) with lifecycles
@@ -77,6 +78,10 @@ A parsed profile cannot swap those bindings. `profile.json` in the home declares
 `edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
 
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
+
+### Presence, turns and journals
+
+Several agents (Claude, Codex, Pi, OpenCode, Antigravity, Cursor, Grok Bot, or a person at a terminal) can work in one profile. `EDU_AGENT` names the agent; unset means `cli`, and an unknown value is an error that lists the allowed ids. Each agent keeps its own presence record, `<home>/state/presence/<agent>.json`, refreshed every 60 s by its MCP server, by `edu presence touch` (for hooks and copy-paste doors) and by brain-writing commands; a record is live for 120 s. `edu presence [--json]` lists them. Before a brain mutation runs, the agent takes the turn of the brain folder (`<brain>/.edu-local/locks/turn.lock`, a `mkdir` lock like the usage and log locks, and the outermost of the three). A waiter that times out is told which agent holds the turn, and a turn is reclaimed only when it is old and its process is gone. The turn is re-entrant within one process, so a write that calls another write does not wait on itself. Brain operations are appended to the agent's own journal, `0-index/journal/<host>-<agent>.md`, so machines never conflict in a journal (a conflict still merges as the union of both sides). `readJournal` merges the journals with a legacy `0-index/log.md`, oldest first.
 
 A host without the MCP server copies one door, not both. Personal and Grok Bot copy `templates/doors/personal/AGENTS.md`. The `cheil-vault-edu` environment copies `templates/doors/cheil/AGENTS.md`. Each door names `edu brief`, `edu recall` (`edu brain recall`) and `edu join --cloud` with that profile, and it keeps `EDU_HOME`. `npm run build:plugins` writes the same files under `plugins/doors/`. The guide is `docs/guides/without-mcp.md`.
 
@@ -121,6 +126,7 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | engine | domain | core, platform |
 | brain | domain | core, platform |
 | profile | domain | — |
+| presence | domain | brain, core, profile |
 | context | domain | brain, core |
 | evidence | domain | brain, core, platform |
 | adapters | service | brain, core, platform, skills |
@@ -140,9 +146,9 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | bench | service | brain, core |
 | experiment | service | platform, skills |
 | connect | service | platform |
-| mcp | delivery | brain, context, core, crew, platform, reflect, release, route |
+| mcp | delivery | brain, context, core, crew, platform, presence, reflect, release, route |
 | tui | delivery | core, crew, identity |
-| cli | delivery | adapters, bench, brain, chat, connect, context, core, crew, detach, doctor, engine, eval, evidence, experiment, identity, mcp, orchestrator, platform, profile, reflect, release, route, setup, tui, update, vault, workspace |
+| cli | delivery | adapters, bench, brain, chat, connect, context, core, crew, detach, doctor, engine, eval, evidence, experiment, identity, mcp, orchestrator, platform, presence, profile, reflect, release, route, setup, tui, update, vault, workspace |
 | index | delivery | cli, core |
 <!-- /generated:dependencies -->
 
@@ -158,6 +164,7 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | `src/engine/` | domain | One adapter per agent CLI: argv, autonomy flags, JSONL to EduEvent |
 | `src/brain/` | domain | The Markdown second brain: notes, recall, learning, lint, views, project registry |
 | `src/profile/` | domain | Session profile: personal or cheil, binding home, brain root, and git remote |
+| `src/presence/` | domain | Agent presence per profile: one live record per agent, with a heartbeat |
 | `src/context/` | domain | Token estimates, context packs and the session brief |
 | `src/evidence/` | domain | Episode packages, check registry, attribution and metrics |
 | `src/adapters/` | service | Per-host install plans: managed blocks, JSON/TOML merges, manifests, host files |
@@ -288,6 +295,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu deck` | Show the brain, the latest spec and crew jobs (`--json` feeds the Edu Deck) |
 | `edu crew` | Dispatch, inspect, cancel, approve or reject crew jobs |
 | `edu watch` | Watch crew jobs live |
+| `edu presence` | List the agents live in this profile; `edu presence touch` registers one |
 | `edu experiment` | Run approved commands in disposable workspace copies |
 | **Brain** | |
 | `edu brief` | Print the session brief |

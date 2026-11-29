@@ -1,6 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { assertInsideBrain } from './safe-path.js';
+import type { AgentId } from '../core/agent.js';
+import { assertInsideBrain, isUnsafeBrainPath } from './safe-path.js';
 
 const WAIT_MS = 15_000;
 const STALE_MS = 30_000;
@@ -13,28 +17,80 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
  * Deliberately independent of the CLI/session locks.
  */
 export async function withUsageLock<T>(root: string, body: () => Promise<T>): Promise<T> {
-  return withDirLock(join(root, 'state', 'locks'), 'brain-usage.lock', body);
+  return withDirLock(join(root, 'state', 'locks'), 'brain-usage.lock', body, { label: 'usage lock' });
 }
 
-/** Directory of the append lock of a brain folder's `0-index/log.md` (machine-local, never published). */
+/** Directory of the append lock of a brain folder's journal (machine-local, never published). */
 export function logLockDir(brainDir: string): string {
   return join(brainDir, '.edu-local', 'locks', 'log.lock');
 }
 
 /**
- * Exclusion for writes to a brain folder's append-only `0-index/log.md`: log writers and `edu sync` (which rewrites
- * the log while resolving a merge) take it. Keyed on the physical folder, so every spelling of the brain (a link,
- * a junction) contends on the same lock. Innermost: nothing else is acquired while it is held.
+ * Exclusion for writes to a brain folder's append-only journal (`0-index/journal/*.md`): journal writers and
+ * `edu sync` (which rewrites a journal while resolving a merge) take it. Keyed on the physical folder, so every
+ * spelling of the brain (a link, a junction) contends on the same lock. Innermost: nothing else is acquired
+ * while it is held.
  */
 export async function withLogLock<T>(brainDir: string, body: () => Promise<T>): Promise<T> {
   const dir = logLockDir(brainDir);
   // The brain folder is synced content: a remote could track `.edu-local` (or `locks`) as a link to an outside
   // folder, and lock creation or stale-lock removal would then act there. Refuse before touching anything.
   await assertInsideBrain(brainDir, join(dir, 'owner'));
-  return withDirLock(dirname(dir), basename(dir), body, () => assertInsideBrain(brainDir, join(dir, 'owner')));
+  return withDirLock(dirname(dir), basename(dir), body, { label: 'log lock', recheck: () => assertInsideBrain(brainDir, join(dir, 'owner')) });
 }
 
-async function withDirLock<T>(locks: string, name: string, body: () => Promise<T>, recheck?: () => Promise<void>): Promise<T> {
+/** Who holds a brain's turn; written as the lock's `owner` file so a waiter can name it. */
+export interface TurnOwner { agent: AgentId; pid: number; host: string; at: string }
+
+/** Directory of a brain folder's turn lock (machine-local, never published). */
+export function turnLockDir(brainDir: string): string {
+  return join(brainDir, '.edu-local', 'locks', 'turn.lock');
+}
+
+/** Physical brain folders whose turn this async call chain already holds. */
+const heldTurns = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * One agent's turn to write a brain folder. The outermost lock: usage and log locks are taken inside it, never
+ * around it. Re-entrant within one async call chain (keyed on the physical folder, so a link or an 8.3 name does
+ * not make a nested write wait on itself). A waiter that times out is told which agent holds the turn. If the
+ * lock folder sits behind a link in a hostile brain, the body runs without the turn and a warning is emitted.
+ */
+export async function withTurn<T>(brainDir: string, agent: AgentId, body: () => Promise<T>): Promise<T> {
+  await mkdir(brainDir, { recursive: true });
+  const key = realpathSync.native(brainDir);
+  const held = heldTurns.getStore();
+  if (held?.has(key)) return body();
+  const dir = turnLockDir(key);
+  const owner: TurnOwner = { agent, pid: process.pid, host: hostname(), at: new Date().toISOString() };
+  const contained = () => assertInsideBrain(key, join(dir, 'owner'));
+  let entered = false;
+  try {
+    await contained();
+    return await withDirLock(dirname(dir), basename(dir), () => { entered = true; return heldTurns.run(new Set(held).add(key), body); }, { label: 'turn', recheck: contained, owner });
+  } catch (error) {
+    if (entered || !isUnsafeBrainPath(error)) throw error;
+    process.emitWarning(`${error.message}; skipped`, 'EduWarning');
+    return body();
+  }
+}
+
+/** The turn of every brain folder, taken in physical-path order so two processes never wait on each other in a cycle. */
+export async function withTurns<T>(brainDirs: string[], agent: AgentId, body: () => Promise<T>): Promise<T> {
+  await Promise.all(brainDirs.map(dir => mkdir(dir, { recursive: true })));
+  const ordered = [...new Set(brainDirs.map(dir => realpathSync.native(dir)))].sort();
+  return ordered.reduceRight<() => Promise<T>>((inner, dir) => () => withTurn(dir, agent, inner), body)();
+}
+
+interface LockOptions {
+  /** Names the lock in a timeout error: `timed out waiting for the brain <label>`. */
+  label: string;
+  recheck?: () => Promise<void>;
+  /** Written as the `owner` file; without it the file holds the owning process id. */
+  owner?: TurnOwner;
+}
+
+async function withDirLock<T>(locks: string, name: string, body: () => Promise<T>, { label, recheck, owner }: LockOptions): Promise<T> {
   const dir = join(locks, name);
   await mkdir(locks, { recursive: true });
   const deadline = Date.now() + WAIT_MS;
@@ -49,7 +105,7 @@ async function withDirLock<T>(locks: string, name: string, body: () => Promise<T
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST' && !transientDirectoryError(error)) throw error;
     }
     if (acquired) {
-      try { await writeFile(join(dir, 'owner'), String(process.pid)); }
+      try { await writeFile(join(dir, 'owner'), owner ? JSON.stringify(owner) : String(process.pid)); }
       catch (error) { await removeOwnedLock(dir); throw error; }
       break;
     }
@@ -59,7 +115,7 @@ async function withDirLock<T>(locks: string, name: string, body: () => Promise<T
       try { await rename(dir, claimed); await rm(claimed, { recursive: true, force: true }); } catch { /* another contender won */ }
       continue;
     }
-    if (Date.now() > deadline) throw new Error(`timed out waiting for the brain ${name === 'brain-usage.lock' ? 'usage' : 'log'} lock`);
+    if (Date.now() > deadline) throw new Error(`timed out waiting for the brain ${label}${await heldBy(dir)}`);
     await pause(10);
   }
   try { return await body(); }
@@ -82,10 +138,22 @@ async function removeOwnedLock(dir: string): Promise<void> {
   }
 }
 
+/** The owner file: a bare process id, or a turn's JSON record. Unreadable or malformed fields come back absent. */
+async function readOwner(dir: string): Promise<Partial<TurnOwner>> {
+  const text = (await readFile(join(dir, 'owner'), 'utf8').catch(() => '')).trim();
+  if (!text.startsWith('{')) return { pid: Number(text) };
+  try { return JSON.parse(text) as Partial<TurnOwner>; } catch { return {}; }
+}
+
+async function heldBy(dir: string): Promise<string> {
+  const { agent, pid, host, at } = await readOwner(dir);
+  return agent ? `, held by ${agent} (pid ${pid} on ${host} since ${at})` : '';
+}
+
 async function stale(dir: string): Promise<boolean> {
   try {
     if (Date.now() - (await stat(dir)).mtimeMs < STALE_MS) return false;
-    const pid = Number((await readFile(join(dir, 'owner'), 'utf8').catch(() => '')).trim());
-    return !(Number.isInteger(pid) && pid > 0 && alive(pid));
+    const { pid } = await readOwner(dir);
+    return !(Number.isInteger(pid) && pid! > 0 && alive(pid!));
   } catch { return false; }
 }

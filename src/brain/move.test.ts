@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BrainLocation } from '../core/contracts.js';
 import { openBrain } from './brain.js';
-import { parseLog } from './catalog.js';
+import { readJournal } from './catalog.js';
 import { readLedger, resetLedgerCache } from './ledger.js';
 import { brainPath } from './location.js';
 import { resetNoteCache } from './store.js';
@@ -43,7 +43,7 @@ describe('brain.move', () => {
     expect((await openBrain([global]).read(note.meta.id))?.meta.title).toBe('Pin the Node runtime');
 
     for (const loc of [project, global]) {
-      const log = parseLog(await readFile(join(brainPath(loc), '0-index', 'log.md'), 'utf8'));
+      const log = await readJournal(brainPath(loc));
       expect(log.at(-1)).toMatchObject({ op: 'move:global', id: note.meta.id });
     }
     expect(await readFile(join(brainPath(global), '0-index', 'catalog.md'), 'utf8')).toContain(note.meta.id);

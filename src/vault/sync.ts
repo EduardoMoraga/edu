@@ -7,7 +7,7 @@
  * - Counter-only conflicts merge the largest counters and newest dates.
  * - Other note conflicts keep upstream at the original path and publish a distinct local copy beside it.
  *   The original local commits also remain on a `sync-conflict/*` backup branch.
- * - Append-only files (`0-index/log.md`) merge as the union of both sides, in chronological order.
+ * - Append-only files (`0-index/log.md`, `0-index/journal/*.md`) merge as the union of both sides, in chronological order.
  * - Cloud mode keeps usage counters and Obsidian bases local and never publishes empty session notes.
  * - The local exposure ledger (`.edu-local/`) is always ignored and never published.
  * - A profile never pushes the other profile's remote, or a path that resolves into the other profile.
@@ -78,7 +78,7 @@ const DASHBOARDS = Object.values(DASHBOARD_PATHS);
 
 /** Append-only files: a conflict keeps every entry from both sides. */
 export function isAppendOnly(path: string): boolean {
-  return /(^|\/)0-index\/log\.md$/.test(path);
+  return /(^|\/)0-index\/(log\.md|journal\/[^/]+\.md)$/.test(path);
 }
 
 /** Paths Edu rewrites on every brain write (indexes, catalog, dashboards, bases); their conflicts never need a person. */
@@ -270,7 +270,7 @@ export async function syncBrain(options: SyncOptions): Promise<SyncResult> {
 
 /**
  * The locks brain writers hold, for the global brain that lives in this vault: the usage lock of its `.edu`
- * root (note writes) and the log lock of its folder (`0-index/log.md` appends). When the brain is not in the
+ * root (note writes) and the log lock of its folder (`0-index/journal/*.md` appends). When the brain is not in the
  * vault (or cannot be found) there is nothing to coordinate with and the body runs as is.
  */
 async function brainLock(eduHome: string, vault: string): Promise<Critical> {
