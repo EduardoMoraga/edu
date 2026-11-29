@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,6 +49,18 @@ async function awaiting(crew: Awaited<ReturnType<typeof setup>>['crew'], id: str
     await new Promise(resolve => setTimeout(resolve, 5));
   }
   throw new Error('Job did not reach awaiting-approval');
+}
+
+/**
+ * Takes a decision file the gate must refuse, until it is gone. The running worker polls the same file: a take that
+ * meets the worker's lock returns nothing and leaves the file, so one take alone can leave it for the next approve.
+ */
+async function refusedUntilTaken(store: CrewStore, jobId: string, file: string): Promise<void> {
+  for (let attempt = 0; attempt < 500 && existsSync(file); attempt++) {
+    expect(await store.takeDecision(jobId)).toBeUndefined();
+    if (existsSync(file)) await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  expect(existsSync(file)).toBe(false);
 }
 
 describe('detached orchestration', () => {
@@ -142,10 +155,10 @@ describe('detached orchestration', () => {
     const paused = await awaiting(crew, job.id);
     await expect(readFile(decisionFile, 'utf8')).rejects.toThrow(); // cleared when the gate opened
     await writeFile(decisionFile, JSON.stringify({ requestId: 'guessed', approve: true, by: 'cli', at: new Date().toISOString() }));
-    expect(await crew.store.takeDecision(job.id)).toBeUndefined();
+    await refusedUntilTaken(crew.store, job.id, decisionFile);
     // An early timestamp with the right id is refused too.
     await writeFile(decisionFile, JSON.stringify({ requestId: paused.approval!.requestId, approve: true, by: 'cli', at: '2000-01-01T00:00:00.000Z' }));
-    expect(await crew.store.takeDecision(job.id)).toBeUndefined();
+    await refusedUntilTaken(crew.store, job.id, decisionFile);
     expect((await crew.status(job.id) as typeof paused).status).toBe('awaiting-approval');
     await expect(crew.approve(job.id, true, { by: 'cli', requestId: 'stale-request' })).rejects.toThrow('is not the one');
     await crew.approve(job.id, false, { by: 'cli', requestId: paused.approval!.requestId });

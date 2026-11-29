@@ -225,11 +225,14 @@ Single sources worth knowing:
   when available) → learn. Every step emits `EduEvent`s to `runs/<runId>.jsonl` and an episode package.
 - **Routing.** `src/route/` scores a task against every playbook and skill with no model call. A quoted
   phrase after `Triggers:` in a description adds 3 when the task contains it, and each task term the
-  description also uses adds 1 (case, accents and light inflection ignored). A route needs 2 to count; the
-  best playbook and the best skill are the picks, and a project entry shadows a global one, which shadows a
-  bundled one. `edu route "<task>"` and `edu_route` show the picks and the terms that matched. A run with
-  no playbook named (`--playbook`, or a `playbook` in `config.json` other than `default`) takes the top
-  playbook pick, else `default`, and the spec's `Playbook:` line records why.
+  description also uses adds 1 (case, accents and light inflection ignored; words that share a lexicon
+  concept, like `decidimos` and `decision`, are one term). A route needs 2 to count, ties go to the longer
+  trigger phrase, and the best playbook and the best skill are the picks. A term the picked playbook already
+  matched does not count toward a skill, so `read only` picks `research` and no skill. A project entry
+  shadows a global one, which shadows a bundled one. `edu route "<task>"` and `edu_route` show the picks
+  and the terms that matched. A run with no playbook named (`--playbook`, or a `playbook` in `config.json`
+  other than `default`) takes the top playbook pick, else `default`, and the spec's `Playbook:` line
+  records why.
 - **The crew.** `edu crew dispatch` and `edu_crew_dispatch` create a job under `crew/`. A headless job
   runs as a detached `edu crew worker`; a pane job runs visibly in a herdr pane. Jobs end as `done`,
   `failed` or `cancelled`; `awaiting-approval` waits for a decision.
