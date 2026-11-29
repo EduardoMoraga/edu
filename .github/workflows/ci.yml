@@ -75,6 +75,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Runs the freshly built dist/cli.js through the Deck's deck-edu.ts parser (see test/journey).
+      - name: Deck journey
+        run: npm run test:journey
+
       - name: Committed dist is up to date
         if: runner.os == 'Linux'
         run: node scripts/check-dist.mjs
