@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import type { CliContext } from '../../context.js';
 import type { Lang } from '../../i18n.js';
-import { exists, openWorkspace, type Workspace } from '../../workspace.js';
+import { announcePresence, exists, openWorkspace, type Workspace } from '../../workspace.js';
 
 export function oneOf<T extends string>(value: string, allowed: readonly T[], flag: string): T {
   if (!(allowed as readonly string[]).includes(value)) throw new Error(`${flag} must be one of ${allowed.join(', ')}, got "${value}"`);
@@ -15,6 +15,7 @@ export async function writableWorkspace(ctx: CliContext, cwd: string, lang: Lang
   if (!(await exists(join(ws.primary.root, 'EDU.md')))) {
     throw new Error(lang === 'es' ? 'No hay cerebro inicializado — ejecuta: edu init' : 'No brain found — run: edu init');
   }
+  await announcePresence(ctx);
   return ws;
 }
 

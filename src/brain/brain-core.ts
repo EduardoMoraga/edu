@@ -5,6 +5,7 @@
 import { access, mkdir, realpath } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
+import type { AgentId } from '../core/agent.js';
 import type { BrainLocation, Note, NoteMeta, NoteOrigin } from '../core/contracts.js';
 import type { NewNote } from './brain-types.js';
 import { appendLog, writeCatalog, type LogOp } from './catalog.js';
@@ -62,6 +63,8 @@ export interface BrainCore {
   /** The first location: new notes, shadows and the index go here. */
   readonly primary: BrainLocation;
   readonly viewOptions: ViewOptions;
+  /** Whose writes these are: the owner of the turn and the journal file of every log line. */
+  readonly agent: AgentId;
   /** The location owning a file (by brain folder); the primary when none does. */
   locationOf(path: string): BrainLocation;
   /** The location root that owns a file: the lock for a write is taken on the root actually written. */
@@ -90,7 +93,7 @@ export interface BrainCore {
   batch<T>(work: () => Promise<T>): Promise<T>;
 }
 
-export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOptions): BrainCore {
+export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOptions, agent: AgentId): BrainCore {
   const primary = locations[0]!;
   const locationOf = (path: string) => locations.find(loc => isInside(brainPath(loc), path)) ?? primary;
   const withExposure = async (notes: Note[]): Promise<Note[]> => {
@@ -111,7 +114,7 @@ export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOpt
     lastProblems = scan.problems;
     return withExposure(scan.notes);
   };
-  const log = (note: Note, op: LogOp) => appendLog(brainPath(locationOf(note.path)), { op, id: note.meta.id, title: note.meta.title });
+  const log = (note: Note, op: LogOp) => appendLog(brainPath(locationOf(note.path)), { op, id: note.meta.id, title: note.meta.title, agent });
   const rootOf = (path: string) => locationOf(path).root;
   const withRoots = async <T>(roots: string[], body: () => Promise<T>): Promise<T> => {
     // Canonical real paths: an alias or junction to the same root must not take the same lock twice (self-timeout),
@@ -183,7 +186,7 @@ export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOpt
   };
 
   return {
-    locations, primary, viewOptions,
+    locations, primary, viewOptions, agent,
     locationOf, rootOf, withExposure, all,
     find: async (id: string) => (await all()).find(note => note.meta.id === id),
     problems: async () => lastProblems ?? (await overlayScan(locations)).problems,

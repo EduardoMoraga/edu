@@ -1,4 +1,5 @@
 /** Which host is calling the MCP server: from the client name it sends on initialize, else environment hints. */
+import { hostAgentFromEnv } from '../core/agent.js';
 import type { CliId } from '../core/contracts.js';
 
 /** Provenance `agent` for an MCP client name (from initialize); undefined when the client is not a known host. */
@@ -19,10 +20,6 @@ export function detectCallerCli(env: NodeJS.ProcessEnv, clientName?: string): Cl
   if (name.includes('opencode')) return 'opencode';
   if (name.includes('antigravity') || name.includes('gemini') || name.includes('agy')) return 'agy';
   if (/(^|[^a-z])pi([^a-z]|$)/.test(name)) return 'pi';
-  if (env.CLAUDECODE) return 'claude';
-  if (Object.keys(env).some(key => key.startsWith('CODEX_'))) return 'codex';
-  if (Object.keys(env).some(key => key.startsWith('PI_'))) return 'pi';
-  if (env.OPENCODE) return 'opencode';
-  if (env.ANTIGRAVITY || env.ANTIGRAVITY_AGENT || env.GEMINI_CLI) return 'agy';
-  return undefined;
+  const host = hostAgentFromEnv(env);
+  return host === 'cursor' ? undefined : host;
 }

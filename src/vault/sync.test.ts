@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realp
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendLog } from '../brain/catalog.js';
+import { appendLog, journalName } from '../brain/catalog.js';
 import { logLockDir } from '../brain/note-lock.js';
 import { CHEIL_REMOTE } from '../profile/profile.js';
 import { conflictBranches, ensureRepoFiles, isAppendOnly, isEmptySession, isGenerated, mergeAppendOnly, mergeCounters, remoteUrl, syncBrain, trackedConflictCopies, withoutCounters } from './sync.js';
@@ -244,8 +244,22 @@ describe('edu sync', () => {
     expect(readFileSync(sentinel, 'utf8')).toBe('do not touch\n');
   });
 
-  describe('a log append racing the merge', () => {
-    const log = '01-CONOCIMIENTO/0-index/log.md';
+  it('merges concurrent appends to a journal file written from two clones', async () => {
+    const journal = '01-CONOCIMIENTO/0-index/journal/shared-host-claude.md';
+    write(a, journal, '# J\n\n## [2026-11-01 09:00] seed\n');
+    await sync(a, 'a');
+    await sync(b, 'b');
+    write(a, journal, '# J\n\n## [2026-11-01 09:00] seed\n\n## [2026-11-02 11:00] from a\n');
+    write(b, journal, '# J\n\n## [2026-11-01 09:00] seed\n\n## [2026-11-02 10:30] from b\n');
+    await sync(a, 'a');
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('ok');
+    expect(result.merged).toEqual([journal]);
+    expect(read(b, journal)).toBe('# J\n\n## [2026-11-01 09:00] seed\n\n## [2026-11-02 10:30] from b\n\n## [2026-11-02 11:00] from a\n');
+  });
+
+  describe('a journal append racing the merge', () => {
+    const log = `01-CONOCIMIENTO/0-index/journal/${journalName('cli')}`;
     const diverge = async () => {
       write(a, log, '# Log\n\n## [2026-11-01 09:00] seed\n');
       await sync(a, 'a');
@@ -383,6 +397,9 @@ describe('sync helpers', () => {
     expect(isGenerated('01-CONOCIMIENTO/0-index/catalog.md')).toBe(true);
     expect(isGenerated('01-CONOCIMIENTO/0-index/log.md')).toBe(false);
     expect(isAppendOnly('01-CONOCIMIENTO/0-index/log.md')).toBe(true);
+    expect(isGenerated('01-CONOCIMIENTO/0-index/journal/omarchy-codex.md')).toBe(false);
+    expect(isAppendOnly('01-CONOCIMIENTO/0-index/journal/omarchy-codex.md')).toBe(true);
+    expect(isAppendOnly('01-CONOCIMIENTO/0-index/journal/nested/x.md')).toBe(false);
     expect(isGenerated('x/Conocimiento.base')).toBe(true);
     expect(isGenerated('01-CONOCIMIENTO/1-canonical/D-x.md')).toBe(false);
   });

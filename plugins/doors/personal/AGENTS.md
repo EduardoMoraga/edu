@@ -2,6 +2,7 @@
 
 This session has no Edu MCP server. Use the `edu` CLI. The profile is personal.
 `EDU_HOME` is the personal home. Do not change `EDU_HOME`.
+Set `EDU_AGENT` to this host (`grok-bot` for Grok Bot) so presence and the journal name you.
 
 ## Each session
 
