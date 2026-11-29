@@ -80,7 +80,7 @@ import {
   sessionStart,
   statuslineText,
   workspaceBrief
-} from "./chunk-KSIJOFFA.js";
+} from "./chunk-W6NV2ZON.js";
 import {
   withHostLock
 } from "./chunk-UPSPAYW3.js";
@@ -107,7 +107,7 @@ import {
   CREW_BRAIN_ENV,
   createCrew,
   runWorker
-} from "./chunk-WNEG2M5T.js";
+} from "./chunk-MWDM6FV3.js";
 import {
   isCrewWorker
 } from "./chunk-XLCTNOCB.js";
@@ -261,7 +261,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-IBI3FRMD.js");
+      const { runContextBench } = await import("./bench-context-5462AXZ4.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -3810,7 +3810,7 @@ import { resolve as resolve12 } from "path";
 function registerEvaluation(program, ctx) {
   const evaluation = program.command("eval").description("honest evaluation of memory: trial aggregation and a deterministic behaviour suite (no model calls)");
   evaluation.command("aggregate").description("aggregate recorded trials (native-clean, edu-cold, memory-static, memory-adaptive) for one model and harness").argument("<file>", 'JSON file: an array of trials or { "trials": [...] }').option("--min-trials <n>", "minimum trials per arm before a comparison is reported", String(DEFAULT_MIN_TRIALS)).option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }, file) => {
-    const { aggregateTrials, parseTrials } = await import("./eval-WOE63AYP.js");
+    const { aggregateTrials, parseTrials } = await import("./eval-E3NVPQEI.js");
     const trials = parseTrials(JSON.parse(await readFile14(resolve12(g.cwd, file ?? ""), "utf8")));
     const report = aggregateTrials(trials, { minTrialsPerArm: parseIntOption(opts.minTrials ?? String(DEFAULT_MIN_TRIALS), "--min-trials") });
     if (opts.json || g.json) return printJson(ctx, report);
@@ -3821,7 +3821,7 @@ function registerEvaluation(program, ctx) {
     for (const limit of report.limits) ctx.out(`- ${limit}`);
   }));
   evaluation.command("suite").description("run the deterministic transfer -> distractor -> correction memory suite in temporary brains").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }) => {
-    const { aggregateTrials, runMemorySuite } = await import("./eval-WOE63AYP.js");
+    const { aggregateTrials, runMemorySuite } = await import("./eval-E3NVPQEI.js");
     const result = await runMemorySuite();
     const report = aggregateTrials(result.trials);
     if (opts.json || g.json) return printJson(ctx, { ...result, aggregate: report });
@@ -3854,7 +3854,7 @@ function registerIntegrations(program, ctx) {
   );
   program.command("mcp").description("serve the brain over MCP (stdio) for any MCP-capable CLI").action(
     action(ctx, async ({ g }) => {
-      const { runStdioServer } = await import("./stdio-TP2T6W47.js");
+      const { runStdioServer } = await import("./stdio-LEB3M4D4.js");
       await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -3905,7 +3905,7 @@ function registerLearn(program, ctx) {
       const ws = await openWorkspace(ctx, g.cwd);
       const config = await effectiveConfig(ws.primary.root, []);
       const budgetTokens = opts.budget ? parseIntOption(opts.budget, "--budget") : config.context.budgetTokens;
-      const { buildContext } = await import("./context-KT5MRM2B.js");
+      const { buildContext } = await import("./context-WTAL7GMU.js");
       const pack = await buildContext(ws.brain, { budgetTokens, ...opts.query ? { query: opts.query } : {} }, { eduMdPath: join19(ws.primary.root, "EDU.md"), trackUsage: false });
       if (g.json || opts.json) return printJson(ctx, pack);
       const { glyphs } = look(ctx);
@@ -3979,7 +3979,7 @@ function registerMcpProject(program, ctx) {
   mcp.option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <full|memory>", "tool surface: full (default) or memory only (env EDU_MCP_PROFILE)").action(
     action(ctx, async ({ g, opts }) => {
       if (opts.profile && opts.profile !== "full" && opts.profile !== "memory") throw new Error("Unknown MCP tool profile; use full or memory");
-      const { runStdioServer } = await import("./stdio-TP2T6W47.js");
+      const { runStdioServer } = await import("./stdio-LEB3M4D4.js");
       await runStdioServer({ cwd: g.cwd, project: opts.project, toolProfile: opts.profile, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -4092,7 +4092,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-6AT7AQAO.js");
+  const { runHome } = await import("./live-P6HXK5HB.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -4119,7 +4119,7 @@ function registerLive(program, ctx) {
       }
       if (!text) throw new Error("a goal is required");
       if (opts.detach) {
-        const [{ createCrew: createCrew2 }, { isCrewWorker: isCrewWorker2 }] = await Promise.all([import("./crew-VBHIBAK4.js"), import("./store-CP2KTJYV.js")]);
+        const [{ createCrew: createCrew2 }, { isCrewWorker: isCrewWorker2 }] = await Promise.all([import("./crew-ZWZEQXT4.js"), import("./store-CP2KTJYV.js")]);
         if (isCrewWorker2(ctx.env)) throw new Error("A crew worker cannot start detached runs");
         const ws = await openWorkspace(ctx, g.cwd);
         const job = await createCrew2({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: g.cwd, engineFactory: ctx.engineFactory, detectClis: ctx.detectClis }).orchestrate({
@@ -4137,7 +4137,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-6AT7AQAO.js");
+        const { runInTui } = await import("./live-P6HXK5HB.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -4158,7 +4158,7 @@ function registerLive(program, ctx) {
       const run2 = await loadRun(opts.replay);
       for (const issue of run2.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run2.events);
-      const { playInTui } = await import("./live-6AT7AQAO.js");
+      const { playInTui } = await import("./live-P6HXK5HB.js");
       await playInTui(timedEvents(run2.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -4173,7 +4173,7 @@ function registerLive(program, ctx) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-6AT7AQAO.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-P6HXK5HB.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -4182,7 +4182,7 @@ async function runPlain(ctx, g, goal, mode, cli, harnessLevel, playbook, yes, al
   const available = ctx.availableClis ?? await ctx.detectClis();
   if (!available.length) throw new Error(t(g.lang, "run.noCli"));
   if (!yes && !ctx.stdinIsTTY) throw new Error("Plain runs require --yes when stdin is not a TTY");
-  const { executeRun } = await import("./session-BIPBJP4T.js");
+  const { executeRun } = await import("./session-57KCDCJD.js");
   const format = createPlainFormatter(getGlyphs(ctx.env));
   const abort = new AbortController();
   const onSigint = () => {
@@ -5236,4 +5236,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-DQXGK46H.js.map
+//# sourceMappingURL=chunk-6USNJRQI.js.map

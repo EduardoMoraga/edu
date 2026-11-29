@@ -86,7 +86,7 @@ async function initializedWorkspace(ctx, cwd) {
 async function workspaceBrief(ctx, cwd, options = {}) {
   const ws = await initializedWorkspace(ctx, cwd);
   if (!ws) return void 0;
-  const { buildBriefContext, resolveBriefBudget } = await import("./context-KT5MRM2B.js");
+  const { buildBriefContext, resolveBriefBudget } = await import("./context-WTAL7GMU.js");
   const budget = await resolveBriefBudget(ws.primary.root, ctx.env, options.budgetTokens);
   const pack = await buildBriefContext(ws.brain, budget, { eduMdPath: join(ws.primary.root, "EDU.md") });
   return { ws, text: pack.text, pack };
@@ -179,4 +179,4 @@ export {
   sessionEnd,
   codexNotify
 };
-//# sourceMappingURL=chunk-KSIJOFFA.js.map
+//# sourceMappingURL=chunk-W6NV2ZON.js.map

@@ -1,6 +1,6 @@
 import {
   executeRun
-} from "./chunk-Z3P6MHMR.js";
+} from "./chunk-NRZZF34K.js";
 import {
   createCommandHandler
 } from "./chunk-RCXJ4J6P.js";
@@ -181,7 +181,7 @@ async function runInTui(ctx, opts) {
 }
 async function runHome(ctx, opts) {
   const { renderTui } = await import("./tui-3JKNCLDN.js");
-  const { respond } = await import("./respond-KPIN3VEU.js");
+  const { respond } = await import("./respond-OVH64MGD.js");
   const { createEngine } = await import("./engine-AMLJRGON.js");
   const channel = createChannel();
   const bridge = new ApprovalBridge();
@@ -271,4 +271,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-6AT7AQAO.js.map
+//# sourceMappingURL=live-P6HXK5HB.js.map

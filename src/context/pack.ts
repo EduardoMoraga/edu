@@ -35,8 +35,7 @@ function byNewest(a: Note, b: Note): number {
 const BAND_RANK: Record<ClaimBand, number> = { verified: 0, inferred: 1, hypothesis: 2 };
 
 /**
- * The order a brief without a query spends its budget on decisions and lessons: active decision, then proven
- * lesson, then candidate lesson; within a group a stronger claim band, a note from the user, the newer one, then
+ * The rank of a decision or lesson in a brief without a query: proven lessons before candidates; within a kind a stronger claim band, a note from the user, the newer one, then
  * the id. It reads only note content, so exposure and the clock never reorder it and the same brain always gives
  * the same brief.
  */
@@ -45,6 +44,12 @@ function byBriefRank(a: Note, b: Note): number {
   const band = (note: Note) => BAND_RANK[note.meta.band ?? 'hypothesis'];
   return standing(a) - standing(b) || band(a) - band(b)
     || Number(b.meta.source === 'user') - Number(a.meta.source === 'user') || byNewest(a, b);
+}
+
+/** Takes from each ranked list in turn, so a bigger budget adds decisions and lessons together. */
+function alternate<T>(left: T[], right: T[]): T[] {
+  return Array.from({ length: Math.max(left.length, right.length) }, (_, index) => [left[index], right[index]])
+    .flat().filter((item): item is T => item !== undefined);
 }
 
 /** Use the same vocabulary/window selection as retrieval, only for notes that can fit. */
@@ -98,12 +103,15 @@ async function assembleContext(brain: Brain, req: ContextRequest, opts: ContextO
   const defer = (note: Note) => {
     if (!included.has(note.meta.id) && !deferredIds.has(note.meta.id)) { deferredIds.add(note.meta.id); deferred.push(note.meta.id); }
   };
+  const pointerLine = (count: number) => `catalog: ${INDEX_DIR}/${CATALOG_FILE} · ${count} more notes via edu_recall/edu_read`;
+  // Room kept for the index pointer while decisions and lessons spend the budget, so the brief says what it left out.
+  let reserved = 0;
   const add = (title: string, line: string, note?: Note, sectionBudget = budget): boolean => {
     const existing = sections.find(section => section.title === title);
     const body = existing ? `${existing.text}\n${line}` : `## ${title}\n${line}`;
     const prospective = sections.map(section => section === existing ? body : section.text);
     if (!existing) prospective.push(body);
-    if (estimateTokens(prospective.join('\n\n')) > budget || estimateTokens(body) > sectionBudget) {
+    if (estimateTokens(prospective.join('\n\n')) > budget - reserved || estimateTokens(body) > sectionBudget) {
       if (note) defer(note);
       return false;
     }
@@ -122,7 +130,7 @@ async function assembleContext(brain: Brain, req: ContextRequest, opts: ContextO
     const body = `${existing?.text ?? `## ${title}`}\n${prefix}`;
     const prospective = sections.map(section => section === existing ? body : section.text);
     if (!existing) prospective.push(body);
-    return Math.max(0, Math.min(budget - estimateTokens(prospective.join('\n\n')),
+    return Math.max(0, Math.min(budget - reserved - estimateTokens(prospective.join('\n\n')),
       sectionBudget - estimateTokens(body)) - 1);
   };
   const addPassage = (title: string, prefix: string, note: Note, limit = 120, sectionBudget = budget): boolean => {
@@ -172,6 +180,9 @@ async function assembleContext(brain: Brain, req: ContextRequest, opts: ContextO
   };
   if (!query) addActiveWork();
 
+  // Open sessions come and go with each start; counting them would change the brief between two starts.
+  const lasting = allNotes.filter(note => note.meta.status !== 'open-session');
+  reserved = estimateTokens(`\n\n## Index pointer\n${pointerLine(lasting.length)}`);
   const decisions = notes.filter(note => note.meta.kind === 'decision' && note.meta.status === 'active');
   const lessons = notes.filter(note => note.meta.kind === 'lesson' && (note.meta.status === 'proven' || note.meta.status === 'candidate'));
   const candidates = [...decisions, ...lessons];
@@ -179,7 +190,7 @@ async function assembleContext(brain: Brain, req: ContextRequest, opts: ContextO
     ? rankNotes(query, candidates, now, candidates.length, { includePassages: false })
       .sort((a, b) => b.score - a.score || Number(b.note.meta.status === 'proven') - Number(a.note.meta.status === 'proven'))
       .map(hit => hit.note)
-    : candidates.sort(byBriefRank);
+    : alternate(decisions.sort(byBriefRank), lessons.sort(byBriefRank));
   for (const [index, note] of ordered.entries()) {
     const title = note.meta.kind === 'decision' ? 'Active decisions' : 'Proven lessons';
     const status = note.meta.kind === 'lesson' ? `${note.meta.status}; ${note.meta.band ?? 'unbanded'}` : note.meta.status;
@@ -189,6 +200,7 @@ async function assembleContext(brain: Brain, req: ContextRequest, opts: ContextO
     ordered.slice(index + 1).forEach(defer);
     break;
   }
+  reserved = 0;
 
   if (query) addActiveWork();
 
@@ -209,8 +221,7 @@ async function assembleContext(brain: Brain, req: ContextRequest, opts: ContextO
     const summary = truncateToTokens((note.body.split(/\n/, 1)[0] ?? '').replace(/\s+/g, ' ').trim(), 30);
     add('Last 3 episodes', `${lead}- ${title}${summary ? `: ${JSON.stringify(summary)}` : ''}`, note);
   }
-  const remaining = allNotes.filter(note => !included.has(note.meta.id)).length;
-  add('Index pointer', `catalog: ${INDEX_DIR}/${CATALOG_FILE} · ${remaining} more notes via edu_recall/edu_read`);
+  add('Index pointer', pointerLine(lasting.filter(note => !included.has(note.meta.id)).length));
 
   if (trackUsage) await brain.recordUse([...included], now);
   const text = fullText();

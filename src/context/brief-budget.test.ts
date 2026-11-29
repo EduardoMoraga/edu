@@ -45,8 +45,17 @@ describe('brief budget', () => {
     await seedMixedBrain(brain);
     const pack = await buildBriefContext(brain, budget, { eduMdPath, now: new Date('2026-10-08T00:00:00Z') });
     expect(estimateTokens(pack.text)).toBeLessThanOrEqual(budget);
+    if (budget >= 600) expect(pack.text).toMatch(/more notes via edu_recall/);
     expect(pack.tokens).toBe(estimateTokens(pack.text));
     expect(pack.budgetTokens).toBe(budget);
+  });
+
+  it('gives lessons a place next to decisions when a brain has many decisions', async () => {
+    const { brain, eduMdPath } = await fixture();
+    const ids = await seedMixedBrain(brain);
+    const pack = await buildBriefContext(brain, 1500, { eduMdPath });
+    expect(includedIds(pack)).toContain(ids.proven);
+    expect(pack.deferred).toEqual(expect.arrayContaining([ids.decisions[0]]));
   });
 
   it('keeps a verified user decision and defers a hypothesis-band candidate under a tight budget', async () => {
