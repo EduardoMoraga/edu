@@ -74,6 +74,8 @@ A session has one profile, `personal` or `cheil`. The profile binds the Edu home
 
 A parsed profile cannot swap those bindings. `profile.json` in the home declares the profile. No `profile.json` means the implicit `personal` profile. The home is `EDU_HOME` when set, and otherwise `~/.edu` (`HOME`, then `USERPROFILE`). The brain is `<home>/brain`.
 
+`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
+
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 
 ## 3. Layers
@@ -249,7 +251,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu init` | Create a brain (`./.edu`, or `~/.edu` with `--global`) |
 | `edu vault` | Create or check a safe Obsidian window onto registered brains |
 | `edu sync` | Sync the shared brain with GitHub; conflicting notes keep both versions |
-| `edu join` | Attach this machine or a cloud sandbox to the shared brain repository |
+| `edu join` | Attach this profile's home to its vault (`--profile personal` or `--profile cheil`) |
 | `edu install` | Connect Edu to coding CLIs through managed files (reversible) |
 | `edu uninstall` | Remove what `edu setup` and `edu install` added; the brain is kept |
 | `edu update` | Update to the latest verified GitHub release |

@@ -25,13 +25,13 @@ async function sessionProfile(ctx: CliContext, eduHome: string): Promise<Profile
 }
 
 /** Schedules `edu sync` with this node and CLI; keeps a non-default EDU_HOME and cloud mode. */
-export async function scheduleSync(ctx: CliContext, options: { minutes: number; cloud?: boolean; vault?: string; profileId?: SyncProfileId }): Promise<ScheduleResult> {
-  const eduHome = globalHome(ctx);
+export async function scheduleSync(ctx: CliContext, options: { minutes: number; cloud?: boolean; vault?: string; eduHome?: string; profileId?: SyncProfileId }): Promise<ScheduleResult> {
+  const eduHome = options.eduHome ?? globalHome(ctx);
   const profileId = options.profileId ?? (await sessionProfile(ctx, eduHome)).id;
   const vault = options.vault ?? await findVault(eduHome, ctx.env).catch(() => undefined);
   return installSchedule({
     home: userHome(ctx), eduHome, node: process.execPath, cli: realpathSync(process.argv[1] ?? ''), minutes: options.minutes, path: ctx.env.PATH,
-    args: options.cloud ? ['--cloud'] : [], env: ctx.env.EDU_HOME ? { EDU_HOME: eduHome } : {}, vault, profileId,
+    args: options.cloud ? ['--cloud'] : [], env: ctx.env.EDU_HOME || options.eduHome ? { EDU_HOME: eduHome } : {}, vault, profileId,
   });
 }
 

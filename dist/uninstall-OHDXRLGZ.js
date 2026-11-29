@@ -9,9 +9,9 @@ import {
 import {
   setupManifestPath,
   uninstallSetup
-} from "./chunk-AJIDT4OC.js";
-import "./chunk-MHUVV55D.js";
-import "./chunk-W7AWSQHQ.js";
+} from "./chunk-VFHYB4RU.js";
+import "./chunk-GK4G37HR.js";
+import "./chunk-UKEAGCUS.js";
 import "./chunk-FMFRO2B7.js";
 import {
   getManifestPath,
@@ -171,4 +171,4 @@ export {
   assertPurgeableBrain,
   uninstallEdu
 };
-//# sourceMappingURL=uninstall-LDROKM4X.js.map
+//# sourceMappingURL=uninstall-OHDXRLGZ.js.map
