@@ -1,6 +1,6 @@
 import {
   resolveBrainLocations
-} from "./chunk-ORYLFQE5.js";
+} from "./chunk-YVKFWUWE.js";
 import {
   openBrain
 } from "./chunk-BDQUVGCN.js";
@@ -77,4 +77,4 @@ export {
   listWorkspaces,
   selectWorkspace
 };
-//# sourceMappingURL=chunk-SNDHWENC.js.map
+//# sourceMappingURL=chunk-LXNTJCAD.js.map

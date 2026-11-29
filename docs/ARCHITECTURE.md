@@ -80,6 +80,8 @@ A parsed profile cannot swap those bindings. `profile.json` in the home declares
 
 A host without the MCP server copies one door, not both. Personal and Grok Bot copy `templates/doors/personal/AGENTS.md`. The `cheil-vault-edu` environment copies `templates/doors/cheil/AGENTS.md`. Each door names `edu brief`, `edu recall` (`edu brain recall`) and `edu join --cloud` with that profile, and it keeps `EDU_HOME`. `npm run build:plugins` writes the same files under `plugins/doors/`. The guide is `docs/guides/without-mcp.md`.
 
+The upward search for a project `.edu/` stops at a `.edu` that sits directly in a user home (`HOME`, `USERPROFILE`, or the OS account home) when that folder is not this session's `EDU_HOME`. A temp or cheil session never writes into the personal `~/.edu`. To remove notes that leaked before this rule, see `docs/guides/purge-leaked-notes.md`.
+
 ## 3. Layers
 
 Every top-level folder of `src/` is one module, and every module sits in one layer. A module may import
