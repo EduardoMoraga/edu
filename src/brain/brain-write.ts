@@ -258,7 +258,7 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
         await rm(current.path);
         return copy;
       });
-      for (const loc of [source, target]) await appendLog(brainPath(loc), { op: `move:${target.scope}`, id, title: moved.meta.title });
+      for (const loc of [source, target]) await appendLog(brainPath(loc), { op: `move:${target.scope}`, id, title: moved.meta.title, agent: core.agent });
       for (const loc of [source, target]) {
         if (loc === primary) await self().rebuildIndex();
         else await writeCatalog(brainPath(loc), await overlayNotes(locations.slice(locations.indexOf(loc))), core.liveReferrer);
