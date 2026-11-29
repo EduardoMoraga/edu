@@ -9,7 +9,7 @@ import {
 import {
   agentFromEnv,
   hostAgentFromEnv
-} from "./chunk-2CLZXNQJ.js";
+} from "./chunk-KMRTHO3S.js";
 import {
   autoMaintain
 } from "./chunk-INM7AZTU.js";
@@ -753,4 +753,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-2AOQ6KR3.js.map
+//# sourceMappingURL=chunk-PWVVBE5K.js.map

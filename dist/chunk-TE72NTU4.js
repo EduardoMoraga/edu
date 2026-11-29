@@ -77,7 +77,7 @@ import {
   sessionStart,
   statuslineText,
   workspaceBrief
-} from "./chunk-U4U6QOO7.js";
+} from "./chunk-7NJ7JTKD.js";
 import {
   withHostLock
 } from "./chunk-UPSPAYW3.js";
@@ -93,7 +93,7 @@ import {
   lessonCount,
   openWorkspace,
   sessionEnv
-} from "./chunk-C5R5MAHH.js";
+} from "./chunk-JS6CIFXD.js";
 import {
   CHEIL_REMOTE,
   PERSONAL_REMOTE,
@@ -114,7 +114,7 @@ import {
   resolveSessionHome,
   sameProfileHome,
   touchPresence
-} from "./chunk-2CLZXNQJ.js";
+} from "./chunk-KMRTHO3S.js";
 import {
   globalHome,
   processContext,
@@ -286,7 +286,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-MLYO7A3D.js");
+      const { runContextBench } = await import("./bench-context-HQYZG4XF.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -3636,7 +3636,7 @@ function registerIntegrations(program, ctx) {
   );
   program.command("mcp").description("serve the brain over MCP (stdio) for any MCP-capable CLI").action(
     action(ctx, async ({ g }) => {
-      const { runStdioServer } = await import("./stdio-5EFXHD3P.js");
+      const { runStdioServer } = await import("./stdio-GOYPO5UR.js");
       await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -3761,7 +3761,7 @@ function registerMcpProject(program, ctx) {
   mcp.option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <full|memory>", "tool surface: full (default) or memory only (env EDU_MCP_PROFILE)").action(
     action(ctx, async ({ g, opts }) => {
       if (opts.profile && opts.profile !== "full" && opts.profile !== "memory") throw new Error("Unknown MCP tool profile; use full or memory");
-      const { runStdioServer } = await import("./stdio-5EFXHD3P.js");
+      const { runStdioServer } = await import("./stdio-GOYPO5UR.js");
       await runStdioServer({ cwd: g.cwd, project: opts.project, toolProfile: opts.profile, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -3822,9 +3822,9 @@ function registerWatch(program, ctx) {
         }))
       };
       const id = jobId?.trim() || void 0;
-      const { watchInTui, watchPlain } = await import("./watch-HSYUJKBX.js");
+      const { watchInTui, watchPlain } = await import("./watch-56SWHUBQ.js");
       if (!ctx.isTTY) return watchPlain(ctx, { source, jobId: id, lang: g.lang });
-      const { cliDispatch, selfRunner } = await import("./commands-LRQ5MFGB.js");
+      const { cliDispatch, selfRunner } = await import("./commands-QYBC2JFU.js");
       const explicitLang = cmd.optsWithGlobals().lang !== void 0;
       await watchInTui({
         source,
@@ -3906,7 +3906,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-VBFGMCJD.js");
+  const { runHome } = await import("./live-RLJSXE25.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -3951,7 +3951,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-VBFGMCJD.js");
+        const { runInTui } = await import("./live-RLJSXE25.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -3972,7 +3972,7 @@ function registerLive(program, ctx) {
       const run2 = await loadRun(opts.replay);
       for (const issue of run2.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run2.events);
-      const { playInTui } = await import("./live-VBFGMCJD.js");
+      const { playInTui } = await import("./live-RLJSXE25.js");
       await playInTui(timedEvents(run2.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -3987,7 +3987,7 @@ function registerLive(program, ctx) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-VBFGMCJD.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-RLJSXE25.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -5051,4 +5051,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-YKLJXX6M.js.map
+//# sourceMappingURL=chunk-TE72NTU4.js.map

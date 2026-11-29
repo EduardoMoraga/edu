@@ -65,10 +65,13 @@ export async function listPresence(env: NodeJS.ProcessEnv, now = new Date()): Pr
  * Registers now and then every `intervalMs` until the returned function is called. The timer never keeps the
  * process alive, and a failed refresh is skipped: presence is advisory and must not stop the server that reports it.
  */
-export async function startHeartbeat(env: NodeJS.ProcessEnv, agent: AgentId, intervalMs = HEARTBEAT_MS): Promise<() => void> {
-  const beat = () => touchPresence(env, agent).then(() => undefined, () => undefined);
+export async function startHeartbeat(env: NodeJS.ProcessEnv, agent: AgentId, intervalMs = HEARTBEAT_MS): Promise<() => Promise<void>> {
+  let stopped = false;
+  let inFlight: Promise<void> = Promise.resolve();
+  const beat = () => { inFlight = stopped ? inFlight : touchPresence(env, agent).then(() => undefined, () => undefined); return inFlight; };
   await beat();
   const timer = setInterval(() => void beat(), intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  // A refresh already running when the heartbeat stops finishes before stop resolves, so nothing writes afterward.
+  return async () => { stopped = true; clearInterval(timer); await inFlight; };
 }

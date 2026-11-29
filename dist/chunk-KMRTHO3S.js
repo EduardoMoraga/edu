@@ -311,11 +311,20 @@ async function listPresence(env, now = /* @__PURE__ */ new Date()) {
   return records.sort((a, b) => AGENT_IDS.indexOf(a.agent) - AGENT_IDS.indexOf(b.agent)).map((record) => ({ ...record, live: now.getTime() - Date.parse(record.seenAt) <= LIVE_MS }));
 }
 async function startHeartbeat(env, agent, intervalMs = HEARTBEAT_MS) {
-  const beat = () => touchPresence(env, agent).then(() => void 0, () => void 0);
+  let stopped = false;
+  let inFlight = Promise.resolve();
+  const beat = () => {
+    inFlight = stopped ? inFlight : touchPresence(env, agent).then(() => void 0, () => void 0);
+    return inFlight;
+  };
   await beat();
   const timer = setInterval(() => void beat(), intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => {
+    stopped = true;
+    clearInterval(timer);
+    await inFlight;
+  };
 }
 
 export {
@@ -341,4 +350,4 @@ export {
   listPresence,
   startHeartbeat
 };
-//# sourceMappingURL=chunk-2CLZXNQJ.js.map
+//# sourceMappingURL=chunk-KMRTHO3S.js.map

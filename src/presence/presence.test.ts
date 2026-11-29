@@ -84,7 +84,7 @@ describe('startHeartbeat', () => {
     expect(interval.mock.results[0]!.value.hasRef()).toBe(false);
     await vi.waitFor(async () => expect(Date.parse((await listPresence(env))[0]!.seenAt)).toBeGreaterThan(Date.parse(first.seenAt)));
     expect((await listPresence(env))[0]!.startedAt).toBe(first.startedAt);
-    stop();
+    await stop();
     const stopped = (await listPresence(env))[0]!.seenAt;
     await new Promise(resolve => setTimeout(resolve, 100));
     expect((await listPresence(env))[0]!.seenAt).toBe(stopped);
@@ -96,6 +96,6 @@ describe('startHeartbeat', () => {
     await writeFile(join(eduHome, 'state', 'presence'), 'a file where the folder should be');
     const stop = await startHeartbeat({ EDU_HOME: eduHome }, 'claude', 25);
     expect(stop).toBeTypeOf('function');
-    stop();
+    await stop();
   });
 });
