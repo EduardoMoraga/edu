@@ -1,5 +1,5 @@
 import { assertContained, readSkillBundle, type SkillBundle } from '../src/skills/bundle.ts';
-import { codexMcpEntry } from '../src/platform/child-env.ts';
+import { agyMcpEntry, codexMcpEntry } from '../src/platform/child-env.ts';
 import { access, readdir, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -98,7 +98,7 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   if (openCodeTheme) add('plugins/opencode/themes/edu.json', openCodeTheme);
 
   add('plugins/agy/plugin.json', json({ name: 'edu', version: pkg.version, description: DESCRIPTION }));
-  add('plugins/agy/mcp_config.json', json({ mcpServers: { edu: mcp } }));
+  add('plugins/agy/mcp_config.json', json({ mcpServers: { edu: agyMcpEntry(mcp) } }));
   // agy loads only plugin-root hooks.json (named hooks, flat SessionStart handler list) and rules with a trigger.
   add('plugins/agy/hooks.json', json({ edu: { SessionStart: [{ type: 'command', command: 'edu hook agy-session-start', timeout: 30 }] } }));
   add('plugins/agy/rules/edu.md', `---\ntrigger: always_on\n---\n\n${core}`);

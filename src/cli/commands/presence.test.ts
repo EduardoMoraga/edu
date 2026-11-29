@@ -39,6 +39,17 @@ describe('edu presence', () => {
     expect(JSON.parse(out(c))).toMatchObject({ agent: 'cli', profile: 'personal' });
   });
 
+  it('names the host from the one set of variables it sets, and a person at a terminal when they say nothing', async () => {
+    const touch = async (env: NodeJS.ProcessEnv) => { const c = await context(env); await runCli(c, ['presence', 'touch', '--json']); return (JSON.parse(out(c)) as { agent: string }).agent; };
+    expect(await touch({ CODEX_THREAD_ID: 't-1', CODEX_CI: '1' })).toBe('codex');
+    expect(await touch({ CODEX_HOME: '/home/u/.codex', PI_OFFLINE: '1' })).toBe('cli');
+    // Codex started by Claude Code: both sets of variables, so no host is named.
+    expect(await touch({ CLAUDECODE: '1', CODEX_THREAD_ID: 't-1' })).toBe('cli');
+    // A Grok Bot shell looks like Cursor's, plus SAND_AGENT.
+    expect(await touch({ CURSOR_AGENT: '1', SAND_AGENT: '1' })).toBe('cli');
+    expect(await touch({ CURSOR_AGENT: '1', SAND_AGENT: '1', EDU_AGENT: 'grok-bot' })).toBe('grok-bot');
+  });
+
   it('shows an agent idle once it has not been seen for two minutes', async () => {
     const c = await context({ EDU_AGENT: 'codex' });
     await runCli(c, ['presence', 'touch']);
@@ -56,7 +67,7 @@ describe('edu presence', () => {
     const c = await context({ EDU_AGENT: 'gpt' });
     await runCli(c, ['presence', 'touch']);
     expect(c.exitCode).toBe(1);
-    expect(err(c)).toMatch(/EDU_AGENT must be one of cli, claude, codex, pi, opencode, agy, cursor, grok-bot/);
+    expect(err(c)).toMatch(/EDU_AGENT must be one of cli, claude, codex, pi, opencode, agy, cursor, grok, grok-bot/);
     expect(await listed(c)).toEqual([]);
   });
 

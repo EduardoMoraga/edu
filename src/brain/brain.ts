@@ -20,8 +20,11 @@ export type { Brain, BrainStats, MaintenanceReport, NewNote, NoteProvenance, Rec
 export { REJECT_SOURCE } from './brain-core.js';
 
 export interface BrainOptions extends ViewOptions {
-  /** Who writes through this brain. Defaults to `cli`, a person at a terminal. */
-  agent?: AgentId;
+  /**
+   * Who writes through this brain, or a function that says so at each write: an MCP server learns its client's
+   * name only after it starts. Defaults to `cli`, a person at a terminal.
+   */
+  agent?: AgentId | (() => AgentId);
 }
 
 /** Exposure recorded by `recall` and `recordUse` is machine-local and not part of this list: it never takes the turn. */
@@ -29,7 +32,8 @@ const MUTATIONS = ['init', 'write', 'remember', 'update', 'feedback', 'openSessi
 
 export function openBrain(locations: BrainLocation[], { agent = 'cli', ...viewOptions }: BrainOptions = {}): Brain {
   if (!locations.length) throw new Error('openBrain requires at least one location');
-  const core = createBrainCore(locations, viewOptions, agent);
+  const writer = typeof agent === 'function' ? agent : () => agent;
+  const core = createBrainCore(locations, viewOptions, writer);
   // Methods that call other methods (remember → write, closeSession → update, maintain → proposeCanonical, …) go
   // through the assembled brain, so a wrapped or replaced method is honoured as it was with `this`.
   const self = (): Brain => brain;
@@ -48,7 +52,7 @@ export function openBrain(locations: BrainLocation[], { agent = 'cli', ...viewOp
   }))).filter((dir): dir is string => dir !== undefined);
   const inTurn = Object.fromEntries(MUTATIONS.map(name => {
     const method = methods[name] as (...args: unknown[]) => Promise<unknown>;
-    return [name, async (...args: unknown[]) => withTurns(await turnDirs(), agent, () => method(...args))];
+    return [name, async (...args: unknown[]) => withTurns(await turnDirs(), writer(), () => method(...args))];
   })) as Pick<Brain, typeof MUTATIONS[number]>;
   const brain: Brain = { ...methods, ...inTurn };
   return brain;

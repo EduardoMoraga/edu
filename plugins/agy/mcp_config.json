@@ -4,7 +4,10 @@
       "command": "edu",
       "args": [
         "mcp"
-      ]
+      ],
+      "env": {
+        "EDU_AGENT": "agy"
+      }
     }
   }
 }

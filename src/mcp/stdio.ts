@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { openBrain } from '../brain/index.js';
-import { agentFromEnv } from '../core/agent.js';
+import { identifyAgent } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import { resolveBrainLocations } from '../brain/locations.js';
 import { startHeartbeat } from '../presence/presence.js';
@@ -19,12 +19,19 @@ export interface StdioOptions {
   toolProfile?: 'full' | 'memory';
 }
 
-/** Initialize the primary brain and attach the MCP server to stdio; the agent registers its presence while it serves. */
+/**
+ * Initialize the primary brain and attach the MCP server to stdio. The agent registers its presence while it serves,
+ * from the moment its client has said who it is: before that the server could only guess, and hosts such as Codex
+ * start it with no variable that names them.
+ */
 export async function runStdioServer(opts: StdioOptions = {}) {
   const server = await createStdioServer(opts);
-  await server.connect(new StdioServerTransport());
   const env = opts.env ?? process.env;
-  await startHeartbeat(env, agentFromEnv(env));
+  let heartbeat: Promise<unknown> | undefined;
+  server.server.oninitialized = () => {
+    heartbeat ??= startHeartbeat(env, identifyAgent({ env, clientName: server.server.getClientVersion()?.name }));
+  };
+  await server.connect(new StdioServerTransport());
   return server;
 }
 
@@ -50,7 +57,7 @@ export async function createStdioServer(opts: StdioOptions = {}) {
     });
   }
   const locations = await resolveBrainLocations(cwd, env);
-  const brain = openBrain(locations, { agent: agentFromEnv(env) });
+  const brain = openBrain(locations, { agent: identifyAgent({ env }) });
   await brain.init(locations[0]!);
   return createEduMcpServer({
     locations,
