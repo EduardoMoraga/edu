@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { autoMaintain } from '../reflect/auto-maintain.js';
 import type { Brain } from '../brain/index.js';
-import type { Note } from '../core/contracts.js';
+import type { ContextPack, Note } from '../core/contracts.js';
 import { withHostLock } from '../platform/file-lock.js';
 import type { CliContext } from './context.js';
 import { parseJsonObject } from './statusline.js';
@@ -40,15 +40,17 @@ async function initializedWorkspace(ctx: CliContext, cwd: string) {
   return (await exists(join(ws.primary.root, 'EDU.md'))) ? ws : undefined;
 }
 
-/** Session-start budget: the hook and `edu brief` print the same brief. */
-export const SESSION_BRIEF_TOKENS = 1500;
-
-/** The session brief for `cwd`, or undefined when no brain exists there (never creates one, never opens a session). */
-export async function workspaceBrief(ctx: CliContext, cwd: string): Promise<{ text: string; ws: NonNullable<Awaited<ReturnType<typeof initializedWorkspace>>> } | undefined> {
+/**
+ * The session brief for `cwd`, or undefined when no brain exists there (never creates one, never opens a session).
+ * The hook and `edu brief` print the same brief: its size is `budgetTokens`, else `EDU_BRIEF_TOKENS`, else the config.
+ */
+export async function workspaceBrief(ctx: CliContext, cwd: string, options: { budgetTokens?: number } = {}): Promise<{ text: string; pack: ContextPack; ws: NonNullable<Awaited<ReturnType<typeof initializedWorkspace>>> } | undefined> {
   const ws = await initializedWorkspace(ctx, cwd);
   if (!ws) return undefined;
-  const { brief } = await import('../context/index.js');
-  return { ws, text: await brief(ws.brain, SESSION_BRIEF_TOKENS, { eduMdPath: join(ws.primary.root, 'EDU.md') }) };
+  const { buildBriefContext, resolveBriefBudget } = await import('../context/index.js');
+  const budget = await resolveBriefBudget(ws.primary.root, ctx.env, options.budgetTokens);
+  const pack = await buildBriefContext(ws.brain, budget, { eduMdPath: join(ws.primary.root, 'EDU.md') });
+  return { ws, text: pack.text, pack };
 }
 
 /** Exact lookup key for a host-reported id: sessions written by hooks carry it as a tag, so retries find them. */

@@ -190,14 +190,17 @@ describe('actionable budgeted context', () => {
     expect(tiny.tokens).toBeLessThanOrEqual(10);
   });
 
-  it('caps unqueried candidates and reports every excluded relevant note', async () => {
+  it('spends an unqueried budget on candidates in rank order and reports every excluded note', async () => {
     const { brain, eduMdPath } = await fixture();
     const ids: string[] = [];
     for (let i = 0; i < 12; i++) ids.push((await brain.write({ tier: 'transitive', kind: 'lesson', title: `Release ${i}`, body: 'Use checksum V9.' })).meta.id);
-    const pack = await buildContext(brain, { budgetTokens: 8000 }, { eduMdPath, trackUsage: false });
+    const roomy = await buildContext(brain, { budgetTokens: 8000 }, { eduMdPath, trackUsage: false });
+    expect(roomy.sections.flatMap(section => section.noteIds).filter(id => ids.includes(id))).toHaveLength(12);
+    expect(roomy.deferred).toEqual([]);
+    const pack = await buildContext(brain, { budgetTokens: 150 }, { eduMdPath, trackUsage: false });
     const included = pack.sections.flatMap(section => section.noteIds);
-    expect(included.length).toBeLessThanOrEqual(3);
     expect(included.length).toBeGreaterThan(0);
+    expect(included.length).toBeLessThan(12);
     expect(new Set([...included, ...pack.deferred])).toEqual(new Set(ids));
     const queried = await buildContext(brain, { query: 'release', budgetTokens: 130 }, { eduMdPath, trackUsage: false });
     expect(new Set([...queried.sections.flatMap(section => section.noteIds), ...queried.deferred])).toEqual(new Set(ids));
