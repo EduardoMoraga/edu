@@ -326,6 +326,14 @@ repository's `.edu/harness/checks.json` until a person accepted that exact set (
 run only after a person approves a spec that lists the exact commands, or with
 `--allow-unregistered-checks`.
 
+**Correction checks.** `edu checks add --correction <note-id> --cmd "<command>"` turns a recorded correction
+(usually a `lesson`) into an ordinary check that also names its note: the check's `correction` field, an id
+of `correction-<note-id>` and the note id as its requirement unless given. `edu doctor` runs each one and
+reports it with the note's id and title; a failing one makes the doctor exit non-zero. Doctor runs them only
+from a set a person accepted on this machine, so the rule above holds: a new or edited `checks.json` runs
+nothing, and doctor says how many correction checks wait for `edu checks accept`. `correction` is part of the
+set's hash.
+
 **Detached runs.** The dispatcher resolves the safety policy (ceiling, passthrough, approvals floor) from
 the global config and hands it to the `edu crew worker` in `EDU_CREW_POLICY`, with a digest of the job;
 the job's brain travels in `EDU_CREW_BRAIN` and `EDU_HOME` stays the global home. The worker never reads

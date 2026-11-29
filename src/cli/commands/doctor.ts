@@ -13,6 +13,7 @@ import { readProjects } from '../../brain/registry.js';
 import { scanContext } from '../../doctor/context.js';
 import { integrationPreflight } from '../../doctor/integrations.js';
 import { readSyncState } from '../../vault/sync.js';
+import { checkCorrections } from '../../evidence/corrections.js';
 import { describeSync } from './sync.js';
 import { dirname } from 'node:path';
 import { packageRoot } from '../../platform/package.js';
@@ -182,8 +183,20 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
           lines.push({ level, text: `${lang === 'es' ? 'Sync del cerebro' : 'Brain sync'}: ${describeSync(sync)}${sync.branch ? ` [${sync.branch}]` : ''}` });
         }
 
+        const corrections = await checkCorrections({ globalRoot: globalHome(ctx), workspace: g.cwd, brain: ws.brain });
+        if (corrections.unreadable !== undefined) lines.push({ level: 'fail', text: t(lang, 'doctor.correctionsUnreadable', { message: corrections.unreadable }) });
+        else if (corrections.total) {
+          lines.push({ level: 'ok', text: t(lang, 'doctor.corrections'), plain: true });
+          if (!corrections.accepted) lines.push({ level: 'warn', text: t(lang, 'doctor.correctionsWaiting', { count: corrections.total }) });
+          for (const outcome of corrections.outcomes) {
+            const vars = { note: outcome.note, title: outcome.title ? ` "${outcome.title}"` : '', check: outcome.checkId, detail: outcome.detail };
+            lines.push(outcome.ok ? { level: 'ok', text: t(lang, 'doctor.correctionOk', vars) } : { level: 'fail', text: t(lang, 'doctor.correctionFail', vars) });
+          }
+        }
+        if (corrections.unreadable !== undefined || corrections.outcomes.some(outcome => !outcome.ok)) ctx.setExitCode(1);
+
         if (g.json || opts.json) {
-          printJson(ctx, { node: process.version, clis, problems, projects: projects.projects, brains, vault, sync: sync ?? null, profileReport, lines });
+          printJson(ctx, { node: process.version, clis, problems, projects: projects.projects, brains, vault, sync: sync ?? null, profileReport, corrections, lines });
           return;
         }
         const style = look(ctx);

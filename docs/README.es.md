@@ -426,9 +426,17 @@ contexto, herramientas, verificación, atribución e intervención por episodio,
 
 ```bash
 edu checks run          # verificaciones deterministas que ejecuta Edu
+edu checks add --correction <note-id> --cmd "<comando>"   # una lección registrada pasa a ser una verificación que edu doctor ejecuta
 edu metrics --by cli    # AVSR, tasa de intervención humana, autonomía de verificación
 edu bench               # memoria: calidad de recuperación y costo de contexto, en cerebros temporales
 ```
+
+Una corrección que usted registró (`edu brain remember --kind lesson`) puede vigilarse sola. Registre su
+comando con `edu checks add --correction <note-id> --cmd "<comando>"` y `edu doctor` lo ejecuta, mostrando ✓ o
+✗ con el id y el título de la nota. Si una falla, `edu doctor` termina con código distinto de cero. Doctor
+ejecuta las verificaciones de corrección solo después de que usted revisa el conjunto y ejecuta
+`edu checks accept` en su máquina. Mientras tanto, y tras cualquier edición de `checks.json`, no ejecuta nada
+e indica cuántas esperan.
 
 ## Uso independiente
 

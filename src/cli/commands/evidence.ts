@@ -14,7 +14,7 @@ import { action, printJson } from '../kit.js';
 import { openWorkspace } from '../workspace.js';
 
 interface MetricsOptions { since?: string; by?: string; json?: boolean }
-interface AddCheckOptions { id?: string; req?: string; cmd?: string; expectStdout?: string; expectExit?: string; timeout?: string; json?: boolean }
+interface AddCheckOptions { id?: string; req?: string; correction?: string; cmd?: string; expectStdout?: string; expectExit?: string; timeout?: string; json?: boolean }
 
 export function registerEvidence(program: Command, ctx: CliContext): void {
   program.command('metrics')
@@ -66,7 +66,7 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
       if (!items.length) throw new Error('No deterministic checks registered here (.edu/harness/checks.json)');
       if (!opts.json && !g.json) {
         ctx.out('These commands will run through the shell, with your environment, in runs of this workspace:');
-        for (const item of items) ctx.out(`  ${item.id}: ${item.command}`);
+        for (const item of items) ctx.out(`  ${item.id}: ${item.command}${item.correction ? `  (correction ${item.correction}: edu doctor runs it too)` : ''}`);
       }
       if (!opts.yes && !await ctx.confirm('Accept them?')) throw new Error('Not accepted.');
       await acceptChecks(globalHome(ctx), g.cwd, items);
@@ -74,24 +74,30 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
       ctx.out(`Accepted ${items.length} check(s). Editing checks.json makes them unregistered again until you accept the new set.`);
     }));
 
-  checks.command('add').description('register a deterministic shell check')
-    .requiredOption('--id <id>', 'unique check id')
-    .requiredOption('--req <ids>', 'comma-separated requirement ids')
+  checks.command('add').description('register a deterministic shell check, or one that enforces a recorded correction')
+    .option('--id <id>', 'unique check id (with --correction: correction-<note id>)')
+    .option('--req <ids>', 'comma-separated requirement ids (with --correction: the note id)')
+    .option('--correction <note-id>', 'brain note this check enforces; edu doctor runs it once the set is accepted')
     .requiredOption('--cmd <command>', 'shell command to run')
     .option('--expect-stdout <text>', 'required stdout substring')
     .option('--expect-exit <code>', 'expected exit code', '0')
     .option('--timeout <ms>', 'timeout in milliseconds', '30000')
     .option('--json', 'machine-readable output')
     .action(action<AddCheckOptions>(ctx, async ({ g, opts }) => {
-      const id = opts.id?.trim() ?? '';
-      const requirementIds = (opts.req ?? '').split(',').map(value => value.trim()).filter(Boolean);
+      const correction = opts.correction?.trim();
+      if (opts.correction !== undefined && !correction) throw new Error('--correction must not be empty');
+      if (correction && !await (await openWorkspace(ctx, g.cwd)).brain.read(correction)) {
+        throw new Error(`No note "${correction}" in this workspace's brain: record the correction first (edu brain remember --kind lesson)`);
+      }
+      const id = opts.id?.trim() ?? (correction ? `correction-${correction}` : '');
+      const requirementIds = opts.req === undefined && correction ? [correction] : (opts.req ?? '').split(',').map(value => value.trim()).filter(Boolean);
       const command = opts.cmd?.trim() ?? '';
-      if (!id || !requirementIds.length || !command) throw new Error('--id, --req, and --cmd must not be empty');
+      if (!id || !requirementIds.length || !command) throw new Error('--id, --req, and --cmd must not be empty (--correction supplies --id and --req)');
       const exitCode = integer(opts.expectExit ?? '0', '--expect-exit', 0);
       const timeoutMs = integer(opts.timeout ?? '30000', '--timeout', 1);
       const current = await loadChecks(g.cwd);
       if (current.some(item => item.id === id)) throw new Error(`A check with id "${id}" already exists`);
-      const item = { id, requirementIds, command, expect: { exitCode, ...(opts.expectStdout !== undefined ? { stdoutIncludes: opts.expectStdout } : {}) }, timeoutMs };
+      const item = { id, requirementIds, command, expect: { exitCode, ...(opts.expectStdout !== undefined ? { stdoutIncludes: opts.expectStdout } : {}) }, timeoutMs, ...(correction ? { correction } : {}) };
       await saveChecks(g.cwd, [...current, item]);
       if (opts.json || g.json) return printJson(ctx, item);
       ctx.out(`Added check ${id}. Runs use the changed set once you accept it: edu checks accept`);

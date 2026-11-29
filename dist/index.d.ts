@@ -168,6 +168,8 @@ interface DeterministicCheck {
         stdoutIncludes?: string;
     };
     timeoutMs: number;
+    /** The brain note this check enforces; `edu doctor` runs the check while it is accepted. */
+    correction?: string;
 }
 type CliId = 'claude' | 'codex' | 'pi' | 'opencode' | 'agy';
 /** Every supported agent CLI, in Edu's preference order. */

@@ -62,6 +62,7 @@ export const CheckSchema = z.object({
   command: z.string().min(1),
   expect: z.object({ exitCode: z.number().int().optional(), stdoutIncludes: z.string().optional() }).strict(),
   timeoutMs: z.number().int().positive(),
+  correction: z.string().min(1).optional(),
 }).strict();
 export const ToolRegistrySchema = z.array(ToolSchema);
 export const CheckRegistrySchema = z.array(CheckSchema);
@@ -96,7 +97,10 @@ export async function saveChecks(root: string, checks: DeterministicCheck[]): Pr
  * (a command, an expectation, a check added, removed or reordered) gives a new hash.
  */
 export function checkSetHash(checks: DeterministicCheck[]): string {
-  const canonical = checks.map(check => [check.id, check.requirementIds, check.command, check.expect.exitCode ?? null, check.expect.stdoutIncludes ?? null, check.timeoutMs]);
+  const canonical = checks.map(check => {
+    const row = [check.id, check.requirementIds, check.command, check.expect.exitCode ?? null, check.expect.stdoutIncludes ?? null, check.timeoutMs];
+    return check.correction === undefined ? row : [...row, check.correction];
+  });
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
