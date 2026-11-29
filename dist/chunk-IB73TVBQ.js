@@ -6,11 +6,11 @@ import {
 async function executeRun(ctx, setup) {
   const available = setup.available ?? ctx.availableClis ?? await ctx.detectClis();
   if (!available.length) throw new Error(t(setup.lang, "run.noCli"));
-  const { runSession } = await import("./session-IT5AN6MF.js");
+  const { runSession } = await import("./session-C6RSODB5.js");
   return runSession({ available, env: ctx.env, home: ctx.home }, { ...setup, engines: setup.engines ?? ctx.engineFactory });
 }
 
 export {
   executeRun
 };
-//# sourceMappingURL=chunk-UI5CWPGL.js.map
+//# sourceMappingURL=chunk-IB73TVBQ.js.map

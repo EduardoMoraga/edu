@@ -16,14 +16,14 @@ async function workspace(config?: Record<string, unknown>) {
 describe('configurable brain directory', () => {
   it('defaults to <root>/brain when config has no brainDir', async () => {
     const root = await workspace({ version: 1 });
-    const [project] = await resolveBrainLocations(root, { HOME: root, EDU_HOME: join(root, 'g') });
+    const [project] = await resolveBrainLocations(root, { HOME: join(root, 'home'), EDU_HOME: join(root, 'g') });
     expect(project).toEqual({ scope: 'project', root: join(root, '.edu') });
     expect(brainPath(project!)).toBe(join(root, '.edu', 'brain'));
   });
 
   it('resolves brainDir relative to the workspace root', async () => {
     const root = await workspace({ brainDir: '01-CONOCIMIENTO', identity: { name: 'Albert' } });
-    const [project] = await resolveBrainLocations(join(root), { HOME: root, EDU_HOME: join(root, 'g') });
+    const [project] = await resolveBrainLocations(join(root), { HOME: join(root, 'home'), EDU_HOME: join(root, 'g') });
     expect(brainPath(project!)).toBe(join(root, '01-CONOCIMIENTO'));
     expect((await readWorkspaceSettings(join(root, '.edu'))).identity?.name).toBe('Albert');
   });
@@ -36,7 +36,7 @@ describe('configurable brain directory', () => {
 
   it('writes notes and the index into the configured brain directory', async () => {
     const root = await workspace({ brainDir: 'KNOW' });
-    const locations = await resolveBrainLocations(root, { HOME: root, EDU_HOME: join(root, 'g') });
+    const locations = await resolveBrainLocations(root, { HOME: join(root, 'home'), EDU_HOME: join(root, 'g') });
     const brain = openBrain(locations);
     await brain.init(locations[0]!);
     const note = await brain.write({ tier: 'transitive', kind: 'lesson', title: 'Small PRs', body: 'x' });
@@ -55,7 +55,7 @@ describe('Obsidian Bases', () => {
     const root = join(vault, '04-PROYECTOS', 'demo');
     await mkdir(join(root, '.edu'), { recursive: true });
     await writeFile(join(root, '.edu', 'config.json'), JSON.stringify({ brainDir: '01-CONOCIMIENTO' }));
-    const locations = await resolveBrainLocations(root, { HOME: root, EDU_HOME: join(root, 'g') });
+    const locations = await resolveBrainLocations(root, { HOME: join(root, 'home'), EDU_HOME: join(root, 'g') });
     const brain = openBrain(locations);
     await brain.init(locations[0]!);
     await brain.write({ tier: 'transitive', kind: 'lesson', title: 'Small PRs', body: 'x' });

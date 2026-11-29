@@ -2,8 +2,8 @@ import {
   eduHomeOf,
   listWorkspaces,
   selectWorkspace
-} from "./chunk-SNDHWENC.js";
-import "./chunk-ORYLFQE5.js";
+} from "./chunk-LXNTJCAD.js";
+import "./chunk-YVKFWUWE.js";
 import "./chunk-BDQUVGCN.js";
 import "./chunk-KDSAKUP2.js";
 import "./chunk-NMJNTHQG.js";
@@ -16,4 +16,4 @@ export {
   listWorkspaces,
   selectWorkspace
 };
-//# sourceMappingURL=projects-4PLKWXCY.js.map
+//# sourceMappingURL=projects-IY6MY6XE.js.map

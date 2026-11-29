@@ -3,7 +3,7 @@ import {
 } from "./chunk-YLMSGSHR.js";
 import {
   lessonCount
-} from "./chunk-RAL3CFMO.js";
+} from "./chunk-FVZYRQD3.js";
 
 // src/cli/run/commands.ts
 import { execFile } from "child_process";
@@ -62,4 +62,4 @@ export {
   selfRunner,
   cliDispatch
 };
-//# sourceMappingURL=chunk-NUU7V5VR.js.map
+//# sourceMappingURL=chunk-RFPG4VNH.js.map
