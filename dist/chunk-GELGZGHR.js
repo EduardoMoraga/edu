@@ -17,7 +17,7 @@ import {
 } from "./chunk-PO23R4J7.js";
 import {
   createCrew
-} from "./chunk-UPCKO36U.js";
+} from "./chunk-Y6XX3KRL.js";
 import {
   isTerminalCrewJobStatus
 } from "./chunk-X4DEIY6R.js";
@@ -128,6 +128,8 @@ var tiers = z.enum(["canonical", "episodic", "transitive"]);
 var transitiveKinds = z.enum(["decision", "hypothesis", "commitment", "lesson"]);
 var canonicalKinds = z.enum(["identity", "standard", "lexicon", "domain", "person", "preference"]);
 var cliIds = z.enum(["claude", "codex", "pi", "opencode", "agy"]);
+var reviewClis = z.array(cliIds).min(1).max(5).optional();
+published.set(reviewClis, z.array(z.string()).optional().describe("Reviewer CLIs in order (claude, codex, pi); overrides reviewers"));
 var autonomyLevels = z.enum(["readonly", "ask", "auto", "full"]);
 
 // src/mcp/tools/capabilities.ts
@@ -514,6 +516,7 @@ ${helpful}`).digest("hex").slice(0, 32)}`;
 
 // src/mcp/tools/orchestration.ts
 import { z as z5 } from "zod";
+var REVIEW_REPLY_TOKENS = 6e3;
 function registerOrchestrationTools(ctx) {
   const { register, env } = ctx;
   register("edu_route", "Which playbook and skill fit a task, and why; no model runs", {
@@ -544,11 +547,17 @@ function registerOrchestrationTools(ctx) {
     approve: z5.boolean(),
     maxTokens: tokenLimit
   }, async ({ jobId, requestId, approve }) => JSON.stringify(await ctx.crew.approve(jobId, approve, { by: "host-llm", requestId, env })));
-  register("edu_crew_review", "Read-only review by a different available CLI", {
+  register("edu_crew_review", "Read-only review of a diff or plan by independent CLIs; one merged findings list saying who raised each", {
+    base: z5.string().optional().describe("Git ref to diff against (default HEAD)"),
+    plan: z5.string().optional().describe("A plan or spec file in the workspace, instead of a diff"),
+    reviewers: optionalInt(1, 5, "Panel size (default 2)"),
+    clis: reviewClis,
     cli: cliIds.optional(),
-    base: z5.string().optional(),
     maxTokens: tokenLimit
-  }, async ({ cli, base }) => JSON.stringify(await ctx.crew.review({ cli, base, callerCli: detectCallerCli(process.env, ctx.server.server.getClientVersion()?.name) })));
+  }, async ({ cli, clis, reviewers, base, plan }) => {
+    const { summary, ...report } = await ctx.crew.review({ cli, clis, reviewers, base, plan, callerCli: detectCallerCli(process.env, ctx.server.server.getClientVersion()?.name) });
+    return JSON.stringify({ summary, ...report });
+  }, async () => REVIEW_REPLY_TOKENS);
 }
 
 // src/mcp/tools/projects.ts
@@ -768,4 +777,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-OXR46R7U.js.map
+//# sourceMappingURL=chunk-GELGZGHR.js.map

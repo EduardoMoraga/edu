@@ -9,7 +9,10 @@ import { buildCatalog, routeReport } from '../../route/index.js';
 import { detectCallerCli } from '../caller.js';
 import { eduHomeOf } from '../projects.js';
 import type { ToolContext } from './context.js';
-import { cliIds, tokenLimit } from './schema.js';
+import { cliIds, optionalInt, reviewClis, tokenLimit } from './schema.js';
+
+/** A review reply carries the ranked findings and every reviewer's own list, so it gets more room than the usual 800 tokens. */
+const REVIEW_REPLY_TOKENS = 6000;
 
 export function registerOrchestrationTools(ctx: ToolContext): void {
   const { register, env } = ctx;
@@ -39,7 +42,12 @@ export function registerOrchestrationTools(ctx: ToolContext): void {
     jobId: z.string().min(1), requestId: z.string().min(1).describe('The requestId of the open gate (edu_orchestrate or edu_crew_status)'), approve: z.boolean(), maxTokens: tokenLimit,
   }, async ({ jobId, requestId, approve }) => JSON.stringify(await ctx.crew.approve(jobId, approve, { by: 'host-llm', requestId, env })));
 
-  register('edu_crew_review', 'Read-only review by a different available CLI', {
-    cli: cliIds.optional(), base: z.string().optional(), maxTokens: tokenLimit,
-  }, async ({ cli, base }) => JSON.stringify(await ctx.crew.review({ cli, base, callerCli: detectCallerCli(process.env, ctx.server.server.getClientVersion()?.name) })));
+  register('edu_crew_review', 'Read-only review of a diff or plan by independent CLIs; one merged findings list saying who raised each', {
+    base: z.string().optional().describe('Git ref to diff against (default HEAD)'), plan: z.string().optional().describe('A plan or spec file in the workspace, instead of a diff'),
+    reviewers: optionalInt(1, 5, 'Panel size (default 2)'), clis: reviewClis, cli: cliIds.optional(), maxTokens: tokenLimit,
+  }, async ({ cli, clis, reviewers, base, plan }) => {
+    const { summary, ...report } = await ctx.crew.review({ cli, clis, reviewers, base, plan, callerCli: detectCallerCli(process.env, ctx.server.server.getClientVersion()?.name) });
+    // The summary leads: a reply cut at maxTokens still starts with the ranked list.
+    return JSON.stringify({ summary, ...report });
+  }, async () => REVIEW_REPLY_TOKENS);
 }

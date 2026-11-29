@@ -12,6 +12,7 @@ import { loadCrewPolicy, withinAutonomy, type CrewPolicy } from '../workspace/co
 import { DEFAULT_CREW_TIMEOUT_MINUTES, dispatchHeadless, envGlobalRoot, runWorker } from './headless.js';
 import { closePane, dispatchPane, herdrTarget, refreshPane, type HerdrOptions } from './herdr.js';
 import { isTerminalCrewJobStatus } from './status.js';
+import { memberFromReply, mergeFindings, readPlan, renderSummary, reviewPrompt, selectPanel, type PanelMember, type ReviewReport, type ReviewSubject } from './review-panel.js';
 import { createCrewStore, type CrewStore } from './store.js';
 
 const execFile = promisify(execFileCallback);
@@ -45,7 +46,19 @@ export interface CrewOptions {
 export interface DispatchInput { cli: CliId; task: string; mode?: CrewJobMode; cwd?: string; autonomy?: Autonomy; timeoutMinutes?: number }
 /** `autoApprove` and `allowUnregisteredChecks` are human CLI flags; the MCP tools never pass them. */
 export interface OrchestrationInput { goal: string; cwd?: string; cli?: CliId; mode?: OrchestrationMode; playbook?: string; harnessLevel?: HarnessLevel; autoApprove?: boolean; allowUnregisteredChecks?: boolean; timeoutMinutes?: number }
-export interface ReviewInput { cli?: CliId; base?: string; callerCli?: CliId }
+export interface ReviewInput {
+  /** One reviewer: shorthand for `clis: [cli]`. */
+  cli?: CliId;
+  /** Exactly these reviewers, in this order (each installed and read-only). Otherwise the panel picks its own. */
+  clis?: CliId[];
+  /** How many reviewers to ask when `clis` is not given: default 2, at most every eligible CLI. */
+  reviewers?: number;
+  /** The git ref the diff is taken against (default HEAD). */
+  base?: string;
+  /** A plan or spec file inside the workspace to review instead of a diff. */
+  plan?: string;
+  callerCli?: CliId;
+}
 
 /** A worker past its timeout by this much has stopped reporting: its job is marked failed. */
 const OVERDUE_GRACE_MS = 5 * 60_000;
@@ -234,27 +247,47 @@ export function createCrew(options: CrewOptions = {}) {
       }
       return note ? store.update(job.id, { note }) : cancelled;
     },
-    async review(input: ReviewInput = {}): Promise<{ cli: CliId; summary: string }> {
+    async review(input: ReviewInput = {}): Promise<ReviewReport> {
       const available = await detect();
       const callerEnv = options.callerEnv ?? process.env;
       const caller = input.callerCli ?? (callerEnv.ANTIGRAVITY || callerEnv.ANTIGRAVITY_AGENT || callerEnv.GEMINI_CLI ? 'agy' : undefined);
       // The diff under review is untrusted input: only a CLI that enforces read-only may see it.
-      const reviewer = input.cli ?? available.find(cli => cli !== caller && readonlyEnforced(cli));
-      if (!reviewer || !available.includes(reviewer)) throw new Error('No available read-only reviewer CLI different from the caller (claude, codex or pi); specify an installed --cli');
-      if (!readonlyEnforced(reviewer)) throw new Error(`${reviewer} cannot enforce a read-only review; use claude, codex or pi`);
-      const base = input.base ?? 'HEAD';
-      const rawDiff = await (options.diff ?? defaultDiff)(base, workspaceRoot);
-      const prompt = `Review the following changes. Do not modify files. Return concrete findings first, then residual risks.\n\n\`\`\`diff\n${truncateToTokens(rawDiff, 6000)}\n\`\`\``;
-      let summary = '';
-      for await (const event of measuredEngine(engineFactory(reviewer)).run({ invocation: { id: crypto.randomUUID(), purpose: 'review' }, cli: reviewer, prompt, cwd: workspaceRoot, autonomy: 'readonly', requireReadonly: true, systemPrompt: 'You are an independent, read-only code reviewer. Never request write access.' }, `review-${Date.now()}`)) {
-        if (event.type === 'agent.text') summary += event.text;
-        else if (event.type === 'agent.end' || event.type === 'run.end') {
-          if (!event.ok) throw new Error('reviewer ended unsuccessfully');
-          if (event.summary) summary = event.summary;
+      const choice = selectPanel({ available, caller, enforced: readonlyEnforced, clis: input.clis ?? (input.cli ? [input.cli] : undefined), reviewers: input.reviewers });
+      if (input.plan !== undefined && input.base !== undefined) throw new Error('Review a diff (base) or a plan, not both');
+      const subject: ReviewSubject = input.plan !== undefined
+        ? { kind: 'plan', ...await readPlan(input.plan, workspaceRoot) }
+        : { kind: 'diff', base: input.base ?? 'HEAD', text: await (options.diff ?? defaultDiff)(input.base ?? 'HEAD', workspaceRoot) };
+      // Nothing changed means nothing to review: no reviewer is started, so an empty diff costs no model call.
+      if (!subject.text.trim()) throw new Error(subject.kind === 'plan' ? `Nothing to review: ${subject.file} is empty` : `Nothing to review: no changes against ${subject.base}; pass a base such as main, or a plan`);
+      const prompt = reviewPrompt(subject, truncateToTokens(subject.text, 6000));
+      const systemPrompt = `You are an independent, read-only ${subject.kind === 'plan' ? 'plan' : 'code'} reviewer. Never request write access.`;
+      const askReviewer = async (cli: CliId): Promise<PanelMember> => {
+        const texts: string[] = [];
+        let streamed = '';
+        try {
+          for await (const event of measuredEngine(engineFactory(cli)).run({ invocation: { id: crypto.randomUUID(), purpose: 'review' }, cli, prompt, cwd: workspaceRoot, autonomy: 'readonly', requireReadonly: true, systemPrompt }, `review-${Date.now()}-${cli}`)) {
+            if (event.type === 'agent.text') streamed += event.text;
+            else if (event.type === 'agent.end' || event.type === 'run.end') {
+              if (!event.ok) throw new Error(`reviewer ended unsuccessfully${event.summary ? `: ${event.summary.slice(0, 300)}` : ''}`);
+              if (event.summary) texts.push(event.summary);
+            }
+            else if (event.type === 'error') throw new Error(`Crew review failed: ${event.message}`);
+          }
+        } catch (error) {
+          return { cli, ok: false, findings: [], error: error instanceof Error ? error.message : String(error) };
         }
-        else if (event.type === 'error') throw new Error(`Crew review failed: ${event.message}`);
-      }
-      return { cli: reviewer, summary: summary.trim() || 'Reviewer returned no findings.' };
+        return memberFromReply(cli, [...texts, streamed], workspaceRoot);
+      };
+      // Independent reviewers run side by side; one failing leaves the others' answers standing.
+      const panel = await Promise.all(choice.clis.map(askReviewer));
+      if (!panel.some(member => member.ok)) throw new Error(`Crew review failed: no reviewer answered (${panel.map(member => `${member.cli}: ${member.error}`).join('; ')})`);
+      const failed = panel.filter(member => !member.ok).length;
+      const answered = panel.length - failed;
+      const notes = [...choice.notes];
+      if (failed) notes.push(`${failed} of ${panel.length} reviewers failed, so agreement counts only the ${answered} that answered.${answered === 1 && panel.length > 1 ? ' With one answer left, its findings are weaker evidence than a panel\'s.' : ''}`);
+      const note = notes.length ? notes.join(' ') : undefined;
+      const findings = mergeFindings(panel);
+      return { panel, findings, ...(note ? { note } : {}), summary: renderSummary(panel, findings, subject.kind === 'plan' ? `plan ${subject.file}` : `the diff against ${subject.base}`, note) };
     },
     runWorker: (jobId: string) => runWorker(jobId, { brainRoot: root, globalRoot, locations: options.locations, store, engineFactory, detectClis: detect, sleep }),
     store,
@@ -281,4 +314,5 @@ export const review = (input?: ReviewInput) => defaultCrew.review(input);
 export const cancel = (jobId: string) => defaultCrew.cancel(jobId);
 export { DEFAULT_CREW_TIMEOUT_MINUTES, runWorker } from './headless.js';
 export { createCrewStore } from './store.js';
+export type { MergedFinding, PanelMember, ReviewFinding, ReviewReport, Severity } from './review-panel.js';
 export { CREW_JOB_STATUSES, TERMINAL_CREW_JOB_STATUSES, isCrewJobStatus, isTerminalCrewJobStatus } from './status.js';

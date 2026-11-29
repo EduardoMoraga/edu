@@ -56,4 +56,7 @@ export const tiers = z.enum(['canonical', 'episodic', 'transitive']);
 export const transitiveKinds = z.enum(['decision', 'hypothesis', 'commitment', 'lesson']);
 export const canonicalKinds = z.enum(['identity', 'standard', 'lexicon', 'domain', 'person', 'preference']);
 export const cliIds = z.enum(['claude', 'codex', 'pi', 'opencode', 'agy']);
+/** edu_crew_review `clis`: an explicit panel. The published twin leaves the ids to its description, like `alt`. */
+export const reviewClis = z.array(cliIds).min(1).max(5).optional();
+published.set(reviewClis, z.array(z.string()).optional().describe('Reviewer CLIs in order (claude, codex, pi); overrides reviewers'));
 export const autonomyLevels = z.enum(['readonly', 'ask', 'auto', 'full']);

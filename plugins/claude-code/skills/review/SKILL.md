@@ -13,23 +13,35 @@ description: "Get an independent, cross-vendor review of substantial changes or 
 
 ## Steps
 
-1. Check there is something to review (`git status` / `git diff`). If the tree is clean,
-   ask which base to compare against (for example `main`).
-2. Call `edu_crew_review` with `base` (default: the working-tree diff against `HEAD`)
-   and, only if the user named one, `cli`. Edu picks a reviewer from a different vendor
-   than you when one is available, and runs it read-only.
-3. `edu_crew_review` returns findings directly. Read its summary before deciding what to do.
-4. Verify each finding against the code before acting on it. Fix confirmed issues, or
+1. Check there is something to review: a diff (`git status` / `git diff`) or a plan or spec
+   file in the workspace. If the tree is clean, ask which base to compare against (for
+   example `main`).
+2. Call `edu_crew_review` with `base` (default: the working-tree diff against `HEAD`) or
+   with `plan` (a file path) to review a plan. Add `reviewers` (how many) or `clis` (which)
+   only if the user asked. Edu runs two independent read-only reviewers at once: other
+   vendors first, then your own CLI as a fresh instance.
+3. `edu_crew_review` returns findings directly (nothing to poll) as one merged list, built
+   without a model. Read `summary` first, then `findings`: each says which `reviewers`
+   raised it (its agreement count), its highest severity, and how the others worded it.
+   `panel` has each reviewer's own answer, its error if it failed, and its raw text if it
+   gave no readable findings. `note` says how much to trust the counts.
+4. Verify each finding against the code before acting on it, whatever its count. A finding
+   several reviewers raised is stronger evidence, not proof. Fix confirmed issues, or
    explain why a finding does not apply.
 
 ## Show the user
 
-- Reviewer CLI and verdict (`pass` or `fix`).
-- Findings ranked by severity, each with file:line and whether you confirmed it.
+- Who reviewed, and any reviewer that failed or answered without readable findings.
+- Findings ranked as returned (agreement first), each with its agreement (`2/2 codex+claude`),
+  severity, file:line and whether you confirmed it.
+- The `note`, when there is one.
 - What you changed in response, and what remains open.
 
 ## Failure handling
 
 - `edu_crew_review` is missing: tell the user to run `edu setup`, then restart this CLI.
-- No other vendor is installed: ask the user to select an installed reviewer CLI explicitly,
-  explaining that a same-vendor review is weaker evidence.
+- Only one reviewer ran (one read-only CLI installed, or the others failed): the result still
+  counts, but say it is weaker evidence than a panel's. If that reviewer is your own vendor,
+  say so too.
+- All reviewers failed: report each error; do not retry in a loop.
+- No read-only CLI is installed: tell the user to install claude, codex or pi.

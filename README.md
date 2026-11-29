@@ -210,9 +210,12 @@ approves every permission OpenCode's config does not deny. The exact flags per C
 /edu:review main
 ```
 
-A read-only reviewer from a **different vendor** checks your diff (`edu_crew_review`) and
-returns ranked findings. If no different vendor is installed, Edu asks you to select an
-available reviewer explicitly.
+A panel of two independent read-only reviewers (other vendors first, then your own CLI as a
+fresh instance) checks your diff or a plan file (`edu_crew_review`, or `edu crew review --base main`
+in a terminal) and returns **one merged list of findings that says which reviewers raised each**.
+Edu merges them by file, line and wording, with no extra model call. One failing reviewer does not
+fail the panel. With only one reviewer installed the review still runs and says its evidence is
+weaker. Ask for `--reviewers 3` or name reviewers with `--cli claude codex`.
 
 **Mission control.** `edu watch` in a second terminal shows every crew job live: agents,
 status, tokens and cost, including jobs waiting for your approval.
