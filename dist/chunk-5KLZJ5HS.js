@@ -1,7 +1,7 @@
 import {
-  parseAgentId,
+  agentFromEnv,
   touchPresence
-} from "./chunk-YACB7CFT.js";
+} from "./chunk-2CLZXNQJ.js";
 import {
   globalHome
 } from "./chunk-DRWKZUPB.js";
@@ -17,11 +17,11 @@ import { access } from "fs/promises";
 async function openWorkspace(ctx, cwd) {
   const env = { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home };
   const locations = await resolveBrainLocations(cwd, env);
-  return { locations, primary: locations[0], brain: openBrain(locations, { agent: parseAgentId(ctx.env.EDU_AGENT) }) };
+  return { locations, primary: locations[0], brain: openBrain(locations, { agent: agentFromEnv(ctx.env) }) };
 }
 var sessionEnv = (ctx) => ({ ...ctx.env, EDU_HOME: globalHome(ctx) });
 async function announcePresence(ctx) {
-  await touchPresence(sessionEnv(ctx), parseAgentId(ctx.env.EDU_AGENT)).catch(() => void 0);
+  await touchPresence(sessionEnv(ctx), agentFromEnv(ctx.env)).catch(() => void 0);
 }
 async function exists(path) {
   try {
@@ -42,4 +42,4 @@ export {
   exists,
   lessonCount
 };
-//# sourceMappingURL=chunk-YY5CPY5P.js.map
+//# sourceMappingURL=chunk-5KLZJ5HS.js.map

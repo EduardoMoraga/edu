@@ -2,6 +2,7 @@
 
 This session is the cheil profile and has no Edu MCP server. Use the `edu` CLI.
 `EDU_HOME` is the cheil home. Do not change `EDU_HOME`.
+Set `EDU_AGENT` to this host (`cursor` for a Cursor cloud agent) so presence and the journal name you.
 Do not read or write the personal vault.
 
 ## Each session

@@ -7,8 +7,9 @@ import {
   withHostLock
 } from "./chunk-UPSPAYW3.js";
 import {
-  parseAgentId
-} from "./chunk-YACB7CFT.js";
+  agentFromEnv,
+  hostAgentFromEnv
+} from "./chunk-2CLZXNQJ.js";
 import {
   autoMaintain
 } from "./chunk-INM7AZTU.js";
@@ -158,12 +159,8 @@ function detectCallerCli(env, clientName) {
   if (name.includes("opencode")) return "opencode";
   if (name.includes("antigravity") || name.includes("gemini") || name.includes("agy")) return "agy";
   if (/(^|[^a-z])pi([^a-z]|$)/.test(name)) return "pi";
-  if (env.CLAUDECODE) return "claude";
-  if (Object.keys(env).some((key) => key.startsWith("CODEX_"))) return "codex";
-  if (Object.keys(env).some((key) => key.startsWith("PI_"))) return "pi";
-  if (env.OPENCODE) return "opencode";
-  if (env.ANTIGRAVITY || env.ANTIGRAVITY_AGENT || env.GEMINI_CLI) return "agy";
-  return void 0;
+  const host = hostAgentFromEnv(env);
+  return host === "cursor" ? void 0 : host;
 }
 
 // src/mcp/tools/annotations.ts
@@ -205,7 +202,7 @@ var conflictText = (error) => `Note changed since you read it (now ${error.curre
 function createToolContext(server, opts, profile, version) {
   const env = opts.env ?? process.env;
   const crewOptions = { ...opts.crewOptions, globalRoot: opts.crewOptions?.globalRoot ?? eduHomeOf(env) };
-  const agent = parseAgentId(env.EDU_AGENT);
+  const agent = agentFromEnv(env);
   let brain = openBrain(opts.locations, { agent });
   let crew = createCrew({ ...crewOptions, locations: opts.crewOptions?.locations ?? opts.locations });
   let eduMdPath = opts.eduMdPath ?? join(opts.locations[0].root, "EDU.md");
@@ -756,4 +753,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-GN2TCXKU.js.map
+//# sourceMappingURL=chunk-QRCBORCV.js.map

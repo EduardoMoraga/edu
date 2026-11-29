@@ -1,6 +1,6 @@
 /** `edu presence [touch]`: which agents are live in this profile, and how an agent registers itself. */
 import type { Command } from 'commander';
-import { parseAgentId } from '../../core/agent.js';
+import { agentFromEnv } from '../../core/agent.js';
 import { listPresence, touchPresence, type PresenceEntry } from '../../presence/presence.js';
 import type { CliContext } from '../context.js';
 import { action, printJson } from '../kit.js';
@@ -41,7 +41,7 @@ export function registerPresence(program: Command, ctx: CliContext): void {
     .option('--json', 'machine-readable output')
     .action(
       action<{ json?: boolean }>(ctx, async ({ g, opts }) => {
-        const record = await touchPresence(sessionEnv(ctx), parseAgentId(ctx.env.EDU_AGENT));
+        const record = await touchPresence(sessionEnv(ctx), agentFromEnv(ctx.env));
         if (g.json || opts.json) return printJson(ctx, record);
         ctx.out(fill(TEXT[g.lang].registered, { agent: record.agent, profile: record.profile, host: record.host, pid: record.pid }));
       }),

@@ -10,6 +10,18 @@ function parseAgentId(value) {
   if (AGENT_IDS.includes(id)) return id;
   throw new Error(`EDU_AGENT must be one of ${AGENT_IDS.join(", ")}, got "${id}"`);
 }
+function hostAgentFromEnv(env) {
+  if (env.CLAUDECODE) return "claude";
+  if (Object.keys(env).some((key) => key.startsWith("CODEX_"))) return "codex";
+  if (Object.keys(env).some((key) => key.startsWith("PI_"))) return "pi";
+  if (env.OPENCODE) return "opencode";
+  if (env.ANTIGRAVITY || env.ANTIGRAVITY_AGENT || env.GEMINI_CLI) return "agy";
+  if (env.CURSOR_AGENT) return "cursor";
+  return void 0;
+}
+function agentFromEnv(env) {
+  return env.EDU_AGENT?.trim() ? parseAgentId(env.EDU_AGENT) : hostAgentFromEnv(env) ?? "cli";
+}
 
 // src/presence/presence.ts
 import { readFile as readFile2, readdir } from "fs/promises";
@@ -307,7 +319,8 @@ async function startHeartbeat(env, agent, intervalMs = HEARTBEAT_MS) {
 }
 
 export {
-  parseAgentId,
+  hostAgentFromEnv,
+  agentFromEnv,
   PERSONAL_REMOTE,
   CHEIL_REMOTE,
   ProfileError,
@@ -328,4 +341,4 @@ export {
   listPresence,
   startHeartbeat
 };
-//# sourceMappingURL=chunk-YACB7CFT.js.map
+//# sourceMappingURL=chunk-2CLZXNQJ.js.map

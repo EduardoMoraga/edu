@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { openBrain } from '../brain/index.js';
-import { parseAgentId } from '../core/agent.js';
+import { agentFromEnv } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import { resolveBrainLocations } from '../brain/locations.js';
 import { startHeartbeat } from '../presence/presence.js';
@@ -24,7 +24,7 @@ export async function runStdioServer(opts: StdioOptions = {}) {
   const server = await createStdioServer(opts);
   await server.connect(new StdioServerTransport());
   const env = opts.env ?? process.env;
-  await startHeartbeat(env, parseAgentId(env.EDU_AGENT));
+  await startHeartbeat(env, agentFromEnv(env));
   return server;
 }
 
@@ -50,7 +50,7 @@ export async function createStdioServer(opts: StdioOptions = {}) {
     });
   }
   const locations = await resolveBrainLocations(cwd, env);
-  const brain = openBrain(locations, { agent: parseAgentId(env.EDU_AGENT) });
+  const brain = openBrain(locations, { agent: agentFromEnv(env) });
   await brain.init(locations[0]!);
   return createEduMcpServer({
     locations,

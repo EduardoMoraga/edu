@@ -3,7 +3,7 @@ import {
 } from "./chunk-FUNNB5AX.js";
 import {
   createCommandHandler
-} from "./chunk-3TPJN3UD.js";
+} from "./chunk-2ZEYTBIP.js";
 import {
   t,
   uiLang
@@ -12,8 +12,8 @@ import "./chunk-QNEUTXM7.js";
 import {
   exists,
   openWorkspace
-} from "./chunk-YY5CPY5P.js";
-import "./chunk-YACB7CFT.js";
+} from "./chunk-5KLZJ5HS.js";
+import "./chunk-2CLZXNQJ.js";
 import "./chunk-DRWKZUPB.js";
 import {
   effectiveConfig
@@ -273,4 +273,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-KQ5FQDEK.js.map
+//# sourceMappingURL=live-QTVIVYDB.js.map

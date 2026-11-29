@@ -4,7 +4,7 @@
  */
 import { access } from 'node:fs/promises';
 import { openBrain, type Brain } from '../brain/index.js';
-import { parseAgentId } from '../core/agent.js';
+import { agentFromEnv } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import { resolveBrainLocations } from '../brain/locations.js';
 import { touchPresence } from '../presence/presence.js';
@@ -22,7 +22,7 @@ export interface Workspace {
 export async function openWorkspace(ctx: Pick<CliContext, 'env' | 'home'>, cwd: string): Promise<Workspace> {
   const env = { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home };
   const locations = await resolveBrainLocations(cwd, env);
-  return { locations, primary: locations[0]!, brain: openBrain(locations, { agent: parseAgentId(ctx.env.EDU_AGENT) }) };
+  return { locations, primary: locations[0]!, brain: openBrain(locations, { agent: agentFromEnv(ctx.env) }) };
 }
 
 /** The environment of the session profile: `EDU_HOME` resolved the way every command resolves it. */
@@ -30,7 +30,7 @@ export const sessionEnv = (ctx: Pick<CliContext, 'env' | 'home'>): NodeJS.Proces
 
 /** A brain-writing command registers the agent behind `EDU_AGENT` in this profile. Never fails the command. */
 export async function announcePresence(ctx: Pick<CliContext, 'env' | 'home'>): Promise<void> {
-  await touchPresence(sessionEnv(ctx), parseAgentId(ctx.env.EDU_AGENT)).catch(() => undefined);
+  await touchPresence(sessionEnv(ctx), agentFromEnv(ctx.env)).catch(() => undefined);
 }
 
 export async function exists(path: string): Promise<boolean> {

@@ -1,6 +1,6 @@
 import {
   createEduMcpServer
-} from "./chunk-GN2TCXKU.js";
+} from "./chunk-QRCBORCV.js";
 import {
   selectWorkspace
 } from "./chunk-2KQHR4RY.js";
@@ -9,9 +9,9 @@ import {
 } from "./chunk-UKEAGCUS.js";
 import "./chunk-UPSPAYW3.js";
 import {
-  parseAgentId,
+  agentFromEnv,
   startHeartbeat
-} from "./chunk-YACB7CFT.js";
+} from "./chunk-2CLZXNQJ.js";
 import "./chunk-INM7AZTU.js";
 import "./chunk-3WGGXQR7.js";
 import "./chunk-QKYNQ2TE.js";
@@ -51,7 +51,7 @@ async function runStdioServer(opts = {}) {
   const server = await createStdioServer(opts);
   await server.connect(new StdioServerTransport());
   const env = opts.env ?? process.env;
-  await startHeartbeat(env, parseAgentId(env.EDU_AGENT));
+  await startHeartbeat(env, agentFromEnv(env));
   return server;
 }
 async function createStdioServer(opts = {}) {
@@ -75,7 +75,7 @@ async function createStdioServer(opts = {}) {
     });
   }
   const locations = await resolveBrainLocations(cwd, env);
-  const brain = openBrain(locations, { agent: parseAgentId(env.EDU_AGENT) });
+  const brain = openBrain(locations, { agent: agentFromEnv(env) });
   await brain.init(locations[0]);
   return createEduMcpServer({
     locations,
@@ -122,4 +122,4 @@ export {
   resolveReboundLocations,
   runStdioServer
 };
-//# sourceMappingURL=stdio-42RGMQFE.js.map
+//# sourceMappingURL=stdio-LLJBM4OL.js.map
