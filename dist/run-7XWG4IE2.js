@@ -263,7 +263,8 @@ async function briefPhase(run) {
   const named = deps.playbookName ?? (deps.config.playbook === DEFAULT_PLAYBOOK ? void 0 : deps.config.playbook);
   const route = named === void 0 ? pickRoute(routeTask(goal, await buildCatalog({ projectRoot, ...locations }, ["playbook"])), "playbook") : null;
   if (route) run.playbookRoute = `routed from the goal, matched: ${route.matched.join(", ")}`;
-  const playbook = await loadPlaybook(named ?? route?.candidate.name ?? DEFAULT_PLAYBOOK, projectRoot, locations);
+  const loaded = await loadPlaybook(named ?? route?.candidate.name ?? DEFAULT_PLAYBOOK, projectRoot, locations);
+  const playbook = route ? { ...loaded, requireSpecApproval: true } : loaded;
   run.harnessLevel = deps.harnessLevel ?? playbook.harness;
   run.methodSummary = workerMethod(playbook);
   run.config = withinCeiling(run, applyPlaybookRoles(deps.config, playbook));
@@ -1040,4 +1041,4 @@ async function fail(run, error) {
 export {
   orchestrate
 };
-//# sourceMappingURL=run-DZUJVX4O.js.map
+//# sourceMappingURL=run-7XWG4IE2.js.map

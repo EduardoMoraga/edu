@@ -23,6 +23,7 @@ async function run(goal: string, options: { playbookName?: string; configPlayboo
   for (const [name, text] of Object.entries(options.projectPlaybooks ?? {})) await writeFile(join(root, 'playbooks', `${name}.md`), text);
   const requests: EngineRunRequest[] = [];
   const events: EduEvent[] = [];
+  let approvals = 0;
   const engine: Engine = {
     cli: 'claude', capabilities: engineCapabilities('claude'), available: async () => true,
     async *run(request, agentId) {
@@ -35,11 +36,11 @@ async function run(goal: string, options: { playbookName?: string; configPlayboo
   const result = await orchestrate(goal, {
     config: { ...defaultConfig('claude'), approvals: 'auto', ...(options.configPlaybook ? { playbook: options.configPlaybook } : {}) }, brain, context,
     engines: () => engine, available: ['claude'], cwd: join(base, 'project'), runsDir: join(root, 'runs'), globalRoot: join(base, 'home'),
-    onEvent: event => { events.push(event); }, approve: async () => true, ...(options.playbookName ? { playbookName: options.playbookName } : {}),
+    onEvent: event => { events.push(event); }, approve: async () => { approvals += 1; return true; }, ...(options.playbookName ? { playbookName: options.playbookName } : {}),
   });
   const ready = events.find((event): event is Extract<EduEvent, { type: 'spec.ready' }> => event.type === 'spec.ready');
   expect(result.ok, result.summary).toBe(true);
-  return { spec: await readFile(ready!.path, 'utf8'), planPrompt: requests[0]!.prompt };
+  return { spec: await readFile(ready!.path, 'utf8'), planPrompt: requests[0]!.prompt, approvals };
 }
 
 const playbook = (name: string, description: string, method: string) => `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\nharness: H3\nrequireSpecApproval: true\nmaxFixRounds: 1\n---\n\n${method}\n`;
@@ -55,6 +56,13 @@ describe('an unnamed run', () => {
     const { spec, planPrompt } = await run('investigate why the sync is slow, read only', { projectPlaybooks: { research: playbook('research', 'Read only investigation by the project method.', 'Project research method.') } });
     expect(spec).toContain('Playbook: research (routed from the goal, matched: read, only');
     expect(planPrompt).toContain('Project research method.');
+  });
+
+  it('still asks for spec approval when the goal routes to a playbook that skips it', async () => {
+    const routed = await run('fix a typo in the readme');
+    expect(routed.spec).toContain('Playbook: quick (routed from the goal');
+    expect(routed.approvals).toBe(1);
+    expect((await run('fix a typo in the readme', { playbookName: 'quick' })).approvals).toBe(0);
   });
 
   it('uses default and records no route when nothing matches', async () => {

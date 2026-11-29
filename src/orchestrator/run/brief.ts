@@ -26,7 +26,9 @@ export async function briefPhase(run: RunState): Promise<Playbook> {
   const named = deps.playbookName ?? (deps.config.playbook === DEFAULT_PLAYBOOK ? undefined : deps.config.playbook);
   const route = named === undefined ? pickRoute(routeTask(goal, await buildCatalog({ projectRoot, ...locations }, ['playbook'])), 'playbook') : null;
   if (route) run.playbookRoute = `routed from the goal, matched: ${route.matched.join(', ')}`;
-  const playbook = await loadPlaybook(named ?? route?.candidate.name ?? DEFAULT_PLAYBOOK, projectRoot, locations);
+  const loaded = await loadPlaybook(named ?? route?.candidate.name ?? DEFAULT_PLAYBOOK, projectRoot, locations);
+  // Word overlap is not consent: only a playbook the person named can skip spec approval.
+  const playbook = route ? { ...loaded, requireSpecApproval: true } : loaded;
   run.harnessLevel = deps.harnessLevel ?? playbook.harness;
   run.methodSummary = workerMethod(playbook);
   run.config = withinCeiling(run, applyPlaybookRoles(deps.config, playbook));
