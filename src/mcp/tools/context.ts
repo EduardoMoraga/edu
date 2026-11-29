@@ -11,6 +11,7 @@ import { NoteConflictError, openBrain, type Brain } from '../../brain/index.js';
 import { cleanTitle } from '../../brain/clean-text.js';
 import { brainPath, isInside } from '../../brain/location.js';
 import { truncateToTokens } from '../../context/index.js';
+import { parseAgentId } from '../../core/agent.js';
 import type { BrainLocation, Note, NoteOrigin } from '../../core/contracts.js';
 import { createCrew, type CrewOptions } from '../../crew/index.js';
 import { boundedCapabilities } from '../capabilities.js';
@@ -109,7 +110,8 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   const env = opts.env ?? process.env;
   // The person's global home: the crew reads its safety policy and keeps approval decisions there, outside the workspace.
   const crewOptions = { ...opts.crewOptions, globalRoot: opts.crewOptions?.globalRoot ?? eduHomeOf(env) };
-  let brain = openBrain(opts.locations);
+  const agent = parseAgentId(env.EDU_AGENT);
+  let brain = openBrain(opts.locations, { agent });
   let crew = createCrew({ ...crewOptions, locations: opts.crewOptions?.locations ?? opts.locations });
   let eduMdPath = opts.eduMdPath ?? join(opts.locations[0]!.root, 'EDU.md');
   let brainRoot = opts.locations[0]!.root;
@@ -120,7 +122,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
   let workspace = opts.workspace ?? label(opts.locations);
   let switched = false;
   const use = (next: BrainLocation[]) => {
-    brain = openBrain(next);
+    brain = openBrain(next, { agent });
     crew = createCrew({ ...crewOptions, locations: next });
     eduMdPath = join(next[0]!.root, 'EDU.md');
     brainRoot = next[0]!.root;
