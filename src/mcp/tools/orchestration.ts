@@ -4,12 +4,22 @@
  */
 import { z } from 'zod';
 import { isTerminalCrewJobStatus } from '../../crew/index.js';
+import { packageTemplatesDir } from '../../platform/package.js';
+import { buildCatalog, routeReport } from '../../route/index.js';
 import { detectCallerCli } from '../caller.js';
+import { eduHomeOf } from '../projects.js';
 import type { ToolContext } from './context.js';
 import { cliIds, tokenLimit } from './schema.js';
 
 export function registerOrchestrationTools(ctx: ToolContext): void {
   const { register, env } = ctx;
+
+  register('edu_route', 'Which playbook and skill fit a task, and why; no model runs', {
+    task: z.string().min(1), maxTokens: tokenLimit,
+  }, async ({ task }) => {
+    const catalog = await buildCatalog({ projectRoot: ctx.brainRoot, globalRoot: eduHomeOf(env), templatesDir: packageTemplatesDir() });
+    return JSON.stringify(routeReport(task, catalog));
+  });
 
   register('edu_orchestrate', 'Start a detached orchestration (visible spec and crew job)', {
     goal: z.string().min(1), playbook: z.string().optional(), mode: z.enum(['solo', 'crew']).optional(), maxTokens: tokenLimit,

@@ -4,7 +4,8 @@ import { checksAccepted, loadChecks, loadTools } from '../../evidence/registry.j
 import type { EduConfig } from '../../core/contracts.js';
 import { assignCli } from '../assign.js';
 import { capRoleAutonomy } from '../../workspace/config.js';
-import { applyPlaybookRoles, loadPlaybook, workerMethod, type Playbook } from '../playbook.js';
+import { buildCatalog, DEFAULT_PLAYBOOK, pickRoute, routeTask } from '../../route/index.js';
+import { applyPlaybookRoles, loadPlaybook, resolveLocations, workerMethod, type Playbook } from '../playbook.js';
 import { at, emitEvidence, saveTaskState, taskStateMarkdown, writeStatus, type RunState } from './state.js';
 
 /**
@@ -18,7 +19,14 @@ export async function briefPhase(run: RunState): Promise<Playbook> {
     const cli = assignCli('advisor', deps.config, deps.available);
     if (deps.engines(cli).capabilities?.readonly !== 'enforced') throw new Error('Advisor requires enforced read-only execution.');
   }
-  const playbook = await loadPlaybook(deps.playbookName ?? deps.config.playbook ?? 'default', dirname(deps.runsDir));
+  const projectRoot = dirname(deps.runsDir);
+  const locations = resolveLocations({ globalRoot: deps.globalRoot });
+  // Every loaded config carries `playbook: default` (the schema default, also written by `edu init`), so only another
+  // name counts as the person's choice; `--playbook default` still pins it.
+  const named = deps.playbookName ?? (deps.config.playbook === DEFAULT_PLAYBOOK ? undefined : deps.config.playbook);
+  const route = named === undefined ? pickRoute(routeTask(goal, await buildCatalog({ projectRoot, ...locations }, ['playbook'])), 'playbook') : null;
+  if (route) run.playbookRoute = `routed from the goal, matched: ${route.matched.join(', ')}`;
+  const playbook = await loadPlaybook(named ?? route?.candidate.name ?? DEFAULT_PLAYBOOK, projectRoot, locations);
   run.harnessLevel = deps.harnessLevel ?? playbook.harness;
   run.methodSummary = workerMethod(playbook);
   run.config = withinCeiling(run, applyPlaybookRoles(deps.config, playbook));

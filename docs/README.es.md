@@ -234,7 +234,11 @@ Entregue un objetivo a Edu y dirigirá al equipo con **su** método, no con uno 
    requisitos observables con verificaciones deterministas, delegación por rol, bandas de
    certeza y aprendizaje al cierre. Edítelo para codificar su forma de trabajar. También se
    incluyen `quick` (tareas pequeñas, sin aprobación) y `research` (solo lectura, sin
-   builder); elija uno con `--playbook <nombre>`.
+   builder); elija uno con `--playbook <nombre>`. Sin él, Edu compara el objetivo con la
+   descripción de cada playbook y toma el que mejor encaja, o `default`; la línea `Playbook:` de
+   la especificación dice por qué. `edu route "<objetivo>"` muestra esa elección, y la skill que
+   mejor encaja, sin llamar a ningún modelo. Un `playbook` distinto de `default` en `config.json`
+   la desactiva.
 2. **Especificación → aprobación.** Edu escribe `.edu/specs/<fecha>-<slug>.md` con los
    requisitos (`R1`…) y las verificaciones que ejecutará. Nada se construye hasta que usted la
    aprueba.
@@ -243,6 +247,7 @@ Entregue un objetivo a Edu y dirigirá al equipo con **su** método, no con uno 
    verificaciones pasaron, no que el modelo lo afirmó.
 
 ```bash
+edu route "fix a typo in the readme"                  # qué playbook y skill encajan, y por qué
 edu run "add a --json flag to the status command"   # desde una terminal
 edu run "add a --json flag" --playbook default --yes  # aprueba la especificación y los pasos automáticamente
 edu run "add a --json flag" --detach                  # sigue como trabajo del equipo observable

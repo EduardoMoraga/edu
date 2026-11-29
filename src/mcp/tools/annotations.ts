@@ -14,7 +14,7 @@ const STOPS_AGENT = { readOnlyHint: false, destructiveHint: true, openWorldHint:
 
 export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   edu_brief: READ, edu_recall: READ, edu_read: READ, edu_capabilities: READ, edu_commitments: READ, edu_crew_status: READ, edu_crew_result: READ, edu_crew_artifact: READ,
-  edu_projects: READ,
+  edu_projects: READ, edu_route: READ,
   // Switching writes nothing, but it replaces the brain this session writes to and the folder crew tools may
   // work in (a non-additive change of the session's environment), so hosts should ask first.
   edu_project_use: SWITCHES_WORKSPACE,

@@ -19,6 +19,7 @@ export function getCapabilities(version = packageVersion()) {
       'edu create proposes every extracted canonical note for approval, verified or not',
       'edu sync: one Git sync for every machine; generated files and counter-only conflicts never block, real conflicts go to a sync-conflict branch',
       'edu sync --install schedules it (systemd user timer or macOS LaunchAgent); --status and edu doctor report the last run',
+      'edu route "<task>" and edu_route: the playbook and skill that fit a task, scored from their descriptions and triggers with no model call; an unnamed edu run takes the best playbook',
       'edu brain tidy: a reviewable plan for empty sessions, stale hypotheses and broken links with a known target, applied with a backup',
       'Claude (SessionEnd) and Pi (session_shutdown) close the session episode they opened',
       'Bounded sanitized Crew previews with paginated local MCP artifact retrieval',
@@ -61,7 +62,7 @@ export function getCapabilities(version = packageVersion()) {
       'Experiments run only trusted approved commands; artifact matches do not prove general quality or causal benefit.',
       'Experiments do not automatically invoke models, adopt candidates or grant verified learning credit.',
     ],
-    commands: ['edu doctor --integrations --json', 'edu run --resume <runId>', 'edu --version', 'edu capabilities --json', 'edu brief', 'edu brain recall', 'edu brain tidy', 'edu brain tidy --apply', 'edu brain lint', 'edu brain share <id> --to global|project', 'edu bench', 'edu bench context --json', 'edu dream', 'edu dream --apply', 'edu join <repo-url>', 'edu sync', 'edu sync --status', 'edu sync --install', 'edu reflect --since 7d', 'edu eval suite --json', 'edu experiment inspect <manifest>', 'edu experiment run <manifest> --approve <sha256> --evidence <directory>', 'edu update --check', 'edu internal migrate-workspaces --json'],
+    commands: ['edu doctor --integrations --json', 'edu run --resume <runId>', 'edu --version', 'edu capabilities --json', 'edu brief', 'edu brain recall', 'edu brain tidy', 'edu brain tidy --apply', 'edu brain lint', 'edu brain share <id> --to global|project', 'edu bench', 'edu bench context --json', 'edu dream', 'edu dream --apply', 'edu join <repo-url>', 'edu sync', 'edu sync --status', 'edu sync --install', 'edu route <task> --json', 'edu reflect --since 7d', 'edu eval suite --json', 'edu experiment inspect <manifest>', 'edu experiment run <manifest> --approve <sha256> --evidence <directory>', 'edu update --check', 'edu internal migrate-workspaces --json'],
     restartRequired: true,
   };
 }

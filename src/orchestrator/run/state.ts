@@ -34,6 +34,8 @@ export interface RunState {
   harnessLevel: HarnessLevel;
   /** The playbook method given to every worker but the lead. */
   methodSummary: string;
+  /** Why the router chose the playbook, when nothing named one; shown in the spec. */
+  playbookRoute?: string;
   /** The status a run that did not complete is persisted with. */
   terminalStatus: TerminalStatus;
   /** The brain session holding this run's episode. */

@@ -173,7 +173,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
 
   const listed: ListedTool[] = [];
   const register: Register = (name, description, shape, operation) => {
-    if (profile === 'memory' && (name.startsWith('edu_crew_') || name === 'edu_orchestrate')) return;
+    if (profile === 'memory' && (name.startsWith('edu_crew_') || name === 'edu_orchestrate' || name === 'edu_route')) return;
     const strict = z.object(shape);
     // The SDK validates before invoking a tool. Catch invalid field values at its
     // boundary, then validate with the original schema inside our bounded reply.
