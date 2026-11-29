@@ -33,7 +33,8 @@ function hangingEngine(cli: CliId, seen: { signal?: AbortSignal } = {}): Engine 
     async *run(request, agentId) {
       seen.signal = request.signal;
       yield { type: 'agent.text', agentId, text: 'working…', at: at() } satisfies EduEvent;
-      await new Promise<void>(resolve => request.signal?.addEventListener('abort', () => resolve(), { once: true }));
+      // The worker may already have timed out while it stored the first event (slow disks, Windows CI).
+      await new Promise<void>(resolve => request.signal?.aborted ? resolve() : request.signal?.addEventListener('abort', () => resolve(), { once: true }));
       yield { type: 'error', agentId, message: 'Process cancelled', at: at() } satisfies EduEvent;
     },
   };

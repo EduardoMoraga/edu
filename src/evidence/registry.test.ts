@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nodeCommand, printCommand } from '../test-support/shell.js';
-import { CHECK_OUTPUT_HEAD_CHARS, CHECK_OUTPUT_TAIL_CHARS, checkSpawnOptions, loadChecks, saveChecks, runCheck } from './registry.js';
+import { CHECK_OUTPUT_HEAD_CHARS, CHECK_OUTPUT_TAIL_CHARS, checkSetHash, checkSpawnOptions, loadChecks, saveChecks, runCheck } from './registry.js';
 
 const roots: string[] = [];
 async function tempRoot() {
@@ -27,6 +28,13 @@ describe('evidence registry', () => {
     await expect(readdir(join(root, '.edu/harness'))).resolves.toEqual(['checks.json']);
   });
 
+  it('keeps the hash of a set without corrections, and changes it when a check becomes one', () => {
+    const plain = { id: 'unit', requirementIds: ['req-1'], command: 'x', expect: { exitCode: 0 }, timeoutMs: 1000 };
+    const pinnedBefore = createHash('sha256').update('[["unit",["req-1"],"x",0,null,1000]]').digest('hex');
+    expect(checkSetHash([plain])).toBe(pinnedBefore);
+    expect(checkSetHash([{ ...plain, correction: 'L-a' }])).not.toBe(pinnedBefore);
+    expect(checkSetHash([{ ...plain, correction: 'L-a' }])).not.toBe(checkSetHash([{ ...plain, correction: 'L-b' }]));
+  });
   it('records passing and failing command results', async () => {
     const pass = await runCheck({ id: 'pass', requirementIds: [], command: printCommand('green'), expect: { stdoutIncludes: 'green' }, timeoutMs: 10000 }, process.cwd());
     const fail = await runCheck({ id: 'fail', requirementIds: [], command: printCommand('red'), expect: { stdoutIncludes: 'green' }, timeoutMs: 10000 }, process.cwd());

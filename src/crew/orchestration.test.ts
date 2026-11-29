@@ -258,7 +258,7 @@ describe('detached orchestration', () => {
     // 30 ms of work, so the test needs no fixed wait: the planner itself waits for the stop.
     const job = await crew.store.create({ cli: 'claude', task: 'Hang', goal: 'Hang', kind: 'orchestration', mode: 'headless', cwd, autonomy: 'auto', timeoutMinutes: 0.0005 });
     const hanging: Engine = { cli: 'claude', capabilities: engineCapabilities('claude'), available: async () => true, async *run(request, agentId) {
-      await new Promise(resolve => request.signal?.addEventListener('abort', resolve, { once: true }));
+      await new Promise<void>(resolve => request.signal?.aborted ? resolve() : request.signal?.addEventListener('abort', () => resolve(), { once: true }));
       yield { type: 'agent.end', agentId, ok: false, summary: 'stopped', at: new Date().toISOString() } satisfies EduEvent;
     } };
     const result = await runOrchestration(job, { brainRoot, globalRoot, policy: { maxAutonomy: 'auto', passthrough: [], approvals: 'ask-on-write' }, store: crew.store,
