@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Read-only investigation: an explorer maps the evidence, a reviewer from another vendor challenges it, and the lead reports with claim bands. No builder, no edits."
+description: "Read-only investigation: an explorer maps the evidence, a reviewer from another vendor challenges it, and the lead reports with claim bands. No builder, no edits. Triggers: 'investiga', 'averigua', 'sin tocar nada', 'sin modificar nada', 'no toques nada', 'no modifiques nada', 'solo lectura', 'cómo funciona'."
 harness: H2
 requireSpecApproval: true
 maxFixRounds: 0

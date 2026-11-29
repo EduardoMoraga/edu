@@ -52,6 +52,11 @@ describe('an unnamed run', () => {
     expect(planPrompt).toContain('Playbook: research');
   });
 
+  it('routes a Spanish goal the same way', async () => {
+    expect((await run('investiga por qué falla el sync, sin tocar nada')).spec).toContain('Playbook: research (routed from the goal, matched: investiga, sin tocar nada');
+    expect((await run('arregla el typo del README')).spec).toContain('Playbook: quick (routed from the goal, matched: arregla el typo');
+  });
+
   it('prefers a project playbook that shadows the bundled one', async () => {
     const { spec, planPrompt } = await run('investigate why the sync is slow, read only', { projectPlaybooks: { research: playbook('research', 'Read only investigation by the project method.', 'Project research method.') } });
     expect(spec).toContain('Playbook: research (routed from the goal, matched: read, only');

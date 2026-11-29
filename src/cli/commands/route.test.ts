@@ -9,6 +9,7 @@ it('prints the best playbook and skill with the terms that matched, and the same
     await runCli(c, ['route', 'investigate', 'why', 'the', 'sync', 'is', 'slow,', 'read', 'only']);
     expect(c.exitCode).toBeUndefined();
     expect(out(c)).toContain('Playbook: research (bundled, score 2), matched: read, only');
+    expect(out(c)).toContain('Skill: none matched.');
     const first = out(c);
     c.stdout.length = 0;
     await runCli(c, ['route', 'investigate why the sync is slow, read only']);
@@ -23,6 +24,28 @@ it('routes a Spanish request to a skill by its trigger and names the default fal
     expect(out(c)).toContain('Skill: edu-review (bundled');
     expect(out(c)).toContain('matched: segunda opinión');
     expect(out(c)).toContain('Playbook: none matched; the fallback is default.');
+  } finally { await rm(join(c.dirs.cwd, '..'), { recursive: true, force: true }); }
+});
+
+it('routes the Spanish tasks to a playbook or a skill, and lets only a playbook claim a read-only constraint', async () => {
+  const c = await captureContext();
+  try {
+    await runCli(c, ['route', 'arregla el typo del README']);
+    expect(out(c)).toContain('Playbook: quick (bundled, score 5), matched: arregla el typo, arregla, typo');
+    expect(out(c)).toContain('Skill: none matched.');
+    c.stdout.length = 0;
+    await runCli(c, ['route', 'investiga por qué falla el sync, sin tocar nada']);
+    expect(out(c)).toContain('Playbook: research (bundled');
+    expect(out(c)).toContain('matched: investiga, sin tocar nada');
+    expect(out(c)).toContain('Skill: none matched.');
+    c.stdout.length = 0;
+    await runCli(c, ['route', '¿qué decidimos sobre las fechas?']);
+    expect(out(c)).toContain('Skill: edu-recall (bundled');
+    expect(out(c)).toContain('matched: qué decidimos sobre, decidimos');
+    c.stdout.length = 0;
+    await runCli(c, ['route', 'solo lectura']);
+    expect(out(c)).toContain('Playbook: research (bundled');
+    expect(out(c)).toContain('Skill: none matched.');
   } finally { await rm(join(c.dirs.cwd, '..'), { recursive: true, force: true }); }
 });
 
