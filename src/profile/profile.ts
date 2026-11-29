@@ -154,8 +154,9 @@ const OTHER_REMOTE: Record<ProfileId, typeof PERSONAL_REMOTE | typeof CHEIL_REMO
   cheil: PERSONAL_REMOTE,
 };
 
+/** Drops `user:token@` from an http(s) URL; `ssh://git@` stays, since `canonicalRemote` needs it. */
 function withoutUserInfo(raw: string): string {
-  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/i, '$1');
+  return raw.trim().replace(/^(https?:\/\/)[^/\s@]+@/i, '$1');
 }
 
 export function remoteBelongsToOtherProfile(profile: Profile, remote: string): boolean {
@@ -235,8 +236,7 @@ export function sameProfileHome(left: string, right: string, platform: NodeJS.Pl
 }
 
 export function assertProfileRemote(binding: JoinBinding, url: string): void {
-  const withoutUserinfo = url.trim().replace(/^(https?:\/\/)[^/\s@]+@/i, '$1');
-  const github = canonicalRemote(withoutUserinfo);
+  const github = canonicalRemote(withoutUserInfo(url));
   if (github === undefined && !/github\.com/i.test(url)) return;
   if (github !== binding.remote) throw new ProfileError('remote-mismatch', `${binding.id} profile remote must be ${binding.remote}`);
 }

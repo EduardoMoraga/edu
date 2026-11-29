@@ -740,7 +740,7 @@ var OTHER_REMOTE = {
   cheil: PERSONAL_REMOTE
 };
 function withoutUserInfo(raw) {
-  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/i, "$1");
+  return raw.trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1");
 }
 function remoteBelongsToOtherProfile(profile, remote) {
   const canonical = canonicalRemote(withoutUserInfo(remote));
@@ -808,8 +808,7 @@ function sameProfileHome(left, right, platform = process.platform) {
   return sameHome(paths.resolve(left), paths.resolve(right), platform);
 }
 function assertProfileRemote(binding, url) {
-  const withoutUserinfo = url.trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1");
-  const github = canonicalRemote(withoutUserinfo);
+  const github = canonicalRemote(withoutUserInfo(url));
   if (github === void 0 && !/github\.com/i.test(url)) return;
   if (github !== binding.remote) throw new ProfileError("remote-mismatch", `${binding.id} profile remote must be ${binding.remote}`);
 }
@@ -5237,4 +5236,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-JYTXHW4W.js.map
+//# sourceMappingURL=chunk-BGZFPPCO.js.map

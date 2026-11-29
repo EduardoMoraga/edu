@@ -273,6 +273,7 @@ describe('the other profile', () => {
     expect(remoteBelongsToOtherProfile(personalProfile, 'git@github.com:EduardoMoraga/edu-vault.git')).toBe(false);
     expect(remoteBelongsToOtherProfile(cheilProfile, 'git@github.com:EduardoMoraga/edu-vault.git')).toBe(true);
     expect(remoteBelongsToOtherProfile(cheilProfile, `ssh://git@github.com/${CHEIL_REMOTE}.git`)).toBe(false);
+    expect(remoteBelongsToOtherProfile(personalProfile, `ssh://git@github.com/${CHEIL_REMOTE}.git`)).toBe(true);
     expect(remoteBelongsToOtherProfile(personalProfile, '/tmp/remote.git')).toBe(false);
   });
 
