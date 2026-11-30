@@ -5,6 +5,33 @@ All notable changes to Edu (`edu-agent`) are listed here. The format follows
 [Semantic Versioning](https://semver.org/). Entries before 6.0 are short summaries of the release
 commits and of each version's README.
 
+## [7.0.0] - 2026-11-29
+
+One shared brain for every coding agent: a profile binds home, brain and remote to one session, and every agent writes through the same harness.
+
+### Highlights
+
+- **Profiles and isolation.** A session binds home, brain and remote to one profile. `edu join`
+  attaches a profile to its vault. Sync isolates each profile's scheduler and push. `edu doctor`
+  reports brain copies and profile isolation. The project walk stops at another home's `.edu`.
+- **Presence and fair writes.** Per-profile presence, a turn lock for brain writes, and a journal
+  per agent.
+- **A brief that fits.** A configurable token budget with ranked selection. The default is 2400
+  tokens and lists at least five decisions and five lessons.
+- **Spanish routing.** `edu route` sends Spanish tasks through the bilingual lexicon, and routes a
+  task to the right playbook or skill.
+- **Agent identity.** Edu names the writing agent from observed evidence, not a guess from
+  `CURSOR_AGENT`.
+- **Review panel.** `edu crew review` runs two or more independent reviewers in parallel and
+  merges their findings.
+- **CLI doors.** Personal and Cheil CLI templates for hosts without MCP.
+- **Recorded corrections.** `edu doctor` can run a recorded correction as a check.
+
+### Fixed
+
+- Windows CI timing flakes in the crew timeout fake, the sync fixture and detached-worker cleanup.
+- A flaky crew test that did not wait until a refused decision file was gone.
+
 ## [6.0.0] - 2026-11-16
 
 Upgrading from 5.x? Read [Upgrade to Edu 6.0](docs/guides/upgrade-6.0.md) first.
@@ -309,6 +336,7 @@ Twenty-three tags in three days built the first public Edu:
 - 0.10.0: faithful Albert import, note lookup by id, alias or title, and `edu brief`. 0.10.1 and
   0.10.2: Windows fixes.
 
+[7.0.0]: https://github.com/EduardoMoraga/edu/compare/v6.0.0...v7.0.0
 [6.0.0]: https://github.com/EduardoMoraga/edu/compare/v5.0.1...v6.0.0
 [5.0.1]: https://github.com/EduardoMoraga/edu/releases/tag/v5.0.1
 [5.0.0]: https://github.com/EduardoMoraga/edu/releases/tag/v5.0.0
