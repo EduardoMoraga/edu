@@ -1901,14 +1901,14 @@ function registerIntegrations(program, ctx) {
   hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "guard-delete", async () => {
-      const { guardDelete } = await import("./quality-hooks-6RFQL4HV.js");
+      const { guardDelete } = await import("./quality-hooks-N4BSCYDK.js");
       await guardDelete(ctx, g.cwd, opts.host);
     });
   });
   hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "format-typecheck", async () => {
-      const { formatTypecheck } = await import("./quality-hooks-6RFQL4HV.js");
+      const { formatTypecheck } = await import("./quality-hooks-N4BSCYDK.js");
       await formatTypecheck(ctx, g.cwd, opts.host);
     });
   });
@@ -2615,4 +2615,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-WTTXJIPS.js.map
+//# sourceMappingURL=chunk-AQM7WGJF.js.map

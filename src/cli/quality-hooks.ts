@@ -55,7 +55,8 @@ export async function guardDelete(ctx: CliContext, fallback: string, host: Quali
     const repo = repositoryRoot(cwd) ?? (base && repositoryRoot(base));
     const windows = platform === 'win32';
     const home = windows ? ctx.env.USERPROFILE || ctx.home : ctx.home;
-    blocked = blocksDestructiveDelete(command, { cwd, home, repo, windows });
+    // Default macOS volumes ignore case, so .GIT or /USERS/... name the same folder.
+    blocked = blocksDestructiveDelete(command, { cwd, home, repo, windows, foldCase: windows || platform === 'darwin' });
     if (blocked && host !== 'agy') ctx.out(JSON.stringify({ hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',

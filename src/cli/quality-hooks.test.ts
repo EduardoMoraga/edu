@@ -77,6 +77,13 @@ describe('quality hook commands', () => {
     expect(JSON.parse(c.stdout[0]!)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
   });
 
+  it.each([['darwin', true], ['linux', false]] as const)('on %s, reads an upper-case home as home: %s', async (platform, denied) => {
+    const c = await project();
+    c.ctx.readStdin = async () => JSON.stringify({ cwd: c.dirs.cwd, tool_input: { command: `rm -rf "${c.ctx.home.toUpperCase()}"` } });
+    await guardDelete(c.ctx, c.dirs.cwd, 'claude', platform);
+    expect(c.stdout.length > 0).toBe(denied);
+  });
+
   it.each(['USER_CANCELED', 'ERROR'])('skips npm scripts after Antigravity %s', async terminationReason => {
     const c = await project(true);
     await writeFile(join(c.dirs.cwd, 'package.json'), JSON.stringify({ scripts: { 'format:check': 'node missing.cjs' } }));
