@@ -7,7 +7,7 @@ description: "Review recent Edu sessions and runs to propose lessons, hypotheses
 
 ## When
 
-- User asks to reflect, a review period ends, the same issue recurs across sessions, or a run/note failed.
+- User asks to reflect, a review period ends, the same issue recurs across sessions, a run failed or needed a fix round, or a recalled note misled.
 
 ## Steps
 

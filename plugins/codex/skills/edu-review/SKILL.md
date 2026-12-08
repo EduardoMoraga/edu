@@ -23,5 +23,5 @@ description: "Get an independent, cross-vendor review of substantial changes or 
 ## Failure handling
 
 - Missing `edu_crew_review`: run `edu setup` and restart.
-- Only one reviewer ran (or same vendor): report it as weaker evidence than a panel.
+- Only one reviewer ran: it still counts, but report it as weaker evidence than a panel and say if it was your own vendor.
 - All reviewers failed: report each error; do not retry in a loop. No read-only CLI installed: suggest installing claude, codex, or pi.

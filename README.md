@@ -165,8 +165,10 @@ review · status**. Per-CLI details: [Claude Code](docs/guides/claude-code.md) �
 [Codex](docs/guides/codex.md) · [Pi](docs/guides/pi.md) · [OpenCode](docs/guides/opencode.md) ·
 [Antigravity](docs/guides/antigravity.md).
 
-[Opt-in quality hooks](docs/guides/quality-hooks.md) add formatting, type checks and a guard
-against destructive shell deletes in trusted projects.
+Three engineering skills adapted from [ECC](https://github.com/affaan-m/ECC) ship with them:
+`edu-tdd`, `edu-security-review` and `edu-security-scan` (`tdd`, `security-review` and
+`security-scan` in Claude Code). [Opt-in quality hooks](docs/guides/quality-hooks.md) add
+formatting, type checks and a guard against destructive shell deletes in trusted projects.
 
 Chat with your workspaces from Telegram: `edu connect hermes --project <workspace>` adds Edu to
 [Hermes](docs/guides/hermes.md), and `--undo` reverts it byte for byte.

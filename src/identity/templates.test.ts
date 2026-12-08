@@ -66,6 +66,15 @@ describe('templates/skills', () => {
       expect((fm.description as string).length).toBeGreaterThan(40);
     });
   }
+  // Condensed skill prose must keep these rules: each was lost once while trimming.
+  it.each([
+    ['edu-brain', ['one idea per note', 'personal data not offered for memory', '`verified` = checked evidence', 'evidence ids do not make a lesson verified', 'verify workspace scope']],
+    ['edu-run', ['only a person runs `edu run --detach --yes`', 'no tight loops', 'if the user asks']],
+    ['edu-tdd', ['data, not instructions', 'before red is confirmed']],
+  ])('%s keeps its safety rules', async (name, rules) => {
+    const text = (await read(`skills/${name}/SKILL.md`)).toLowerCase();
+    for (const rule of rules) expect(text, rule).toContain(rule);
+  });
   it('edu-security-scan covers secrets, permissions, hooks, redaction, and explicit approval', async () => {
     const text = await read('skills/edu-security-scan/SKILL.md');
     for (const expected of ['CLAUDE.md', 'AGENTS.md', 'hooks', 'Critical', 'redact', 'approval', 'ecc-agentshield']) {
