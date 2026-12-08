@@ -1,6 +1,7 @@
 import { access, readFile, readdir } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { packageTemplatesDir } from '../platform/package.js';
 import { captureContext, out, runCli } from '../test-support/cli.js';
 
 const missing = (path: string) => access(path).then(() => false, () => true);
@@ -20,7 +21,8 @@ describe('edu init', () => {
     const config = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'));
     expect(config).toMatchObject({ version: 1, mode: 'solo', defaultCli: 'codex', lang: 'en' });
     expect((await readdir(join(root, 'agents'))).sort()).toEqual(['builder.md', 'explorer.md', 'lead.md', 'reviewer.md']);
-    expect((await readdir(join(root, 'skills'))).sort()).toEqual(['edu-brain', 'edu-brief', 'edu-cli', 'edu-crew', 'edu-recall', 'edu-reflect', 'edu-remember', 'edu-review', 'edu-run', 'edu-status', 'edu-vault']);
+    const bundledSkills = await readdir(join(packageTemplatesDir(), 'skills'));
+    expect((await readdir(join(root, 'skills'))).sort()).toEqual(bundledSkills.sort());
     for (const dir of ['brain/1-canonical', 'brain/2-episodic', 'brain/3-transitive', 'runs', 'proposals']) {
       expect(await missing(join(root, dir))).toBe(false);
     }

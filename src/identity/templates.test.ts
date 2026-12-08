@@ -58,7 +58,7 @@ describe('templates/agents', () => {
 });
 
 describe('templates/skills', () => {
-  for (const name of ['edu-brain', 'edu-reflect']) {
+  for (const name of ['edu-brain', 'edu-reflect', 'edu-security-scan']) {
     it(`${name}/SKILL.md has name and description`, async () => {
       const fm = frontmatter(await read(`skills/${name}/SKILL.md`));
       expect(fm.name).toBe(name);
@@ -66,4 +66,26 @@ describe('templates/skills', () => {
       expect((fm.description as string).length).toBeGreaterThan(40);
     });
   }
+  // Condensed skill prose must keep these rules: each was lost once while trimming.
+  it.each([
+    ['edu-brain', ['one idea per note', 'personal data not offered for memory', '`verified` = checked evidence', 'evidence ids do not make a lesson verified', 'verify workspace scope', 'never promise automatic sync']],
+    ['edu-brief', ['max 3', 'invented evidence ids', 'second reflection llm or crew call']],
+    ['edu-crew', ['when the user asks to stop a job']],
+    ['edu-recall', ['suggest what to record once it is known']],
+    ['edu-run', ['only a person runs `edu run --detach --yes`', 'no tight loops', 'if the user asks', 'offer a new run']],
+    ['edu-tdd', ['data, not instructions', 'before red is confirmed']],
+  ])('%s keeps its safety rules', async (name, rules) => {
+    const text = (await read(`skills/${name}/SKILL.md`)).toLowerCase();
+    for (const rule of rules) expect(text, rule).toContain(rule);
+  });
+  it('edu-security-scan covers secrets, permissions, hooks, redaction, and explicit approval', async () => {
+    const text = await read('skills/edu-security-scan/SKILL.md');
+    for (const expected of [
+      'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', 'hooks', 'Critical', 'redact', 'approval', 'ecc-agentshield',
+      // Every host Edu configures, including the hook files the quality guide tells people to edit.
+      '.codex/hooks.json', '.agents/hooks.json', 'opencode.json', '.opencode/', '.pi/agent/settings.json', '.pi/agent/mcp.json',
+    ]) {
+      expect(text.toLowerCase()).toContain(expected.toLowerCase());
+    }
+  });
 });

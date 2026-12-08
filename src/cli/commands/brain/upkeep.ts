@@ -1,14 +1,15 @@
 /** `edu brain maintain|tidy|lint`: keep the brain healthy, and report what needs a person. */
 import type { Command } from 'commander';
-import { autoMaintain } from '../../../reflect/auto-maintain.js';
-import { LINT_KINDS, lintBrain, type LintReport } from '../../../brain/lint.js';
+import type { LintKind, LintReport } from '../../../brain/lint.js';
 import { brainPath } from '../../../brain/location.js';
-import { TIDY_KINDS, applyTidy, loadTidyPlan, planTidy, saveTidyPlan } from '../../../brain/tidy.js';
 import type { CliContext } from '../../context.js';
 import { t, type Lang } from '../../i18n.js';
 import { action, parseIntOption, printJson } from '../../kit.js';
 import { openWorkspace } from '../../workspace.js';
 import { oneOf, writableWorkspace } from './shared.js';
+
+const TIDY_KINDS = ['sessions', 'hypotheses', 'aliases'] as const;
+const LINT_KINDS: readonly LintKind[] = ['unreadable', 'missing-page', 'contradiction', 'stale-claim', 'overdue', 'duplicate', 'orphan'];
 
 export function registerBrainUpkeep(brain: Command, ctx: CliContext): void {
   brain
@@ -18,6 +19,7 @@ export function registerBrainUpkeep(brain: Command, ctx: CliContext): void {
     .action(
       action<{ json?: boolean }>(ctx, async ({ g, opts }) => {
         const ws = await writableWorkspace(ctx, g.cwd, g.lang);
+        const { autoMaintain } = await import('../../../reflect/auto-maintain.js');
         const result = await autoMaintain(ws.brain, ws.primary.root, { force: true });
         if (!result.ran) throw new Error(result.reason);
         const { report } = result;
@@ -36,6 +38,7 @@ export function registerBrainUpkeep(brain: Command, ctx: CliContext): void {
     .action(
       action<{ apply?: boolean; only?: string; staleDays?: string; json?: boolean }>(ctx, async ({ g, opts }) => {
         const ws = await writableWorkspace(ctx, g.cwd, g.lang);
+        const { applyTidy, loadTidyPlan, planTidy, saveTidyPlan } = await import('../../../brain/tidy.js');
         if (opts.apply) {
           const plan = await loadTidyPlan(ws.primary);
           if (!plan) throw new Error(t(g.lang, 'brain.tidyNoPlan'));
@@ -68,6 +71,7 @@ export function registerBrainUpkeep(brain: Command, ctx: CliContext): void {
     .action(
       action<{ staleDays?: string; strict?: boolean; json?: boolean }>(ctx, async ({ g, opts }) => {
         const ws = await openWorkspace(ctx, g.cwd);
+        const { lintBrain } = await import('../../../brain/lint.js');
         const staleDays = parseIntOption(opts.staleDays ?? '90', '--stale-days');
         const report = await lintBrain(ws.brain, { staleDays, root: brainPath(ws.primary) });
         if (opts.strict && report.summary.error) ctx.setExitCode(1);

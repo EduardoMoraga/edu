@@ -26,6 +26,13 @@ afterEach(async () => {
 });
 
 describe('buildPlugins', () => {
+
+  it('credits the ECC PowerShell guard in the source and shipped notices', async () => {
+    const source = await readFile(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+    const shipped = await readFile(new URL('../plugins/claude-code/THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+    expect(source).toContain('pre:powershell:gateguard-fact-force');
+    expect(shipped.replaceAll('\r\n', '\n')).toBe(source.replaceAll('\r\n', '\n'));
+  });
   it('generates versioned manifests and CLI-specific MCP, hook, command, and prompt formats', async () => {
     const root = await fixture();
     await buildPlugins(root);
@@ -59,6 +66,14 @@ describe('buildPlugins', () => {
     // agy: plugin-root hooks.json with a named hook, an always-on rule, agents with name/description.
     const agyHooks = JSON.parse(await readFile(join(root, 'plugins/agy/hooks.json'), 'utf8'));
     expect(agyHooks.edu.SessionStart).toEqual([{ type: 'command', command: 'edu hook agy-session-start', timeout: 30 }]);
+    for (const hooks of [claudeHooks.hooks, codexHooks.hooks, agyHooks.edu]) {
+      expect(hooks.PreToolUse).toBeUndefined();
+      expect(hooks.Stop).toBeUndefined();
+    }
+    for (const [plugin, key] of [['claude-code', 'hooks'], ['codex', 'hooks'], ['agy', 'edu-quality']]) {
+      const optIn = JSON.parse(await readFile(join(root, 'plugins', plugin!, 'quality-hooks.opt-in.json'), 'utf8'));
+      expect(Object.keys(optIn[key!]).sort()).toEqual(['PreToolUse', 'Stop']);
+    }
     expect(await readFile(join(root, 'plugins/agy/rules/edu.md'), 'utf8')).toMatch(/^---\ntrigger: always_on\n---\n/);
     expect(await readFile(join(root, 'plugins/agy/agents/lead.md'), 'utf8')).toMatch(/^---\nname: lead\ndescription: /);
   });

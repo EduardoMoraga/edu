@@ -3,7 +3,6 @@ import type { Command } from 'commander';
 import type { EduEvent, HarnessLevel, OrchestrationMode } from '../../core/contracts.js';
 import { atomicWrite } from '../../brain/store.js';
 import { join, resolve } from 'node:path';
-import { resumeGoal } from '../../orchestrator/resume.js';
 import { getGlyphs, renderBanner } from '../../identity/index.js';
 import type { CliContext, Resolved } from '../context.js';
 import { t, uiLang } from '../i18n.js';
@@ -80,6 +79,7 @@ export function registerLive(program: Command, ctx: CliContext): void {
         if (opts.resume) {
           if (text) throw new Error('choose a goal or --resume, not both');
           const ws = await openWorkspace(ctx, g.cwd);
+          const { resumeGoal } = await import('../../orchestrator/resume.js');
           text = await resumeGoal(join(ws.primary.root, 'runs'), opts.resume, g.cwd);
         }
         if (!text) throw new Error('a goal is required');

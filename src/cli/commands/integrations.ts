@@ -1,9 +1,10 @@
 /** `edu brief`, `edu mcp`, `edu statusline`, `edu hook session-start|session-end|codex-notify`. */
-import type { Command } from 'commander';
+import { Argument, Option, type Command } from 'commander';
 import { resolveGlobals, type CliContext } from '../context.js';
 import { agySessionStart, codexNotify, safeHook, sessionEnd, sessionStart, workspaceBrief } from '../hooks.js';
 import { t } from '../i18n.js';
 import { action, parseIntOption, printJson } from '../kit.js';
+import { QUALITY_HOSTS, qualityProfile, type QualityHost } from '../../platform/quality-profile.js';
 import { statuslineText } from '../statusline.js';
 
 export function registerIntegrations(program: Command, ctx: CliContext): void {
@@ -56,6 +57,36 @@ export function registerIntegrations(program: Command, ctx: CliContext): void {
     });
 
   const hook = program.command('hook').description('lifecycle hooks called by coding CLIs (never fail the host)');
+
+  hook
+    .command('quality-profile')
+    .description('print the opt-in quality hooks config for a host')
+    .addArgument(new Argument('<host>').choices([...QUALITY_HOSTS]))
+    .action((host: QualityHost) => printJson(ctx, qualityProfile(host)));
+
+  hook
+    .command('guard-delete')
+    .description('deny direct recursive deletes of protected paths in a shell tool call')
+    .addOption(new Option('--host <host>').choices([...QUALITY_HOSTS]).default('claude'))
+    .action(async (opts: { host: QualityHost }, cmd: Command) => {
+      const g = resolveGlobals(ctx, cmd.optsWithGlobals());
+      await safeHook(ctx, 'guard-delete', async () => {
+        const { guardDelete } = await import('../quality-hooks.js');
+        await guardDelete(ctx, g.cwd, opts.host);
+      });
+    });
+
+  hook
+    .command('format-typecheck')
+    .description('run a trusted project’s npm formatter and typecheck scripts at Stop')
+    .addOption(new Option('--host <host>').choices([...QUALITY_HOSTS]).default('claude'))
+    .action(async (opts: { host: QualityHost }, cmd: Command) => {
+      const g = resolveGlobals(ctx, cmd.optsWithGlobals());
+      await safeHook(ctx, 'format-typecheck', async () => {
+        const { formatTypecheck } = await import('../quality-hooks.js');
+        await formatTypecheck(ctx, g.cwd, opts.host);
+      });
+    });
 
   hook
     .command('session-start')

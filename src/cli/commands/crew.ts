@@ -1,14 +1,12 @@
 /** `edu crew` commands for dispatch, job inspection, and the detached worker. */
 import type { Command } from 'commander';
 import { CLI_IDS, type CliId } from '../../core/contracts.js';
-import { createCrew, runWorker, type CrewOptions } from '../../crew/index.js';
-import { CREW_BRAIN_ENV } from '../../crew/headless.js';
-import { isCrewWorker } from '../../crew/store.js';
+import type { CrewOptions } from '../../crew/index.js';
 import { CREW_POLICY_ENV, decodeWorkerPolicy } from '../../workspace/config.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action } from '../kit.js';
-import { cancelledView, dispatchedView, jobsView, jobView } from './crew-view.js';
 import { openWorkspace } from '../workspace.js';
+import { CREW_BRAIN_ENV, isCrewWorker } from '../../crew/worker-env.js';
 
 function parseCli(value: string): CliId {
   if (!(CLI_IDS as readonly string[]).includes(value)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_IDS.join(', ')})`);
@@ -17,7 +15,7 @@ function parseCli(value: string): CliId {
 
 export function registerCrew(program: Command, ctx: CliContext): void {
   const crew = async (cwd: string, extra: CrewOptions = {}) => {
-    const ws = await openWorkspace(ctx, cwd);
+    const [ws, { createCrew }] = await Promise.all([openWorkspace(ctx, cwd), import('../../crew/index.js')]);
     return createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: cwd, ...extra });
   };
   /** People get a short view; `--json` keeps the job record for scripts (compact, one line, as before 6.0). */
@@ -37,6 +35,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
       if (!['readonly', 'ask', 'auto', 'full'].includes(autonomy ?? '')) throw new Error('Autonomy must be readonly, ask, auto, or full');
       const timeoutMinutes = opts.timeout === undefined ? undefined : Number(opts.timeout);
       const job = await (await crew(g.cwd)).dispatch({ cli, task: task!, mode: opts.pane ? 'pane' : 'headless', cwd: g.cwd, autonomy: autonomy as 'readonly' | 'ask' | 'auto' | 'full', timeoutMinutes });
+      const { dispatchedView } = await import('./crew-view.js');
       print(opts.json || g.json, job, () => dispatchedView(job));
     }));
   root.command('cancel <id>')
@@ -46,6 +45,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
       // Like its MCP tools, a crew worker never stops other jobs.
       if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot cancel crew jobs');
       const job = await (await crew(g.cwd)).cancel(id!);
+      const { cancelledView } = await import('./crew-view.js');
       print(opts.json || g.json, job, () => cancelledView(job));
     }));
   root.command('status [id]')
@@ -53,6 +53,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
     .option('--json', 'print the job records (for scripts)')
     .action(action<{ json?: boolean }>(ctx, async ({ g, opts }, id) => {
       const found = await (await crew(g.cwd)).status(id);
+      const { jobsView, jobView } = await import('./crew-view.js');
       print(opts.json || g.json, found, () => Array.isArray(found) ? jobsView(found, Date.now()) : jobView(found, Date.now()));
     }));
   root.command('result <id>')
@@ -103,7 +104,10 @@ export function registerCrew(program: Command, ctx: CliContext): void {
       if (isCrewWorker(ctx.env)) return refuse('a crew worker cannot start crew workers');
       const policy = decodeWorkerPolicy(ctx.env[CREW_POLICY_ENV]);
       if (!ctx.env[CREW_POLICY_ENV] || policy.job === undefined) return refuse('this internal entry point runs only jobs started by `edu crew dispatch` or `edu run --detach`');
-      try { await runWorker(id, { brainRoot: ctx.env[CREW_BRAIN_ENV] || globalRoot, globalRoot, policy }); }
+      try {
+        const { runWorker } = await import('../../crew/index.js');
+        await runWorker(id, { brainRoot: ctx.env[CREW_BRAIN_ENV] || globalRoot, globalRoot, policy });
+      }
       catch (error) { ctx.err(`Crew worker failed: ${error instanceof Error ? error.message : String(error)}`); ctx.setExitCode(1); }
     });
 }

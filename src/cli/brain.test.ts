@@ -222,11 +222,11 @@ describe('edu context / proposals / doctor', () => {
     expect(d.stderr.join('\n')).toContain('Canonical note not found: K-missing');
   });
 
-  it('never lets a crew worker approve or reject canonical notes, even with --yes or a terminal', async () => {
+  it.each(['EDU_CREW_JOB', 'ALBERT_CREW_JOB'])('never lets a %s crew worker approve or reject canonical notes, even with --yes or a terminal', async marker => {
     const c = await initialized();
     const brain = openBrain([{ scope: 'project', root: join(c.dirs.cwd, '.edu') }]);
     await brain.proposeCanonical({ tier: 'canonical', kind: 'domain', title: 'Retail margin', body: 'Margin is 30%.', band: 'inferred', source: 'manual.md' });
-    c.ctx.env = { ...c.ctx.env, EDU_CREW_JOB: 'job-1' };
+    c.ctx.env = { ...c.ctx.env, [marker]: 'job-1' };
     c.ctx.stdinIsTTY = true;
     await runCli(c, ['brain', 'approve', '--all', '--yes']);
     expect(c.exitCode).toBe(1);

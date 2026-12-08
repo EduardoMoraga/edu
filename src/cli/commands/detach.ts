@@ -1,7 +1,5 @@
 /** Reversible removal of competing global coding-CLI integrations. */
 import type { Command } from 'commander';
-import { createDetachPlan, applyDetach, listDetachBackups, undoDetach } from '../../detach/engine.js';
-import { parseHosts } from '../../adapters/host-files.js';
 import type { CliContext } from '../context.js';
 import { action } from '../kit.js';
 
@@ -20,6 +18,10 @@ export function registerDetach(program: Command, ctx: CliContext): void {
     .option('--force', 'overwrite drifted files during undo')
     .action(action<Options>(ctx, async ({ g, opts }, rawTools) => {
       const es = g.lang === 'es';
+      const [{ createDetachPlan, applyDetach, listDetachBackups, undoDetach }, { parseHosts }] = await Promise.all([
+        import('../../detach/engine.js'),
+        import('../../adapters/host-files.js'),
+      ]);
       if (opts.list) {
         const ids = await listDetachBackups(ctx.home);
         ctx.out(ids.length ? ids.join('\n') : es ? 'No hay respaldos activos.' : 'No active detach backups.');

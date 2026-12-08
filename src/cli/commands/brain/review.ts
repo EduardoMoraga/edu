@@ -1,7 +1,7 @@
 /** `edu brain proposals|approve`: a person reviews the canonical notes proposed for approval. */
 import type { Command } from 'commander';
 import { listCanonicalProposals, reviewCanonicalProposals } from '../../../brain/proposals.js';
-import { isCrewWorker } from '../../../crew/store.js';
+import { isCrewWorker } from '../../../crew/worker-env.js';
 import type { CliContext } from '../../context.js';
 import { action, look, printJson } from '../../kit.js';
 import { announcePresence, openWorkspace } from '../../workspace.js';

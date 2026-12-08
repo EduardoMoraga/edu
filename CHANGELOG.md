@@ -5,6 +5,44 @@ All notable changes to Edu (`edu-agent`) are listed here. The format follows
 [Semantic Versioning](https://semver.org/). Entries before 6.0 are short summaries of the release
 commits and of each version's README.
 
+## [7.1.0] - 2026-12-08
+
+More capable, lighter and faster: three skills and an opt-in quality profile adapted from ECC
+(Everything Claude Code, MIT), plus a smaller package and a leaner session start.
+
+### Added
+
+- **`edu-tdd` skill.** Red, green, refactor with test evidence, adapted from ECC's `tdd-workflow`
+  at under a tenth of its size.
+- **`edu-security-review` skill.** A defensive, change-scoped security review, adapted from ECC's
+  `security-review`.
+- **`edu-security-scan` skill.** A read-only audit of agent configuration (Claude Code, Codex, Pi,
+  OpenCode, Antigravity and `.edu/`) for exposed secrets, risky permissions and hook injection,
+  adapted from ECC's `security-scan`. Secrets are always redacted.
+- **Opt-in quality hooks.** `edu hook quality-profile <host>` prints project settings for Claude
+  Code, Codex and Antigravity. They add a Stop hook that runs the project's format check (or
+  formatter) and typecheck scripts (seven seconds each, never blocks the turn) only when the Git
+  checkout changed since its last check, and a guard that denies recursive deletes of a filesystem
+  root, home, the checkout root, their parent directories or `.git` on POSIX, PowerShell, cmd and
+  MSYS. The guard is a best-effort safety net, not a sandbox: it reads literal commands, including
+  common wrappers, conditionals, subshells and `cd`, but not scripts, other deletion tools or paths
+  built at run time. Off by default: the standard plugin hook files are unchanged. See
+  `docs/guides/quality-hooks.md` for its known limits.
+- **`scripts/footprint.mjs`.** Measures package size, plugin sizes, hooks, skills and the bytes
+  injected at session start.
+
+### Changed
+
+- **Lighter package.** The npm tarball is about 4% smaller compressed and 11% smaller unpacked:
+  build-only template sources no longer ship, and repeated skill prose was removed.
+- **Leaner session start.** The injected core is about 7% smaller, and CLI subcommands load lazily,
+  so hooks and quick commands start fewer modules.
+
+### Not adopted from ECC
+
+- ECC's memory, continuous learning and session-start context loading. Edu's brain keeps owning
+  memory, with bands, layers and owner approval.
+
 ## [7.0.0] - 2026-11-29
 
 One shared brain for every coding agent: a profile binds home, brain and remote to one session, and every agent writes through the same harness.

@@ -39,6 +39,17 @@ describe('installer', () => {
     await expect(readFile(join(opts.root, 'AGENTS.md'))).rejects.toThrow();
   });
 
+  it('installs the workflow skills through OpenCode setup', async () => {
+    const opts = await fixture();
+    await applyInstall(await planInstall({ ...opts, scope: 'project', clis: ['opencode'] }));
+
+    for (const name of ['edu-tdd', 'edu-security-review']) {
+      const source = await readFile(join(opts.templatesDir, 'skills', name, 'SKILL.md'), 'utf8');
+      const installed = await readFile(join(opts.root, '.agents', 'skills', name, 'SKILL.md'), 'utf8');
+      expect(installed).toBe(source);
+    }
+  });
+
   it('round-trips user files and stays idempotent across installs', async () => {
     const opts = await fixture();
     const original = {

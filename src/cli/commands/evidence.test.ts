@@ -88,10 +88,12 @@ describe('evidence CLI', () => {
     // Accepting is a person's decision: not from a pipe without --yes, never from a crew worker.
     await runCli(c, ['checks', 'accept']);
     expect(err(c)).toContain('person');
-    const worker = await captureContext({ env: { EDU_CREW_JOB: 'job-1' } });
-    worker.ctx.cwd = c.dirs.cwd; worker.ctx.env = { ...c.ctx.env, EDU_CREW_JOB: 'job-1' };
-    await runCli(worker, ['checks', 'accept', '--yes']);
-    expect(err(worker)).toContain('crew worker cannot accept');
+    for (const marker of ['EDU_CREW_JOB', 'ALBERT_CREW_JOB']) {
+      const worker = await captureContext({ env: { [marker]: 'job-1' } });
+      worker.ctx.cwd = c.dirs.cwd; worker.ctx.env = { ...c.ctx.env, [marker]: 'job-1' };
+      await runCli(worker, ['checks', 'accept', '--yes']);
+      expect(err(worker), marker).toContain('crew worker cannot accept');
+    }
     c.stdout.length = 0;
     await runCli(c, ['checks', 'list']);
     expect(out(c)).toContain('Not accepted');

@@ -29,8 +29,8 @@ describe('edu crew worker and dispatch policy', () => {
     expect(await createCrewStore(join(captured.dirs.cwd, '.edu'), { globalRoot: captured.dirs.eduHome }).list()).toEqual([]);
   });
 
-  it('refuses dispatch, cancel and detached runs inside a crew worker', async () => {
-    const captured = await captureContext({ env: { EDU_CREW_JOB: 'worker-1' } });
+  it.each(['EDU_CREW_JOB', 'ALBERT_CREW_JOB'])('refuses dispatch, cancel and detached runs inside a %s crew worker', async marker => {
+    const captured = await captureContext({ env: { [marker]: 'worker-1' } });
     const brainRoot = join(captured.dirs.cwd, '.edu');
     await mkdir(brainRoot);
     const store = createCrewStore(brainRoot, { globalRoot: captured.dirs.eduHome });
