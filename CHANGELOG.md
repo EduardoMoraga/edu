@@ -24,14 +24,16 @@ More capable, lighter and faster: three skills and an opt-in quality profile ada
   formatter) and typecheck scripts (seven seconds each, never blocks the turn) only when the Git
   checkout changed since its last check, and a guard that denies recursive deletes of a filesystem
   root, home, the checkout root, their parent directories or `.git` on POSIX, PowerShell, cmd and
-  MSYS. Off by default: the standard plugin hook files are unchanged. See
-  `docs/guides/quality-hooks.md`.
+  MSYS. The guard is a best-effort safety net, not a sandbox: it reads literal commands, including
+  common wrappers, conditionals, subshells and `cd`, but not scripts, other deletion tools or paths
+  built at run time. Off by default: the standard plugin hook files are unchanged. See
+  `docs/guides/quality-hooks.md` for its known limits.
 - **`scripts/footprint.mjs`.** Measures package size, plugin sizes, hooks, skills and the bytes
   injected at session start.
 
 ### Changed
 
-- **Lighter package.** The npm tarball is about 5% smaller compressed and 11% smaller unpacked:
+- **Lighter package.** The npm tarball is about 4% smaller compressed and 11% smaller unpacked:
   build-only template sources no longer ship, and repeated skill prose was removed.
 - **Leaner session start.** The injected core is about 7% smaller, and CLI subcommands load lazily,
   so hooks and quick commands start fewer modules.
