@@ -49,7 +49,10 @@ export async function binaryOnPath(binary: string, env: NodeJS.ProcessEnv = proc
 /** Extracts the Node script an npm `.cmd` shim runs, e.g. `"%dp0%\node_modules\pkg\cli.js" %*`. */
 export function nodeScriptFromCmdShim(shimPath: string, content?: string): string | undefined {
   const text = content ?? readFileSync(shimPath, 'utf8');
-  const match = /"%(?:~?dp0)%?\\?([^"]+?\.(?:js|mjs|cjs))"/i.exec(text) ?? /%~dp0\\?([^\s"]+?\.(?:js|mjs|cjs))/i.exec(text);
+  // Only unwrap a literal entrypoint that receives the arguments. npm.cmd assigns
+  // paths to npm-prefix.js and npm-cli.js before invoking the selected CLI indirectly.
+  const match = /"%(?:~?dp0)%?\\?([^"\r\n]+?\.(?:js|mjs|cjs))"[ \t]+%\*[ \t]*$/im.exec(text)
+    ?? /%~dp0\\?([^\s"]+?\.(?:js|mjs|cjs))[ \t]+%\*[ \t]*$/im.exec(text);
   if (!match?.[1]) return undefined;
   return resolve(dirname(shimPath), match[1].replace(/\\/g, '/'));
 }

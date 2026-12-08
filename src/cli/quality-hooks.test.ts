@@ -6,7 +6,10 @@ import { captureContext, runCli } from '../test-support/cli.js';
 
 const roots: string[] = [];
 async function project(useNpm = false) {
-  const c = await captureContext({ env: useNpm ? process.env : {} });
+  // captureContext defaults to an empty PATH. On Windows, spreading process.env
+  // can supply Path instead, which the empty uppercase key would shadow.
+  const env = useNpm ? { ...process.env, PATH: process.env.PATH ?? process.env.Path } : {};
+  const c = await captureContext({ env });
   roots.push(join(c.dirs.cwd, '..'));
   return c;
 }

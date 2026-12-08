@@ -1,8 +1,8 @@
-import { mkdtemp, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, writeFile, chmod, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { eduMcpLaunch, eduServiceMcpLaunch, nodeScriptFromCmdShim, spawnCli } from './index.js';
+import { eduMcpLaunch, eduServiceMcpLaunch, nodeScriptFromCmdShim, resolveCommand, spawnCli } from './index.js';
 
 describe('platform launching', () => {
   it('starts edu through cmd /c only on Windows', () => {
@@ -48,6 +48,28 @@ describe('Windows shim resolution', () => {
     const shim = '@ECHO off\r\nnode "%~dp0pi-launcher.js" %*\r\n';
     const script = nodeScriptFromCmdShim(join(tmpdir(), '.pi', 'agent', 'bin', 'pi.cmd'), shim);
     expect(script?.replace(/\\/g, '/')).toMatch(/\.pi\/agent\/bin\/pi-launcher\.js$/);
+  });
+
+  it('lets the Windows npm launcher select its CLI when the shim references a prefix helper', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'edu npm shim-'));
+    try {
+      const npmBin = join(dir, 'node_modules', 'npm', 'bin');
+      await mkdir(npmBin, { recursive: true });
+      await writeFile(join(npmBin, 'npm-prefix.js'), 'process.stdout.write(process.cwd());');
+      await writeFile(join(npmBin, 'npm-cli.js'), '');
+      const shim = [
+        '@echo off',
+        'set "NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js"',
+        'set "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"',
+        '"%NODE_EXE%" "%NPM_CLI_JS%" %*',
+      ].join('\r\n');
+      await writeFile(join(dir, 'npm.cmd'), shim);
+      const args = ['run', 'format:check'];
+      expect(resolveCommand('npm', args, { Path: dir, PATHEXT: '.cmd' }, 'win32'))
+        .toEqual({ command: 'npm', args, direct: false });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('starts a .cmd-wrapped Node CLI without cmd.exe so pipes in prompts stay literal', async () => {
