@@ -4,7 +4,6 @@ import type { Command } from 'commander';
 import type { CliContext } from '../../context.js';
 import { t } from '../../i18n.js';
 import { action, printJson } from '../../kit.js';
-import { brainDir, createVaultLink, linkPath } from '../../../vault/link.js';
 import { exists } from '../../workspace.js';
 import { oneOf, writableWorkspace } from './shared.js';
 
@@ -35,6 +34,7 @@ export function registerBrainSources(brain: Command, ctx: CliContext): void {
     .action(
       action(ctx, async ({ g }, vault) => {
         const ws = await writableWorkspace(ctx, g.cwd, g.lang);
+        const { brainDir, createVaultLink, linkPath } = await import('../../../vault/link.js');
         const vaultPath = resolve(g.cwd, vault ?? '');
         const link = linkPath(vaultPath, ws.primary);
         const target = brainDir(ws.primary);

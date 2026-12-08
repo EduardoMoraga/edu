@@ -6,16 +6,10 @@ import type { BrainLocation, CliId } from '../../core/contracts.js';
 import { globalHome, type CliContext } from '../context.js';
 import { t } from '../i18n.js';
 import { action, look, printJson, statusLine, type Level } from '../kit.js';
-import { formatProfileLines, inspectCopies, isolationExitCode, type ProfileLine } from '../../doctor/profiles.js';
-import { brainDir, linkPath, linkState } from '../../vault/link.js';
+import type { ProfileLine } from '../../doctor/profiles.js';
 import { effectiveConfig, exists, openWorkspace } from '../workspace.js';
 import { readProjects } from '../../brain/registry.js';
-import { scanContext } from '../../doctor/context.js';
-import { integrationPreflight } from '../../doctor/integrations.js';
-import { readSyncState } from '../../vault/sync.js';
-import { checkCorrections } from '../../evidence/corrections.js';
 import { describeSync } from './sync.js';
-import { dirname } from 'node:path';
 import { packageRoot } from '../../platform/package.js';
 import { binaryOnPath } from '../../platform/index.js';
 
@@ -52,6 +46,7 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
       action<{ json?: boolean; context?: boolean; integrations?: boolean }>(ctx, async ({ g, opts }) => {
         const lang = g.lang;
         if (opts.integrations) {
+          const { integrationPreflight } = await import('../../doctor/integrations.js');
           const report = await integrationPreflight(ctx.home, ctx.env);
           if (g.json || opts.json) { printJson(ctx, report); return; }
           ctx.out(report.diagnostic);
@@ -60,6 +55,7 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
           return;
         }
         if (opts.context) {
+          const { scanContext } = await import('../../doctor/context.js');
           const report = await scanContext({ home: ctx.home, env: ctx.env });
           if (g.json || opts.json) { printJson(ctx, report); return; }
           for (const host of report.hosts) {
@@ -82,7 +78,19 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
           ? { level: 'ok', text: lang === 'es' ? '`edu` está en el PATH' : '`edu` is on PATH' }
           : { level: 'fail', text: lang === 'es' ? '`edu` no está en el PATH: los hosts no pueden iniciar `edu mcp` ni los hooks. Agregue el bin global de npm (npm prefix -g) al PATH.' : '`edu` is not on PATH: hosts cannot start `edu mcp` or its hooks. Add the npm global bin directory (npm prefix -g) to PATH.' });
         const profileAt = lines.length;
-        const { diagnose, installProblems, quarantineProblem } = await import('../../doctor/diagnose.js');
+        const [
+          { diagnose, installProblems, quarantineProblem },
+          { formatProfileLines, inspectCopies, isolationExitCode },
+          { brainDir, linkPath, linkState },
+          { readSyncState },
+          { checkCorrections },
+        ] = await Promise.all([
+          import('../../doctor/diagnose.js'),
+          import('../../doctor/profiles.js'),
+          import('../../vault/link.js'),
+          import('../../vault/sync.js'),
+          import('../../evidence/corrections.js'),
+        ]);
         const diagnoseOptions = { root: g.cwd, home: process.platform === 'win32' ? ctx.env.USERPROFILE || ctx.home : ctx.home, env: ctx.env, packageRoot: packageRoot() };
         const clis = await diagnose(diagnoseOptions);
         const problems = await installProblems(diagnoseOptions);

@@ -4,9 +4,6 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Command } from 'commander';
-import {
-  applyHermesPlan, commandExistsOn, hermesConfigPath, hermesEntry, HERMES_SERVER, listHermesBackups, planHermesConnect, undoHermes,
-} from '../../connect/hermes.js';
 import { eduServiceMcpLaunch, spawnCli, whichSync } from '../../platform/index.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action } from '../kit.js';
@@ -53,6 +50,9 @@ export function registerConnect(program: Command, ctx: CliContext, deps: { runne
     .option('--force', 'with --undo: restore even if the config changed since')
     .action(action<Options>(ctx, async ({ g, opts }) => {
       const es = g.lang === 'es';
+      const {
+        applyHermesPlan, commandExistsOn, hermesConfigPath, hermesEntry, HERMES_SERVER, listHermesBackups, planHermesConnect, undoHermes,
+      } = await import('../../connect/hermes.js');
       const eduHome = globalHome(ctx);
       const path = hermesConfigPath(ctx.env, ctx.home, opts.config);
       const env = { ...ctx.env, HERMES_HOME: dirname(path) };

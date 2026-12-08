@@ -5,9 +5,10 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Command } from 'commander';
-import { DEFAULT_MIN_TRIALS } from '../../eval/aggregate.js';
 import type { CliContext } from '../context.js';
 import { action, parseIntOption, printJson } from '../kit.js';
+
+const DEFAULT_MIN_TRIALS = 10;
 
 export function registerEvaluation(program: Command, ctx: CliContext): void {
   const evaluation = program.command('eval').description('honest evaluation of memory: trial aggregation and a deterministic behaviour suite (no model calls)');

@@ -5,13 +5,12 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Command } from 'commander';
 import type { HarnessLevel } from '../../core/contracts.js';
-import { aggregateMetrics, type ResourceMetrics, type EpisodeSummary } from '../../evidence/metrics.js';
-import { classifyPackage } from '../../evidence/classify.js';
-import { acceptChecks, checksAccepted, checkSetHash, loadChecks, runCheck, saveChecks } from '../../evidence/registry.js';
-import { isCrewWorker } from '../../crew/store.js';
+import type { ResourceMetrics, EpisodeSummary } from '../../evidence/metrics.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action, printJson } from '../kit.js';
 import { openWorkspace } from '../workspace.js';
+
+const isCrewWorker = (env: NodeJS.ProcessEnv = process.env): boolean => Boolean(env.EDU_CREW_JOB?.trim());
 
 interface MetricsOptions { since?: string; by?: string; json?: boolean }
 interface AddCheckOptions { id?: string; req?: string; correction?: string; cmd?: string; expectStdout?: string; expectExit?: string; timeout?: string; json?: boolean }
@@ -26,6 +25,7 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
       const by = oneOf(opts.by ?? 'cli', ['cli', 'role', 'level'] as const, '--by');
       const since = parseSince(opts.since ?? '30d');
       const ws = await openWorkspace(ctx, g.cwd);
+      const { aggregateMetrics } = await import('../../evidence/metrics.js');
       const episodes = await readEpisodes(join(ws.primary.root, 'runs'));
       const projected = episodes.map(episode => ({ ...episode, cli: by === 'cli' ? episode.cli : undefined, role: by === 'role' ? episode.role : undefined, level: by === 'level' ? episode.level : undefined }));
       const rows = aggregateMetrics(projected, { since }).map(group => ({
@@ -45,6 +45,7 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
   const checks = program.command('checks').description('manage deterministic checks under .edu/harness/checks.json');
   checks.command('list').description('list registered deterministic checks').option('--json', 'machine-readable output')
     .action(action<{ json?: boolean }>(ctx, async ({ g, opts }) => {
+      const { checksAccepted, loadChecks } = await import('../../evidence/registry.js');
       const items = await loadChecks(g.cwd);
       if (opts.json || g.json) return printJson(ctx, items);
       if (!items.length) return ctx.out('No deterministic checks registered.');
@@ -62,6 +63,7 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
       // The checks run through the shell with the full environment: a person decides, never a crew worker or a pipe.
       if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot accept checks');
       if (!ctx.stdinIsTTY && !opts.yes) throw new Error('Accepting checks is a person\'s decision: run it in a terminal, or pass --yes to confirm you are that person.');
+      const { acceptChecks, checkSetHash, loadChecks } = await import('../../evidence/registry.js');
       const items = await loadChecks(g.cwd);
       if (!items.length) throw new Error('No deterministic checks registered here (.edu/harness/checks.json)');
       if (!opts.json && !g.json) {
@@ -95,6 +97,7 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
       if (!id || !requirementIds.length || !command) throw new Error('--id, --req, and --cmd must not be empty (--correction supplies --id and --req)');
       const exitCode = integer(opts.expectExit ?? '0', '--expect-exit', 0);
       const timeoutMs = integer(opts.timeout ?? '30000', '--timeout', 1);
+      const { loadChecks, saveChecks } = await import('../../evidence/registry.js');
       const current = await loadChecks(g.cwd);
       if (current.some(item => item.id === id)) throw new Error(`A check with id "${id}" already exists`);
       const item = { id, requirementIds, command, expect: { exitCode, ...(opts.expectStdout !== undefined ? { stdoutIncludes: opts.expectStdout } : {}) }, timeoutMs, ...(correction ? { correction } : {}) };
@@ -105,6 +108,7 @@ export function registerEvidence(program: Command, ctx: CliContext): void {
 
   checks.command('run').description('run every registered deterministic check').option('--json', 'machine-readable output')
     .action(action<{ json?: boolean }>(ctx, async ({ g, opts }) => {
+      const { loadChecks, runCheck } = await import('../../evidence/registry.js');
       const items = await loadChecks(g.cwd);
       const results = await Promise.all(items.map(item => runCheck(item, g.cwd)));
       if (opts.json || g.json) printJson(ctx, results);
@@ -121,6 +125,7 @@ async function readEpisodes(root: string): Promise<EpisodeSummary[]> {
   try { entries = await readdir(root, { withFileTypes: true }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   const summaries: EpisodeSummary[] = [];
+  const { classifyPackage } = await import('../../evidence/classify.js');
   for (const item of entries.filter(value => value.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
     const entry = item.name;
     const dir = join(root, entry);

@@ -58,7 +58,7 @@ describe('templates/agents', () => {
 });
 
 describe('templates/skills', () => {
-  for (const name of ['edu-brain', 'edu-reflect']) {
+  for (const name of ['edu-brain', 'edu-reflect', 'edu-security-scan']) {
     it(`${name}/SKILL.md has name and description`, async () => {
       const fm = frontmatter(await read(`skills/${name}/SKILL.md`));
       expect(fm.name).toBe(name);
@@ -66,4 +66,10 @@ describe('templates/skills', () => {
       expect((fm.description as string).length).toBeGreaterThan(40);
     });
   }
+  it('edu-security-scan covers secrets, permissions, hooks, redaction, and explicit approval', async () => {
+    const text = await read('skills/edu-security-scan/SKILL.md');
+    for (const expected of ['CLAUDE.md', 'AGENTS.md', 'hooks', 'Critical', 'redact', 'approval', 'ecc-agentshield']) {
+      expect(text.toLowerCase()).toContain(expected.toLowerCase());
+    }
+  });
 });

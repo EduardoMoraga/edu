@@ -4,7 +4,6 @@ import type { Command } from 'commander';
 import type { CliContext } from '../context.js';
 import { globalHome } from '../context.js';
 import { action, printJson } from '../kit.js';
-import { checkVault, createVault } from '../../vault/vault.js';
 
 interface VaultOpts { name?: string; register?: boolean; json?: boolean; check?: boolean }
 
@@ -20,6 +19,7 @@ export function registerVault(program: Command, ctx: CliContext): void {
       const home = process.platform === 'win32' ? ctx.env.USERPROFILE || ctx.home : ctx.home;
       const vaultPath = path ? resolve(g.cwd, path) : join(home, 'EduVault');
       const common = { path: vaultPath, home, eduHome: globalHome(ctx) };
+      const { checkVault, createVault } = await import('../../vault/vault.js');
       if (opts.check) {
         const report = await checkVault(common);
         if (g.json || opts.json) return printJson(ctx, report);

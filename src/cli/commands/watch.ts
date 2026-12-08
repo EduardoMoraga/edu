@@ -5,8 +5,6 @@
  * jobs, or prints one job's events, and exits.
  */
 import type { Command } from 'commander';
-import { fsCrewSource } from '../../tui/crew.js';
-import { createCrew } from '../../crew/index.js';
 import type { CliContext } from '../context.js';
 import { uiLang } from '../i18n.js';
 import { action, parseIntOption } from '../kit.js';
@@ -26,6 +24,7 @@ export function registerWatch(program: Command, ctx: CliContext): void {
       action<WatchOpts>(ctx, async ({ g, opts, cmd }, jobId) => {
         const pollMs = parseIntOption(opts.poll ?? '500', '--poll');
         const ws = await openWorkspace(ctx, g.cwd);
+        const [{ createCrew }, { fsCrewSource }] = await Promise.all([import('../../crew/index.js'), import('../../tui/crew.js')]);
         const crew = createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: g.cwd });
         const disk = fsCrewSource(ws.primary.root, jobId => crew.status(jobId));
         const source = {
