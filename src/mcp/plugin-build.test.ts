@@ -31,3 +31,15 @@ it('describes the synchronous review result without job polling', async () => {
   expect(skill).toContain('returns findings directly');
   expect(skill).not.toMatch(/poll `edu_crew_status`/);
 });
+
+it.each(['edu-tdd', 'edu-security-review'])('ships %s in each native skill bundle', async (name) => {
+  const source = await readFile(join('templates', 'skills', name, 'SKILL.md'), 'utf8');
+  expect(source).toMatch(new RegExp(`^---\\r?\\nname: ${name}\\r?\\ndescription: "`));
+
+  const hosts = ['claude-code', 'codex', 'pi', 'agy'];
+  await Promise.all(hosts.map(async host => {
+    const skillDir = host === 'claude-code' ? name.replace(/^edu-/, '') : name;
+    const packaged = await readFile(join('plugins', host, 'skills', skillDir, 'SKILL.md'), 'utf8');
+    expect(packaged, host).toBe(source);
+  }));
+});
