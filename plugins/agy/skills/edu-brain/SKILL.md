@@ -26,7 +26,7 @@ Umbrella protocol. Focused skills: `edu-brief`, `edu-recall`, `edu-remember`, `e
 
 ## Rules
 
-- Memory is stored project `.edu/` + global `~/.edu` notes, not model training. Legacy `proven`/`verified` metadata is not a new check. Never present a hypothesis as fact; never store secrets or personal data not offered for memory.
+- Memory is stored project `.edu/` + global `~/.edu` notes, not model training. Legacy `proven`/`verified` metadata is not a new check. Never present a hypothesis as fact; never promise automatic sync; never store secrets or personal data not offered for memory.
 - Verify workspace scope before reading or writing, and keep separate session ids per workspace. Pi: logical `edu_*` tools are `mcp__edu__edu_*` (discover via codemode/tool_search); `/edu-refresh` invalidates the cached brief; change host cwd and restart to switch projects instead of `edu_project_use`, and do not assume older servers or config overrides enforce that lock.
 - Crew is for independent work, substantial review, or explicit requests — never trivial tasks or session summaries.
 - Missing `edu_*` tools: tell the user to run `edu setup` and restart the CLI.

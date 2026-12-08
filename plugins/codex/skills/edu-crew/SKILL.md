@@ -15,7 +15,7 @@ description: "Delegate a task to another coding CLI (Claude Code, Codex, Pi, Ope
 1. Parse `<cli>: <task>` (`claude`, `codex`, `pi`, `opencode`, `agy`). If unnamed, pick a different vendor and state which.
 2. Call `edu_crew_dispatch` with `cli`, self-contained `task` (goal, files, checks), `mode` (`pane` for herdr, else `headless`), and `autonomy` (`readonly` for claude/codex/pi research/review; `auto` for headless edits since `ask` cannot write headless). Default timeout is 60 min; pass `timeoutMinutes` (1–1440) if longer.
 3. Share job id and how to watch (`edu watch` or herdr pane).
-4. Poll `edu_crew_status(jobId)` until `done`, `failed`, or `cancelled` (no tight loops); fetch `edu_crew_result(jobId, waitSeconds)`. Use `edu_crew_cancel(jobId)` to stop a job (loses unfinished work).
+4. Poll `edu_crew_status(jobId)` until `done`, `failed`, or `cancelled` (no tight loops); fetch `edu_crew_result(jobId, waitSeconds)`. When the user asks to stop a job, call `edu_crew_cancel(jobId)` (loses unfinished work).
 
 Workers run read-only on Edu tools (no approvals, sub-dispatches, or memory writes): include full context in `task` and record lessons yourself.
 

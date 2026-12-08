@@ -15,8 +15,8 @@ Audit agent configs for leaked credentials, overly broad permissions, hook injec
 
 Inspect only existing files in the target project (and user home config if asked):
 
-- **Instructions & agents:** `CLAUDE.md`, `AGENTS.md`, `.edu/EDU.md`, `.claude/agents/*.md`, `.codex/agents/*.md`, `.gemini/agents/*.md`, `agents/*.md`
-- **Settings & MCP & hooks:** `.claude/settings*.json`, `.codex/config.toml`, `.gemini/settings.json`, `.edu/config.json`, `.mcp.json`, `mcp_config.json`, `.claude/hooks/**`, `.codex/hooks/**`, `.gemini/hooks*`
+- **Instructions & agents:** `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.edu/EDU.md`, `.claude/agents/*.md`, `.codex/agents/*.md`, `.gemini/agents/*.md`, `agents/*.md`
+- **Settings & MCP & hooks:** `.claude/settings*.json`, `.codex/config.toml`, `.gemini/settings.json`, `opencode.json(c)`, `.opencode/`, `.pi/agent/settings.json`, `.pi/agent/mcp.json`, `.edu/config.json`, `.mcp.json`, `mcp_config.json`, `.claude/hooks/**`, `.codex/hooks.json`, `.codex/hooks/**`, `.agents/hooks.json`, `.gemini/hooks*`
 
 ## Checks by severity
 

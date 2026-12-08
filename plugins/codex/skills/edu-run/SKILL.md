@@ -15,7 +15,7 @@ description: "Hand a goal to Edu's orchestrator: Edu writes a spec with requirem
 2. Show job id, **spec path**, requirements (`R1`…), checks, and `edu watch`.
 3. Ask the user to approve the spec and **STOP**. Never approve on their behalf.
    - Approved: `edu_crew_approve(jobId, requestId, approve: true)` (`requestId` from `edu_orchestrate` or `edu_crew_status`; recorded as host LLM; planner-invented checks still need human approval via `edu crew approve` or Edu Deck).
-   - Rejected: `edu_crew_approve(..., approve: false)`; ask what to adjust.
+   - Rejected: `edu_crew_approve(..., approve: false)`; ask what to adjust and offer a new run.
 4. Poll `edu_crew_status(jobId)` until `done`, `failed`, or `cancelled`, doing useful work between polls (no tight loops). Handle any further `awaiting-approval` via step 3; call `edu_crew_cancel` if the user asks to stop.
 5. Fetch final report with `edu_crew_result(jobId)`.
 

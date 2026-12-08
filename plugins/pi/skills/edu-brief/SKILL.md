@@ -12,7 +12,7 @@ description: "Load the compact Edu session brief: identity, open commitments and
 ## Steps
 
 1. Reuse an injected brief; call `edu_brief` only if absent or explicitly refreshing (`maxTokens` only on requested resize). In Pi, `/edu-refresh` refreshes the cached brief on the next prompt and tools live under `mcp__edu__edu_*`.
-2. Retain an injected Edu session id; else call `edu_session_open(title, source)` and keep its exact returned id per workspace for `edu_session_close(id, summary)`.
+2. Retain an injected Edu session id; else call `edu_session_open(title, source)` and keep its exact returned id per workspace for `edu_session_close(id, summary)`. At close, optionally add `lessons` if the schema supports it (max 3 observed, candidate/inferred, not proof; omit if none; no secrets, duplicates, invented evidence ids, or second reflection LLM or crew call).
 3. Check `edu_capabilities` for actual support (unavailable = unknown). Run one `edu_recall` if today's goal needs more detail.
 
 ## Show the user

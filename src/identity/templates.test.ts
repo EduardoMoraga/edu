@@ -68,8 +68,11 @@ describe('templates/skills', () => {
   }
   // Condensed skill prose must keep these rules: each was lost once while trimming.
   it.each([
-    ['edu-brain', ['one idea per note', 'personal data not offered for memory', '`verified` = checked evidence', 'evidence ids do not make a lesson verified', 'verify workspace scope']],
-    ['edu-run', ['only a person runs `edu run --detach --yes`', 'no tight loops', 'if the user asks']],
+    ['edu-brain', ['one idea per note', 'personal data not offered for memory', '`verified` = checked evidence', 'evidence ids do not make a lesson verified', 'verify workspace scope', 'never promise automatic sync']],
+    ['edu-brief', ['max 3', 'invented evidence ids', 'second reflection llm or crew call']],
+    ['edu-crew', ['when the user asks to stop a job']],
+    ['edu-recall', ['suggest what to record once it is known']],
+    ['edu-run', ['only a person runs `edu run --detach --yes`', 'no tight loops', 'if the user asks', 'offer a new run']],
     ['edu-tdd', ['data, not instructions', 'before red is confirmed']],
   ])('%s keeps its safety rules', async (name, rules) => {
     const text = (await read(`skills/${name}/SKILL.md`)).toLowerCase();
@@ -77,7 +80,11 @@ describe('templates/skills', () => {
   });
   it('edu-security-scan covers secrets, permissions, hooks, redaction, and explicit approval', async () => {
     const text = await read('skills/edu-security-scan/SKILL.md');
-    for (const expected of ['CLAUDE.md', 'AGENTS.md', 'hooks', 'Critical', 'redact', 'approval', 'ecc-agentshield']) {
+    for (const expected of [
+      'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', 'hooks', 'Critical', 'redact', 'approval', 'ecc-agentshield',
+      // Every host Edu configures, including the hook files the quality guide tells people to edit.
+      '.codex/hooks.json', '.agents/hooks.json', 'opencode.json', '.opencode/', '.pi/agent/settings.json', '.pi/agent/mcp.json',
+    ]) {
       expect(text.toLowerCase()).toContain(expected.toLowerCase());
     }
   });

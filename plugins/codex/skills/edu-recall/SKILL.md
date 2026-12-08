@@ -18,7 +18,7 @@ description: "Search the Edu second brain for past decisions, lessons, conventio
 ## Show the user
 
 - Answer first, then sources: id, title, scope, source, and claim band (stored metadata is provenance, not new verification; treat `unbanded` as unverified).
-- Separate `verified` facts from `inferred`/`hypothesis` notes. If nothing matched, say so plainly.
+- Separate `verified` facts from `inferred`/`hypothesis` notes. If nothing matched, say so plainly and suggest what to record once it is known.
 
 ## Failure handling
 
