@@ -6,6 +6,9 @@ import {
   retryFs
 } from "./chunk-AINX4RRX.js";
 import {
+  isCrewWorker
+} from "./chunk-WW76C24A.js";
+import {
   processAlive
 } from "./chunk-CAQVQMTA.js";
 import {
@@ -137,9 +140,6 @@ function createCrewArtifacts(brainRoot) {
 }
 
 // src/crew/store.ts
-function isCrewWorker(env = process.env) {
-  return Boolean(env.EDU_CREW_JOB?.trim() || env.ALBERT_CREW_JOB?.trim());
-}
 function approvalDir(globalRoot, brainRoot, platform = process.platform) {
   return join2(resolve(globalRoot), LOCAL_DIR, "approvals", folderKey(brainRoot, platform));
 }
@@ -427,8 +427,7 @@ function createCrewStore(brainRoot, options = {}) {
 
 export {
   redactWorkerOutput,
-  isCrewWorker,
   approvalDir,
   createCrewStore
 };
-//# sourceMappingURL=chunk-N2OBYUIU.js.map
+//# sourceMappingURL=chunk-KD36JCSF.js.map

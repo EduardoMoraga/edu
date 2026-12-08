@@ -1,12 +1,11 @@
 /** `edu brain proposals|approve`: a person reviews the canonical notes proposed for approval. */
 import type { Command } from 'commander';
 import { listCanonicalProposals, reviewCanonicalProposals } from '../../../brain/proposals.js';
+import { isCrewWorker } from '../../../crew/worker-env.js';
 import type { CliContext } from '../../context.js';
 import { action, look, printJson } from '../../kit.js';
 import { announcePresence, openWorkspace } from '../../workspace.js';
 import { collect } from './shared.js';
-
-const isCrewWorker = (env: NodeJS.ProcessEnv = process.env): boolean => Boolean(env.EDU_CREW_JOB?.trim());
 
 const REVIEW = {
   en: {

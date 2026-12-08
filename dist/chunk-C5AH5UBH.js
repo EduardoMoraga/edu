@@ -4,7 +4,7 @@ import {
 import {
   createCrewStore,
   redactWorkerOutput
-} from "./chunk-N2OBYUIU.js";
+} from "./chunk-KD36JCSF.js";
 import {
   DEFAULT_CREW_TIMEOUT_MINUTES,
   isTerminalCrewJobStatus
@@ -16,6 +16,9 @@ import {
   cliOfAgent,
   identifyAgent
 } from "./chunk-PHVJBVSJ.js";
+import {
+  CREW_BRAIN_ENV
+} from "./chunk-WW76C24A.js";
 import {
   CREW_POLICY_ENV,
   DEFAULT_CREW_POLICY,
@@ -177,7 +180,6 @@ async function runOrchestration(job, options) {
 }
 
 // src/crew/headless.ts
-var CREW_BRAIN_ENV = "EDU_CREW_BRAIN";
 function workerEnv(job, root, options = {}) {
   const platform = options.platform ?? process.platform;
   const policy = encodeWorkerPolicy(options.policy ?? { ...DEFAULT_CREW_POLICY, passthrough: [] });
@@ -1093,4 +1095,4 @@ export {
   review,
   cancel
 };
-//# sourceMappingURL=chunk-HGPXYF6Y.js.map
+//# sourceMappingURL=chunk-C5AH5UBH.js.map

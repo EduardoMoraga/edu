@@ -10,6 +10,7 @@ import { WorkerOutputFilter, boundedWorkerPreview, createCrewArtifacts, redactWo
 import type { Autonomy, CliId, CrewApproval, CrewDecisionBy, CrewJob, CrewJobMode, CrewJobStatus, EduEvent } from '../core/contracts.js';
 import { processAlive } from '../platform/process-tree.js';
 import { isCrewJobStatus, isTerminalCrewJobStatus } from './status.js';
+import { isCrewWorker } from './worker-env.js';
 
 export interface NewCrewJob extends Pick<CrewJob, 'cli' | 'task' | 'mode' | 'cwd' | 'autonomy'> {
   kind?: CrewJob['kind']; goal?: string; playbook?: string; orchestrationMode?: CrewJob['orchestrationMode'];
@@ -47,10 +48,7 @@ export interface CrewStore {
   artifact(id: string, kind: 'output' | 'summary', offset?: number, maxBytes?: number): ReturnType<ReturnType<typeof createCrewArtifacts>['read']>;
 }
 
-/** A crew worker (or any agent it starts) carries EDU_CREW_JOB; it may never approve anything. */
-export function isCrewWorker(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.EDU_CREW_JOB?.trim() || env.ALBERT_CREW_JOB?.trim());
-}
+export { isCrewWorker };
 
 /**
  * Where a workspace's open approval gates and their decisions live: in the person's global home

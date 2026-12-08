@@ -15,6 +15,7 @@ import { CREW_POLICY_ENV, DEFAULT_CREW_POLICY, encodeWorkerPolicy, loadCrewPolic
 import { DEFAULT_CREW_TIMEOUT_MINUTES, isTerminalCrewJobStatus } from './status.js';
 import { createCrewStore, type CrewStore } from './store.js';
 import { runOrchestration } from './orchestration.js';
+import { CREW_BRAIN_ENV } from './worker-env.js';
 
 export { DEFAULT_CREW_TIMEOUT_MINUTES } from './status.js';
 
@@ -36,7 +37,7 @@ export interface WorkerOptions {
 }
 
 /** The variable that names a detached worker's job brain. EDU_HOME stays the person's real global home. */
-export const CREW_BRAIN_ENV = 'EDU_CREW_BRAIN';
+export { CREW_BRAIN_ENV };
 
 /**
  * The detached worker's environment. Agents can read their parent's environment (`/proc/<ppid>/environ` on Linux,

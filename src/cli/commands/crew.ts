@@ -6,9 +6,7 @@ import { CREW_POLICY_ENV, decodeWorkerPolicy } from '../../workspace/config.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action } from '../kit.js';
 import { openWorkspace } from '../workspace.js';
-
-const CREW_BRAIN_ENV = 'EDU_CREW_BRAIN';
-const isCrewWorker = (env: NodeJS.ProcessEnv = process.env): boolean => Boolean(env.EDU_CREW_JOB?.trim());
+import { CREW_BRAIN_ENV, isCrewWorker } from '../../crew/worker-env.js';
 
 function parseCli(value: string): CliId {
   if (!(CLI_IDS as readonly string[]).includes(value)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_IDS.join(', ')})`);

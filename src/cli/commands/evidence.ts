@@ -9,8 +9,7 @@ import type { ResourceMetrics, EpisodeSummary } from '../../evidence/metrics.js'
 import { globalHome, type CliContext } from '../context.js';
 import { action, printJson } from '../kit.js';
 import { openWorkspace } from '../workspace.js';
-
-const isCrewWorker = (env: NodeJS.ProcessEnv = process.env): boolean => Boolean(env.EDU_CREW_JOB?.trim());
+import { isCrewWorker } from '../../crew/worker-env.js';
 
 interface MetricsOptions { since?: string; by?: string; json?: boolean }
 interface AddCheckOptions { id?: string; req?: string; correction?: string; cmd?: string; expectStdout?: string; expectExit?: string; timeout?: string; json?: boolean }
