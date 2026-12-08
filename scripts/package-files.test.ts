@@ -23,8 +23,19 @@ describe('published package', () => {
     expect(files).toEqual(expect.arrayContaining(['dist/cli.js', 'dist/index.js', 'dist/index.d.ts', 'package.json', 'README.md', 'LICENSE']));
   });
 
-  it('leaves out source maps and tests', () => {
+  it('leaves out source maps, tests, and build-only plugin source templates', () => {
     expect(files.filter(path => path.endsWith('.map'))).toEqual([]);
     expect(files.filter(path => /\.test\.tsx?$/.test(path))).toEqual([]);
+    for (const buildOnly of ['templates/claude-mod/', 'templates/pi/', 'templates/opencode/', 'templates/doors/', 'templates/commands/']) {
+      expect(files.filter(path => path.startsWith(buildOnly)), buildOnly).toEqual([]);
+    }
+    expect(files).toEqual(expect.arrayContaining([
+      'templates/EDU.md',
+      'templates/skills/edu-security-scan/SKILL.md',
+      'plugins/claude-code/hooks/deck.tsx',
+      'plugins/pi/extensions/edu.ts',
+      'plugins/opencode/tui/edu.tsx',
+      'plugins/doors/personal/AGENTS.md',
+    ]));
   });
 });

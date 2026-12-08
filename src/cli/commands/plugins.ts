@@ -1,10 +1,6 @@
 /** Native plugin setup command. Registration is pre-wired in program.ts. */
-import { join } from 'node:path';
 import type { Command } from 'commander';
 import type { CliId } from '../../core/contracts.js';
-import { applySetup, needsFirstRunSetup, planSetup } from '../../setup/index.js';
-import { formatHostTable, hostRows } from '../../setup/report.js';
-import { binaryOnPath } from '../../platform/index.js';
 import type { CliContext } from '../context.js';
 import { globalHome, type Resolved } from '../context.js';
 import { action } from '../kit.js';
@@ -28,6 +24,11 @@ function promptFor(cli: CliId, lang: 'en' | 'es'): string {
 }
 
 export async function runPluginSetup(ctx: CliContext, g: Resolved, options: { clis?: CliId[]; yes?: boolean; dryRun?: boolean } = {}): Promise<void> {
+  const [{ applySetup, planSetup }, { formatHostTable, hostRows }, { binaryOnPath }] = await Promise.all([
+    import('../../setup/index.js'),
+    import('../../setup/report.js'),
+    import('../../platform/index.js'),
+  ]);
   const clis = options.clis ?? await ctx.detectClis();
   const plan = await planSetup({ clis, packageRoot: packageRoot(), home: ctx.home });
   if (g.json && options.dryRun) {
@@ -86,5 +87,6 @@ export function registerPluginSetup(program: Command, ctx: CliContext): void {
 }
 
 export async function shouldRunFirstSetup(ctx: CliContext): Promise<boolean> {
+  const { needsFirstRunSetup } = await import('../../setup/index.js');
   return needsFirstRunSetup(globalHome(ctx));
 }

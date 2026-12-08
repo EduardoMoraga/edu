@@ -9,7 +9,6 @@
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { autoMaintain } from '../reflect/auto-maintain.js';
 import type { Brain } from '../brain/index.js';
 import type { ContextPack, Note } from '../core/contracts.js';
 import { withHostLock } from '../platform/file-lock.js';
@@ -138,6 +137,7 @@ export async function sessionEnd(ctx: CliContext, cwd: string): Promise<void> {
     transcript ? `Transcript: ${transcript} (path only; its content was not read or summarized).` : 'Transcript: not reported.',
   ].join('\n');
   await hostSession(ws.primary.root, ws.brain, host.source, sessionId, `${host.label} session ${short(sessionId)}`, summary);
+  const { autoMaintain } = await import('../reflect/auto-maintain.js');
   await autoMaintain(ws.brain, ws.primary.root);
 }
 
@@ -161,5 +161,6 @@ export async function codexNotify(ctx: CliContext, cwd: string, payload: string 
   // One episode per turn: the turn id when reported, otherwise a digest of the payload, so a retried notify adds nothing.
   const turn = str(input['turn-id']) ?? createHash('sha256').update(JSON.stringify([thread, messages, last ?? ''])).digest('hex').slice(0, 16);
   await hostSession(ws.primary.root, ws.brain, 'codex', `${thread}:${turn}`, `Codex turn ${short(thread)}`, summary);
+  const { autoMaintain } = await import('../reflect/auto-maintain.js');
   await autoMaintain(ws.brain, ws.primary.root);
 }

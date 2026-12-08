@@ -1,8 +1,7 @@
 /** `edu update [tag] [--check] [--to <tag>]` and the hidden post-update hook `edu internal migrate-workspaces`. */
-import { dirname } from 'node:path';
+import { access } from 'node:fs/promises';
 import type { Command } from 'commander';
-import { UpdateError, whatsNew } from '../../update/release.js';
-import { checkForUpdate, fileExists, installPrefix, performUpdate, type StepName, type UpdateDeps } from '../../update/update.js';
+import type { StepName, UpdateDeps } from '../../update/update.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action, look, printJson, statusLine } from '../kit.js';
 import { packageRoot, packageVersion } from '../../platform/package.js';
@@ -68,7 +67,7 @@ export function defaultUpdateDeps(ctx: CliContext): UpdateDeps {
   return {
     fetch: globalThis.fetch.bind(globalThis),
     run: async (...args) => (await import('../../update/process.js')).spawnRunner(...args),
-    exists: fileExists,
+    exists: (path) => access(path).then(() => true, () => false),
     execPath: process.execPath,
     platform: process.platform,
     packageRoot: packageRoot(),
@@ -88,6 +87,10 @@ export function registerUpdate(program: Command, ctx: CliContext, overrides: Par
     .option('--allow-unverified', 'install a release older than 6.0, which has no SHA256SUMS (not recommended)')
     .action(
       action<UpdateOpts>(ctx, async ({ g, opts }, tagArg) => {
+        const [{ UpdateError, whatsNew }, { checkForUpdate, installPrefix, performUpdate }] = await Promise.all([
+          import('../../update/release.js'),
+          import('../../update/update.js'),
+        ]);
         const deps = { ...defaultUpdateDeps(ctx), ...overrides };
         const m = M[g.lang];
         const tag = tagArg || opts.to;

@@ -4,7 +4,6 @@ import type { Usage } from '../../core/contracts.js';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { Command } from 'commander';
-import { readMaintainState } from '../../reflect/auto-maintain.js';
 import { brainPath } from '../../brain/location.js';
 import { parseMarkdownLenient } from '../../brain/frontmatter.js';
 import { TIER_DIRS, type BrainLocation, type Tier } from '../../core/contracts.js';
@@ -194,7 +193,12 @@ export async function deckSnapshot(root: string, env: NodeJS.ProcessEnv = proces
       .sort((a, b) => b.at - a.at)
       .slice(0, 5)
       .map(note => ({ title: note.title, tier: note.tier, at: note.at }));
-    const [identity, spec, jobs, stamp] = await Promise.all([identityName(eduRoot), latestSpec(eduRoot), crewJobs(eduRoot), readMaintainState(eduRoot)]);
+    const [identity, spec, jobs, stamp] = await Promise.all([
+      identityName(eduRoot),
+      latestSpec(eduRoot),
+      crewJobs(eduRoot),
+      import('../../reflect/auto-maintain.js').then(m => m.readMaintainState(eduRoot)),
+    ]);
     if (stamp) Object.assign(empty.maintenance, { lastRun: stamp.lastRun, promoted: stamp.promoted, retired: stamp.retired });
     empty.identity = identity;
     empty.spec = spec;

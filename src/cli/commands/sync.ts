@@ -4,8 +4,8 @@ import type { Command } from 'commander';
 import { globalHome, type CliContext } from '../context.js';
 import { action, printJson } from '../kit.js';
 import { loadSessionProfile, type Profile } from '../../profile/profile.js';
-import { conflictBranches, findVault, readSyncState, remoteUrl, syncBrain, trackedConflictCopies, writeSyncState, type SyncResult } from '../../vault/sync.js';
-import { defaultSyncMinutes, installSchedule, legacySchedules, notify, replaceLegacySchedules, scheduleStatus, uninstallSchedule, type ScheduleResult, type ScheduleStatus, type SyncProfileId } from '../../vault/sync-service.js';
+import type { SyncResult } from '../../vault/sync.js';
+import type { ScheduleResult, ScheduleStatus, SyncProfileId } from '../../vault/sync-service.js';
 
 interface SyncOpts { status?: boolean; install?: boolean; uninstall?: boolean; replaceLegacy?: boolean; yes?: boolean; minutes?: string; cloud?: boolean; host?: string; vault?: string; reason?: string; json?: boolean }
 
@@ -26,6 +26,7 @@ async function sessionProfile(ctx: CliContext, eduHome: string): Promise<Profile
 
 /** Schedules `edu sync` with this node and CLI; keeps a non-default EDU_HOME and cloud mode. */
 export async function scheduleSync(ctx: CliContext, options: { minutes: number; cloud?: boolean; vault?: string; eduHome?: string; profileId?: SyncProfileId }): Promise<ScheduleResult> {
+  const [{ findVault }, { installSchedule }] = await Promise.all([import('../../vault/sync.js'), import('../../vault/sync-service.js')]);
   const eduHome = options.eduHome ?? globalHome(ctx);
   const profileId = options.profileId ?? (await sessionProfile(ctx, eduHome)).id;
   const vault = options.vault ?? await findVault(eduHome, ctx.env).catch(() => undefined);
@@ -36,7 +37,7 @@ export async function scheduleSync(ctx: CliContext, options: { minutes: number; 
 }
 
 export function parseMinutes(value: string | undefined, profileId: SyncProfileId = 'personal'): number {
-  if (value === undefined) return defaultSyncMinutes(profileId);
+  if (value === undefined) return profileId === 'cheil' ? 15 : 5;
   const minutes = Number(value);
   if (!Number.isInteger(minutes) || minutes < 1) throw new Error('--minutes must be a whole number of minutes');
   return minutes;
@@ -55,6 +56,10 @@ export interface SyncStatus {
 }
 
 export async function syncStatus(ctx: CliContext, vaultOption?: string, profileId?: SyncProfileId): Promise<SyncStatus> {
+  const [{ conflictBranches, findVault, readSyncState, remoteUrl, trackedConflictCopies }, { scheduleStatus }] = await Promise.all([
+    import('../../vault/sync.js'),
+    import('../../vault/sync-service.js'),
+  ]);
   const eduHome = globalHome(ctx);
   const id = profileId ?? (await sessionProfile(ctx, eduHome)).id;
   const last = await readSyncState(eduHome) ?? null;
@@ -110,6 +115,10 @@ export function registerSync(program: Command, ctx: CliContext): void {
         if (!last || ALERT.has(last.state) || status.conflictCopies.length) ctx.setExitCode(1);
         return;
       }
+      const [{ findVault, syncBrain, writeSyncState }, { legacySchedules, notify, replaceLegacySchedules, uninstallSchedule }] = await Promise.all([
+        import('../../vault/sync.js'),
+        import('../../vault/sync-service.js'),
+      ]);
       if (opts.uninstall) {
         const result = await uninstallSchedule({ home: userHome(ctx), eduHome, profileId: profile.id });
         if (json) return printJson(ctx, result);

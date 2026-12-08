@@ -3,8 +3,6 @@ import type { Command } from 'commander';
 import { globalHome, type CliContext } from '../context.js';
 import { action, printJson } from '../kit.js';
 import { joinBinding, parseProfileId, readHomeProfile, resolveSessionHome, type JoinBinding } from '../../profile/profile.js';
-import { joinBrain } from '../../vault/join.js';
-import { writeSyncState } from '../../vault/sync.js';
 import type { ScheduleResult } from '../../vault/sync-service.js';
 import { parseMinutes, printSync, scheduleSync } from './sync.js';
 
@@ -46,6 +44,7 @@ export function registerJoin(program: Command, ctx: CliContext): void {
       const eduHome = binding?.home ?? globalHome(ctx);
       const minutes = parseMinutes(opts.minutes, binding?.id);
       const cloud = Boolean(opts.cloud) || ctx.env.EDU_SYNC_CLOUD === '1';
+      const [{ joinBrain }, { writeSyncState }] = await Promise.all([import('../../vault/join.js'), import('../../vault/sync.js')]);
       const report = await joinBrain({
         url: url!, eduHome, binding, path: opts.path ? resolve(g.cwd, opts.path) : undefined, subdir: opts.subdir,
         branch: opts.branch, cloud, host: opts.host, env: ctx.env, platform: process.platform,
