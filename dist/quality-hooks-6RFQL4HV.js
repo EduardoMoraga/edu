@@ -36,9 +36,9 @@ import "./chunk-IF4OMWY6.js";
 import "./chunk-U76EFX5G.js";
 
 // src/cli/quality-hooks.ts
-import { createHash } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { existsSync } from "fs";
-import { mkdir, readFile, stat, writeFile } from "fs/promises";
+import { chmod, lstat, mkdir, readFile, rename, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, isAbsolute, join, resolve } from "path";
 
@@ -321,13 +321,22 @@ async function checkoutState(root, env) {
   const digest = createHash("sha256").update([head.out.trim(), ...lines].join("\n")).digest("hex");
   return { digest, dirty: lines.length > 0 };
 }
-function statePath(root, input) {
+async function statePath(root, input) {
   const session = typeof input.session_id === "string" ? input.session_id : typeof input.conversationId === "string" ? input.conversationId : "";
-  const file = `${createHash("sha256").update(`${root}\0${session}`).digest("hex").slice(0, 32)}.txt`;
-  return join(tmpdir(), `edu-quality-${process.getuid?.() ?? "user"}`, file);
+  const uid = process.getuid?.();
+  const dir = join(tmpdir(), `edu-quality-${uid ?? "user"}`);
+  await mkdir(dir, { mode: 448 }).catch(() => void 0);
+  const info = await lstat(dir).catch(() => void 0);
+  if (!info?.isDirectory()) return void 0;
+  if (uid !== void 0) {
+    if (info.uid !== uid) return void 0;
+    if (info.mode & 63 && !await chmod(dir, 448).then(() => true, () => false)) return void 0;
+  }
+  return join(dir, `${createHash("sha256").update(`${root}\0${session}`).digest("hex").slice(0, 32)}.txt`);
 }
 async function save(path, digest) {
-  await mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, digest)).catch(() => void 0);
+  const temp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}`;
+  await writeFile(temp, digest, { flag: "wx", mode: 384 }).then(() => rename(temp, path)).catch(() => rm(temp, { force: true })).catch(() => void 0);
 }
 async function formatTypecheck(ctx, fallback, host) {
   const failures = [];
@@ -340,7 +349,7 @@ async function formatTypecheck(ctx, fallback, host) {
     if (!check) return;
     const root = repositoryRoot(check.dir);
     const state = root && await checkoutState(root, ctx.env);
-    const saved = root && statePath(root, input);
+    const saved = root && await statePath(root, input);
     if (state && saved) {
       const previous = await readFile(saved, "utf8").catch(() => void 0);
       if (previous === void 0 ? !state.dirty : previous === state.digest) {
@@ -368,4 +377,4 @@ export {
   formatTypecheck,
   guardDelete
 };
-//# sourceMappingURL=quality-hooks-FAGFM2YS.js.map
+//# sourceMappingURL=quality-hooks-6RFQL4HV.js.map

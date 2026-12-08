@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnCli } from '../platform/index.js';
@@ -149,17 +149,33 @@ async function checkoutState(root: string, env: NodeJS.ProcessEnv): Promise<{ di
 
 /**
  * Where a session's last checked checkout state lives: outside the checkout, one small file per checkout and
- * session, in a per-user folder because Linux shares /tmp. A planted file can only make the scripts run.
+ * session, in a per-user temp folder. Undefined when that folder is not a private folder of this user, because
+ * Linux shares /tmp and another user could create it first, as a link or with links inside.
  */
-function statePath(root: string, input: HookInput): string {
+async function statePath(root: string, input: HookInput): Promise<string | undefined> {
   const session = typeof input.session_id === 'string' ? input.session_id : typeof input.conversationId === 'string' ? input.conversationId : '';
-  const file = `${createHash('sha256').update(`${root}\0${session}`).digest('hex').slice(0, 32)}.txt`;
-  return join(tmpdir(), `edu-quality-${process.getuid?.() ?? 'user'}`, file);
+  const uid = process.getuid?.();
+  const dir = join(tmpdir(), `edu-quality-${uid ?? 'user'}`);
+  await mkdir(dir, { mode: 0o700 }).catch(() => undefined);
+  const info = await lstat(dir).catch(() => undefined);
+  if (!info?.isDirectory()) return undefined; // A link reports as a link here, not as its target.
+  if (uid !== undefined) {
+    if (info.uid !== uid) return undefined;
+    if (info.mode & 0o077 && !await chmod(dir, 0o700).then(() => true, () => false)) return undefined;
+  }
+  return join(dir, `${createHash('sha256').update(`${root}\0${session}`).digest('hex').slice(0, 32)}.txt`);
 }
 
-/** Best effort: a state that cannot be saved only means the next stop runs the scripts again. */
+/**
+ * Best effort: a state that cannot be saved only means the next stop runs the scripts again. Renaming a new
+ * file into place replaces a link at that name instead of writing through it.
+ */
 async function save(path: string, digest: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, digest)).catch(() => undefined);
+  const temp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}`;
+  await writeFile(temp, digest, { flag: 'wx', mode: 0o600 })
+    .then(() => rename(temp, path))
+    .catch(() => rm(temp, { force: true }))
+    .catch(() => undefined);
 }
 
 export async function formatTypecheck(ctx: CliContext, fallback: string, host: QualityHost): Promise<void> {
@@ -175,7 +191,7 @@ export async function formatTypecheck(ctx: CliContext, fallback: string, host: Q
     // or as committed on a session's first stop. Outside Git, run every time.
     const root = repositoryRoot(check.dir);
     const state = root && await checkoutState(root, ctx.env);
-    const saved = root && statePath(root, input);
+    const saved = root && await statePath(root, input);
     if (state && saved) {
       const previous = await readFile(saved, 'utf8').catch(() => undefined);
       if (previous === undefined ? !state.dirty : previous === state.digest) {

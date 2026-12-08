@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { guardDelete } from './quality-hooks.js';
 import { captureContext, runCli } from '../test-support/cli.js';
 
@@ -18,6 +18,7 @@ async function project(useNpm = false) {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
@@ -110,7 +111,7 @@ describe('quality hook commands', () => {
     expect(c.exitCode).toBe(0);
   }, 15_000);
 
-  it('reruns the scripts in a Git checkout only after its files change', async () => {
+  async function gitProject() {
     const c = await project(true);
     const repo = c.dirs.cwd;
     await writeFile(join(repo, 'package.json'), JSON.stringify({ scripts: { typecheck: 'node typecheck.cjs' } }));
@@ -123,6 +124,11 @@ describe('quality hook commands', () => {
       c.ctx.readStdin = async () => JSON.stringify({ cwd: repo, session_id: 'session-1' });
       await runCli(c, ['hook', 'format-typecheck', '--host', 'claude']);
     };
+    return { c, repo, runs, stop };
+  }
+
+  it('reruns the scripts in a Git checkout only after its files change', async () => {
+    const { c, repo, runs, stop } = await gitProject();
 
     await stop();
     expect(await runs()).toBe(''); // A clean checkout has nothing new to check.
@@ -135,6 +141,38 @@ describe('quality hook commands', () => {
     await stop();
     expect(await runs()).toBe('xx');
     expect(c.exitCode).toBe(0);
+  }, 20_000);
+
+  // Linux shares /tmp, so another user can create the state folder or plant links in it first.
+  it.skipIf(process.platform === 'win32')('never writes its Stop state through a planted link', async () => {
+    const { repo, runs, stop } = await gitProject();
+    const temp = join(repo, '..', 'tmp');
+    const victim = join(repo, '..', 'victim');
+    await mkdir(temp);
+    await mkdir(victim);
+    await writeFile(join(victim, 'bashrc'), 'original\n');
+    vi.stubEnv('TMPDIR', temp);
+    const folder = join(temp, `edu-quality-${process.getuid!()}`);
+
+    await symlink(victim, folder);
+    await writeFile(join(repo, 'feature.ts'), 'export {};\n');
+    await stop();
+    expect(await runs()).toBe('x');
+    expect(await readdir(victim)).toEqual(['bashrc']);
+
+    await rm(folder);
+    await mkdir(folder, { mode: 0o755 });
+    await writeFile(join(repo, 'feature.ts'), 'export const value = 1;\n');
+    await stop();
+    expect(await runs()).toBe('xx');
+    expect((await stat(folder)).mode & 0o077).toBe(0);
+    const [state] = await readdir(folder);
+    await rm(join(folder, state!));
+    await symlink(join(victim, 'bashrc'), join(folder, state!));
+    await writeFile(join(repo, 'feature.ts'), 'export const value = 2;\n');
+    await stop();
+    expect(await runs()).toBe('xxx');
+    expect(await readFile(join(victim, 'bashrc'), 'utf8')).toBe('original\n');
   }, 20_000);
 
   it('times out a long-running npm script and returns normally', async () => {
