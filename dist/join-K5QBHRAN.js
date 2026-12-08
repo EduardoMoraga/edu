@@ -1,18 +1,20 @@
 import {
   assertSafeTarget,
   ensureRepoFiles,
-  git,
-  gitLines,
   isAppendOnly,
   isGenerated,
   keepBothCopy,
   localCopyName,
   mergeAppendOnly,
+  syncBrain
+} from "./chunk-GT3XK2FR.js";
+import {
+  git,
+  gitLines,
   redact,
   sameRemote,
-  syncBrain,
   withoutCredentials
-} from "./chunk-XOJYSZU3.js";
+} from "./chunk-WWXBONEQ.js";
 import {
   canonicalPath,
   createVaultLink
@@ -366,4 +368,4 @@ export {
   joinBrain,
   localCopyName
 };
-//# sourceMappingURL=join-HFTTEOYD.js.map
+//# sourceMappingURL=join-K5QBHRAN.js.map

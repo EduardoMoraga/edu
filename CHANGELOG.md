@@ -20,10 +20,12 @@ More capable, lighter and faster: three skills and an opt-in quality profile ada
   OpenCode, Antigravity and `.edu/`) for exposed secrets, risky permissions and hook injection,
   adapted from ECC's `security-scan`. Secrets are always redacted.
 - **Opt-in quality hooks.** `edu hook quality-profile <host>` prints project settings for Claude
-  Code, Codex and Antigravity. They add a Stop hook that runs the project's formatter and typecheck
-  scripts (seven seconds each, never blocks the turn) and a guard that denies recursive deletes of
-  a filesystem root, home, the checkout root or `.git` on POSIX, PowerShell and cmd. Off by default:
-  the standard plugin hook files are unchanged. See `docs/guides/quality-hooks.md`.
+  Code, Codex and Antigravity. They add a Stop hook that runs the project's format check (or
+  formatter) and typecheck scripts (seven seconds each, never blocks the turn) only when the Git
+  checkout changed since its last check, and a guard that denies recursive deletes of a filesystem
+  root, home, the checkout root, their parent directories or `.git` on POSIX, PowerShell, cmd and
+  MSYS. Off by default: the standard plugin hook files are unchanged. See
+  `docs/guides/quality-hooks.md`.
 - **`scripts/footprint.mjs`.** Measures package size, plugin sizes, hooks, skills and the bytes
   injected at session start.
 

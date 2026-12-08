@@ -21,7 +21,9 @@ Enable Edu's two quality hooks per trusted project. The standard Edu plugins lea
   checkout. It picks the first available formatter from `format:check`, `format`, `fmt` and
   the first type check from `typecheck`, `type-check`, `type:check`, `check:types`.
   It allows seven seconds per script, reports failures without holding the session open, and skips
-  projects without matching scripts. In Antigravity, it also skips canceled or errored runs and
+  projects without matching scripts. In a Git checkout it runs only when tracked or untracked files
+  changed since its last check in the session, or differ from the last commit at the session's first
+  stop, so a turn that edits nothing costs no script run. Outside Git it runs at every stop. In Antigravity, it also skips canceled or errored runs and
   sends script failures to the hook's stderr. When a project provides only a formatter that edits
   files, enable the profile only if you want those edits to run automatically in that checkout.
 - **Before a shell tool call.** Edu blocks recognizable recursive deletes of a filesystem root,

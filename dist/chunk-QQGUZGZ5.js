@@ -1151,7 +1151,7 @@ async function sessionProfile(ctx, eduHome) {
   return loadSessionProfile({ env: { ...ctx.env, EDU_HOME: eduHome } });
 }
 async function scheduleSync(ctx, options) {
-  const [{ findVault }, { installSchedule }] = await Promise.all([import("./sync-4IXEGAEA.js"), import("./sync-service-PY2PVB5X.js")]);
+  const [{ findVault }, { installSchedule }] = await Promise.all([import("./sync-2W6IVYV3.js"), import("./sync-service-PY2PVB5X.js")]);
   const eduHome = options.eduHome ?? globalHome(ctx);
   const profileId = options.profileId ?? (await sessionProfile(ctx, eduHome)).id;
   const vault = options.vault ?? await findVault(eduHome, ctx.env).catch(() => void 0);
@@ -1176,7 +1176,7 @@ function parseMinutes(value, profileId = "personal") {
 }
 async function syncStatus(ctx, vaultOption, profileId) {
   const [{ conflictBranches, findVault, readSyncState, remoteUrl, trackedConflictCopies }, { scheduleStatus }] = await Promise.all([
-    import("./sync-4IXEGAEA.js"),
+    import("./sync-2W6IVYV3.js"),
     import("./sync-service-PY2PVB5X.js")
   ]);
   const eduHome = globalHome(ctx);
@@ -1221,7 +1221,7 @@ function registerSync(program, ctx) {
       return;
     }
     const [{ findVault, syncBrain, writeSyncState }, { legacySchedules, notify, replaceLegacySchedules, uninstallSchedule }] = await Promise.all([
-      import("./sync-4IXEGAEA.js"),
+      import("./sync-2W6IVYV3.js"),
       import("./sync-service-PY2PVB5X.js")
     ]);
     if (opts.uninstall) {
@@ -1327,7 +1327,7 @@ function registerDoctor(program, ctx) {
         import("./diagnose-E7HS62W4.js"),
         import("./profiles-TTKLFAHZ.js"),
         import("./link-B6LOVKLP.js"),
-        import("./sync-4IXEGAEA.js"),
+        import("./sync-2W6IVYV3.js"),
         import("./corrections-J2GPOHYP.js")
       ]);
       const diagnoseOptions = { root: g.cwd, home: process.platform === "win32" ? ctx.env.USERPROFILE || ctx.home : ctx.home, env: ctx.env, packageRoot: packageRoot() };
@@ -1901,14 +1901,14 @@ function registerIntegrations(program, ctx) {
   hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "guard-delete", async () => {
-      const { guardDelete } = await import("./quality-hooks-I2Q4YCJ5.js");
+      const { guardDelete } = await import("./quality-hooks-FAGFM2YS.js");
       await guardDelete(ctx, g.cwd, opts.host);
     });
   });
   hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "format-typecheck", async () => {
-      const { formatTypecheck } = await import("./quality-hooks-I2Q4YCJ5.js");
+      const { formatTypecheck } = await import("./quality-hooks-FAGFM2YS.js");
       await formatTypecheck(ctx, g.cwd, opts.host);
     });
   });
@@ -2297,7 +2297,7 @@ function registerJoin(program, ctx) {
     const eduHome = binding?.home ?? globalHome(ctx);
     const minutes = parseMinutes(opts.minutes, binding?.id);
     const cloud = Boolean(opts.cloud) || ctx.env.EDU_SYNC_CLOUD === "1";
-    const [{ joinBrain }, { writeSyncState }] = await Promise.all([import("./join-HFTTEOYD.js"), import("./sync-4IXEGAEA.js")]);
+    const [{ joinBrain }, { writeSyncState }] = await Promise.all([import("./join-K5QBHRAN.js"), import("./sync-2W6IVYV3.js")]);
     const report = await joinBrain({
       url,
       eduHome,
@@ -2615,4 +2615,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-XT4IQBNW.js.map
+//# sourceMappingURL=chunk-QQGUZGZ5.js.map

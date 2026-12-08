@@ -1,4 +1,7 @@
 import {
+  git
+} from "./chunk-WWXBONEQ.js";
+import {
   parseJsonObject
 } from "./chunk-EWO5MKGL.js";
 import "./chunk-IK4YS5DS.js";
@@ -33,8 +36,10 @@ import "./chunk-IF4OMWY6.js";
 import "./chunk-U76EFX5G.js";
 
 // src/cli/quality-hooks.ts
+import { createHash } from "crypto";
 import { existsSync } from "fs";
-import { readFile } from "fs/promises";
+import { mkdir, readFile, stat, writeFile } from "fs/promises";
+import { tmpdir } from "os";
 import { dirname, isAbsolute, join, resolve } from "path";
 
 // src/cli/quality-delete.ts
@@ -294,6 +299,36 @@ async function runScript(dir, name, env, timeoutMs) {
     }
   }).finally(untrack);
 }
+async function checkoutState(root, env) {
+  const gitEnv = { ...env, GIT_CEILING_DIRECTORIES: dirname(root) };
+  const options = { timeoutMs: 2e3 };
+  const [head, status] = await Promise.all([
+    git(root, ["rev-parse", "-q", "--verify", "HEAD"], gitEnv, options),
+    git(root, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], gitEnv, options)
+  ]);
+  if (status.code !== 0) return void 0;
+  const entries = [];
+  const fields = status.out.split("\0");
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    if (field.length < 4) continue;
+    const code = field.slice(0, 2);
+    if (/[RC]/.test(code)) index++;
+    const path = field.slice(3);
+    entries.push(stat(join(root, path)).then((s) => `${s.size}:${s.mtimeMs}`, () => "-").then((seen) => `${code} ${path} ${seen}`));
+  }
+  const lines = (await Promise.all(entries)).sort();
+  const digest = createHash("sha256").update([head.out.trim(), ...lines].join("\n")).digest("hex");
+  return { digest, dirty: lines.length > 0 };
+}
+function statePath(root, input) {
+  const session = typeof input.session_id === "string" ? input.session_id : typeof input.conversationId === "string" ? input.conversationId : "";
+  const file = `${createHash("sha256").update(`${root}\0${session}`).digest("hex").slice(0, 32)}.txt`;
+  return join(tmpdir(), `edu-quality-${process.getuid?.() ?? "user"}`, file);
+}
+async function save(path, digest) {
+  await mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, digest)).catch(() => void 0);
+}
 async function formatTypecheck(ctx, fallback, host) {
   const failures = [];
   try {
@@ -303,10 +338,22 @@ async function formatTypecheck(ctx, fallback, host) {
     const cwd = workspace(input, fallback, host);
     const check = cwd && await packageChecks(cwd);
     if (!check) return;
+    const root = repositoryRoot(check.dir);
+    const state = root && await checkoutState(root, ctx.env);
+    const saved = root && statePath(root, input);
+    if (state && saved) {
+      const previous = await readFile(saved, "utf8").catch(() => void 0);
+      if (previous === void 0 ? !state.dirty : previous === state.digest) {
+        await save(saved, state.digest);
+        return;
+      }
+    }
     for (const name of check.scripts) {
       const failure = await runScript(check.dir, name, ctx.env, 7e3);
       if (failure) failures.push(`npm run ${name} (${failure})`);
     }
+    const after = root && await checkoutState(root, ctx.env);
+    if (after && saved) await save(saved, after.digest);
   } finally {
     const message = failures.length ? `Edu quality checks: ${failures.join(", ")}. See the project's script output by running the command directly.` : void 0;
     if (host === "agy") {
@@ -321,4 +368,4 @@ export {
   formatTypecheck,
   guardDelete
 };
-//# sourceMappingURL=quality-hooks-I2Q4YCJ5.js.map
+//# sourceMappingURL=quality-hooks-FAGFM2YS.js.map

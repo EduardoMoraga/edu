@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnCli } from '../platform/index.js';
 import { killTree, trackChild } from '../platform/process-tree.js';
+import { git } from '../vault/git.js';
 import type { CliContext } from './context.js';
 import { blocksDestructiveDelete } from './quality-delete.js';
 import type { QualityHost } from '../platform/quality-profile.js';
@@ -116,6 +119,49 @@ async function runScript(dir: string, name: string, env: NodeJS.ProcessEnv, time
   }).finally(untrack);
 }
 
+/**
+ * A digest of the checkout as the scripts would see it: HEAD plus each uncommitted path with its size and mtime.
+ * Undefined when Git cannot answer, so the caller runs the scripts as if nothing were known.
+ */
+async function checkoutState(root: string, env: NodeJS.ProcessEnv): Promise<{ digest: string; dirty: boolean } | undefined> {
+  // Stay inside this checkout, and never take the index lock a person's own Git command may need.
+  const gitEnv = { ...env, GIT_CEILING_DIRECTORIES: dirname(root) };
+  const options = { timeoutMs: 2_000 };
+  const [head, status] = await Promise.all([
+    git(root, ['rev-parse', '-q', '--verify', 'HEAD'], gitEnv, options),
+    git(root, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], gitEnv, options),
+  ]);
+  if (status.code !== 0) return undefined;
+  const entries: Promise<string>[] = [];
+  const fields = status.out.split('\0');
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index]!;
+    if (field.length < 4) continue;
+    const code = field.slice(0, 2);
+    if (/[RC]/.test(code)) index++; // The rename or copy source follows as its own field.
+    const path = field.slice(3);
+    entries.push(stat(join(root, path)).then(s => `${s.size}:${s.mtimeMs}`, () => '-').then(seen => `${code} ${path} ${seen}`));
+  }
+  const lines = (await Promise.all(entries)).sort();
+  const digest = createHash('sha256').update([head.out.trim(), ...lines].join('\n')).digest('hex');
+  return { digest, dirty: lines.length > 0 };
+}
+
+/**
+ * Where a session's last checked checkout state lives: outside the checkout, one small file per checkout and
+ * session, in a per-user folder because Linux shares /tmp. A planted file can only make the scripts run.
+ */
+function statePath(root: string, input: HookInput): string {
+  const session = typeof input.session_id === 'string' ? input.session_id : typeof input.conversationId === 'string' ? input.conversationId : '';
+  const file = `${createHash('sha256').update(`${root}\0${session}`).digest('hex').slice(0, 32)}.txt`;
+  return join(tmpdir(), `edu-quality-${process.getuid?.() ?? 'user'}`, file);
+}
+
+/** Best effort: a state that cannot be saved only means the next stop runs the scripts again. */
+async function save(path: string, digest: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, digest)).catch(() => undefined);
+}
+
 export async function formatTypecheck(ctx: CliContext, fallback: string, host: QualityHost): Promise<void> {
   const failures: string[] = [];
   try {
@@ -125,10 +171,25 @@ export async function formatTypecheck(ctx: CliContext, fallback: string, host: Q
     const cwd = workspace(input, fallback, host);
     const check = cwd && await packageChecks(cwd);
     if (!check) return;
+    // Like ECC's Stop batch, check only what changed: skip a turn that left the checkout as last checked,
+    // or as committed on a session's first stop. Outside Git, run every time.
+    const root = repositoryRoot(check.dir);
+    const state = root && await checkoutState(root, ctx.env);
+    const saved = root && statePath(root, input);
+    if (state && saved) {
+      const previous = await readFile(saved, 'utf8').catch(() => undefined);
+      if (previous === undefined ? !state.dirty : previous === state.digest) {
+        await save(saved, state.digest);
+        return;
+      }
+    }
     for (const name of check.scripts) {
       const failure = await runScript(check.dir, name, ctx.env, 7_000);
       if (failure) failures.push(`npm run ${name} (${failure})`);
     }
+    // Record the state after the scripts, so a formatter's own edits do not count as a change next time.
+    const after = root && await checkoutState(root, ctx.env);
+    if (after && saved) await save(saved, after.digest);
   } finally {
     const message = failures.length ? `Edu quality checks: ${failures.join(', ')}. See the project's script output by running the command directly.` : undefined;
     if (host === 'agy') {

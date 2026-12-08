@@ -15,7 +15,8 @@ import {
   trackedConflictCopies,
   withoutCounters,
   writeSyncState
-} from "./chunk-XOJYSZU3.js";
+} from "./chunk-GT3XK2FR.js";
+import "./chunk-WWXBONEQ.js";
 import "./chunk-UPSPAYW3.js";
 import "./chunk-D4XEW6AN.js";
 import "./chunk-IHVZAXKJ.js";
@@ -42,4 +43,4 @@ export {
   withoutCounters,
   writeSyncState
 };
-//# sourceMappingURL=sync-4IXEGAEA.js.map
+//# sourceMappingURL=sync-2W6IVYV3.js.map

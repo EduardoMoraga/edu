@@ -1,9 +1,12 @@
+import { execFile } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { guardDelete } from './quality-hooks.js';
 import { captureContext, runCli } from '../test-support/cli.js';
 
+const exec = promisify(execFile);
 const roots: string[] = [];
 async function project(useNpm = false) {
   // captureContext defaults to an empty PATH. On Windows, spreading process.env
@@ -106,6 +109,33 @@ describe('quality hook commands', () => {
     expect(c.stdout.map(line => JSON.parse(line))).toEqual([{ systemMessage: expect.stringContaining('npm run typecheck (exit 1)') }]);
     expect(c.exitCode).toBe(0);
   }, 15_000);
+
+  it('reruns the scripts in a Git checkout only after its files change', async () => {
+    const c = await project(true);
+    const repo = c.dirs.cwd;
+    await writeFile(join(repo, 'package.json'), JSON.stringify({ scripts: { typecheck: 'node typecheck.cjs' } }));
+    await writeFile(join(repo, 'typecheck.cjs'), "require('node:fs').appendFileSync('runs.log', 'x')");
+    for (const args of [['init', '-q'], ['add', '.'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'base']]) {
+      await exec('git', args, { cwd: repo });
+    }
+    const runs = () => readFile(join(repo, 'runs.log'), 'utf8').catch(() => '');
+    const stop = async () => {
+      c.ctx.readStdin = async () => JSON.stringify({ cwd: repo, session_id: 'session-1' });
+      await runCli(c, ['hook', 'format-typecheck', '--host', 'claude']);
+    };
+
+    await stop();
+    expect(await runs()).toBe(''); // A clean checkout has nothing new to check.
+    await writeFile(join(repo, 'feature.ts'), 'export {};\n');
+    await stop();
+    expect(await runs()).toBe('x');
+    await stop();
+    expect(await runs()).toBe('x'); // A turn that changed nothing skips the scripts.
+    await writeFile(join(repo, 'feature.ts'), 'export const value = 1;\n');
+    await stop();
+    expect(await runs()).toBe('xx');
+    expect(c.exitCode).toBe(0);
+  }, 20_000);
 
   it('times out a long-running npm script and returns normally', async () => {
     const c = await project(true);
