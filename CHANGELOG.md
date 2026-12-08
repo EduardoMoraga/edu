@@ -31,7 +31,7 @@ More capable, lighter and faster: three skills and an opt-in quality profile ada
 
 ### Changed
 
-- **Lighter package.** The npm tarball is about 5% smaller compressed and 12% smaller unpacked:
+- **Lighter package.** The npm tarball is about 5% smaller compressed and 11% smaller unpacked:
   build-only template sources no longer ship, and repeated skill prose was removed.
 - **Leaner session start.** The injected core is about 7% smaller, and CLI subcommands load lazily,
   so hooks and quick commands start fewer modules.
