@@ -59,6 +59,14 @@ describe('buildPlugins', () => {
     // agy: plugin-root hooks.json with a named hook, an always-on rule, agents with name/description.
     const agyHooks = JSON.parse(await readFile(join(root, 'plugins/agy/hooks.json'), 'utf8'));
     expect(agyHooks.edu.SessionStart).toEqual([{ type: 'command', command: 'edu hook agy-session-start', timeout: 30 }]);
+    for (const hooks of [claudeHooks.hooks, codexHooks.hooks, agyHooks.edu]) {
+      expect(hooks.PreToolUse).toBeUndefined();
+      expect(hooks.Stop).toBeUndefined();
+    }
+    for (const [plugin, key] of [['claude-code', 'hooks'], ['codex', 'hooks'], ['agy', 'edu-quality']]) {
+      const optIn = JSON.parse(await readFile(join(root, 'plugins', plugin!, 'quality-hooks.opt-in.json'), 'utf8'));
+      expect(Object.keys(optIn[key!]).sort()).toEqual(['PreToolUse', 'Stop']);
+    }
     expect(await readFile(join(root, 'plugins/agy/rules/edu.md'), 'utf8')).toMatch(/^---\ntrigger: always_on\n---\n/);
     expect(await readFile(join(root, 'plugins/agy/agents/lead.md'), 'utf8')).toMatch(/^---\nname: lead\ndescription: /);
   });

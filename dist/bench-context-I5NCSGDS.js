@@ -13,7 +13,8 @@ import "./chunk-PQMF6DY2.js";
 import {
   sessionStart,
   workspaceBrief
-} from "./chunk-ZDC3BPQI.js";
+} from "./chunk-VXI36OMH.js";
+import "./chunk-G73JSHMH.js";
 import "./chunk-IK4YS5DS.js";
 import "./chunk-BMG2C2EJ.js";
 import "./chunk-NVF65BIM.js";
@@ -150,4 +151,4 @@ export {
   mcpToolCost,
   runContextBench
 };
-//# sourceMappingURL=bench-context-NMBJU5IN.js.map
+//# sourceMappingURL=bench-context-I5NCSGDS.js.map

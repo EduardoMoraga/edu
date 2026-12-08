@@ -1,0 +1,23 @@
+{
+  "edu-quality": {
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "edu hook guard-delete --host agy",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "edu hook format-typecheck --host agy",
+        "timeout": 20
+      }
+    ]
+  }
+}

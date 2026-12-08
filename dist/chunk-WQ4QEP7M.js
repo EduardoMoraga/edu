@@ -23,9 +23,11 @@ import {
   safeHook,
   sessionEnd,
   sessionStart,
-  statuslineText,
   workspaceBrief
-} from "./chunk-ZDC3BPQI.js";
+} from "./chunk-VXI36OMH.js";
+import {
+  statuslineText
+} from "./chunk-G73JSHMH.js";
 import {
   detectTheme,
   formatTokens,
@@ -194,7 +196,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-NMBJU5IN.js");
+      const { runContextBench } = await import("./bench-context-I5NCSGDS.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -1843,6 +1845,24 @@ function registerEvaluation(program, ctx) {
 }
 
 // src/cli/commands/integrations.ts
+import { Argument, Option } from "commander";
+
+// src/platform/quality-profile.ts
+var QUALITY_HOSTS = ["claude", "codex", "agy"];
+function qualityProfile(host) {
+  const guard = { type: "command", command: `edu hook guard-delete --host ${host}`, timeout: 3 };
+  const stop = { type: "command", command: `edu hook format-typecheck --host ${host}`, timeout: 20 };
+  if (host === "agy") return { "edu-quality": {
+    PreToolUse: [{ matcher: "^run_command$", hooks: [guard] }],
+    Stop: [stop]
+  } };
+  return { hooks: {
+    PreToolUse: [{ matcher: host === "codex" ? "^Bash$" : "^(Bash|PowerShell)$", hooks: [guard] }],
+    Stop: [{ hooks: [stop] }]
+  } };
+}
+
+// src/cli/commands/integrations.ts
 function registerIntegrations(program, ctx) {
   program.command("brief").description("print the session brief (same as the session-start hook and the edu_brief MCP tool); with a query, add the notes that match it").argument("[query...]", "optional goal to recall notes for").option("--budget <tokens>", "size of the brief in tokens (default: EDU_BRIEF_TOKENS, then brief.budgetTokens in config.json, then 2400)").option("--json", "machine-readable output").action(
     action(ctx, async ({ g, opts, cmd }) => {
@@ -1877,6 +1897,21 @@ function registerIntegrations(program, ctx) {
     }
   });
   const hook = program.command("hook").description("lifecycle hooks called by coding CLIs (never fail the host)");
+  hook.command("quality-profile").description("print the opt-in quality hooks config for a host").addArgument(new Argument("<host>").choices([...QUALITY_HOSTS])).action((host) => printJson(ctx, qualityProfile(host)));
+  hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
+    const g = resolveGlobals(ctx, cmd.optsWithGlobals());
+    await safeHook(ctx, "guard-delete", async () => {
+      const { guardDelete } = await import("./quality-hooks-Y6VYJILP.js");
+      await guardDelete(ctx, g.cwd, opts.host);
+    });
+  });
+  hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
+    const g = resolveGlobals(ctx, cmd.optsWithGlobals());
+    await safeHook(ctx, "format-typecheck", async () => {
+      const { formatTypecheck } = await import("./quality-hooks-Y6VYJILP.js");
+      await formatTypecheck(ctx, g.cwd, opts.host);
+    });
+  });
   hook.command("session-start").description("print the session brief (Claude / Codex SessionStart additional context)").option("--host <host>", "host that runs the hook, for session attribution (claude, codex, pi)").action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "session-start", () => sessionStart(ctx, g.cwd, { host: opts.host }));
@@ -2073,7 +2108,7 @@ function registerWatch(program, ctx) {
         }))
       };
       const id = jobId?.trim() || void 0;
-      const { watchInTui, watchPlain } = await import("./watch-RGKEKXH7.js");
+      const { watchInTui, watchPlain } = await import("./watch-RB3AL4OE.js");
       if (!ctx.isTTY) return watchPlain(ctx, { source, jobId: id, lang: g.lang });
       const { cliDispatch, selfRunner } = await import("./commands-E5C24KSB.js");
       const explicitLang = cmd.optsWithGlobals().lang !== void 0;
@@ -2114,7 +2149,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-WROCEKUZ.js");
+  const { runHome } = await import("./live-KQWNJYB2.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -2160,7 +2195,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-WROCEKUZ.js");
+        const { runInTui } = await import("./live-KQWNJYB2.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -2181,7 +2216,7 @@ function registerLive(program, ctx) {
       const run = await loadRun(opts.replay);
       for (const issue of run.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run.events);
-      const { playInTui } = await import("./live-WROCEKUZ.js");
+      const { playInTui } = await import("./live-KQWNJYB2.js");
       await playInTui(timedEvents(run.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2196,7 +2231,7 @@ function registerLive(program, ctx) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-WROCEKUZ.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-KQWNJYB2.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2580,4 +2615,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-MMMBBO66.js.map
+//# sourceMappingURL=chunk-WQ4QEP7M.js.map

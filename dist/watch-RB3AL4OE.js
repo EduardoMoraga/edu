@@ -36,7 +36,7 @@ import "./chunk-U76EFX5G.js";
 
 // src/cli/run/watch.ts
 async function watchInTui(setup) {
-  const [{ renderTui }, { watchCrew }] = await Promise.all([import("./tui-44CHIDXZ.js"), import("./crew-5U6BYNNZ.js")]);
+  const [{ renderTui }, { watchCrew }] = await Promise.all([import("./tui-2INCWMWH.js"), import("./crew-5U6BYNNZ.js")]);
   const abort = new AbortController();
   const app = renderTui({
     events: watchCrew(setup.source, { jobId: setup.jobId, pollMs: setup.pollMs, signal: abort.signal }),
@@ -76,4 +76,4 @@ export {
   watchInTui,
   watchPlain
 };
-//# sourceMappingURL=watch-RGKEKXH7.js.map
+//# sourceMappingURL=watch-RB3AL4OE.js.map

@@ -151,7 +151,7 @@ function createHomeSession(deps) {
 
 // src/cli/run/live.ts
 async function runInTui(ctx, opts) {
-  const { renderTui } = await import("./tui-44CHIDXZ.js");
+  const { renderTui } = await import("./tui-2INCWMWH.js");
   const channel = createChannel();
   const bridge = new ApprovalBridge();
   const abort = new AbortController();
@@ -192,7 +192,7 @@ async function runInTui(ctx, opts) {
   return result;
 }
 async function runHome(ctx, opts) {
-  const { renderTui } = await import("./tui-44CHIDXZ.js");
+  const { renderTui } = await import("./tui-2INCWMWH.js");
   const { respond } = await import("./respond-FJOXZCT7.js");
   const { createEngine } = await import("./engine-V3OXRGYL.js");
   const channel = createChannel();
@@ -274,7 +274,7 @@ async function runHome(ctx, opts) {
   channel.close();
 }
 async function playInTui(events, name, lang = "en") {
-  const { renderTui } = await import("./tui-44CHIDXZ.js");
+  const { renderTui } = await import("./tui-2INCWMWH.js");
   const app = renderTui({ events, name, lang });
   await app.waitUntilExit();
 }
@@ -283,4 +283,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-WROCEKUZ.js.map
+//# sourceMappingURL=live-KQWNJYB2.js.map
