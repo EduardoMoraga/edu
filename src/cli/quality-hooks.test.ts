@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { guardDelete } from './quality-hooks.js';
 import { captureContext, runCli } from '../test-support/cli.js';
 
 const roots: string[] = [];
@@ -21,7 +22,7 @@ describe('quality hook commands', () => {
     const config = JSON.parse(c.stdout[0]!);
     const events = host === 'agy' ? config['edu-quality'] : config.hooks;
     expect(Object.keys(events).sort()).toEqual(['PreToolUse', 'Stop']);
-    expect(events.PreToolUse[0].hooks[0].command).toBe(`edu hook guard-delete --host ${host}`);
+    expect(events.PreToolUse[0].hooks[0]).toMatchObject({ command: `edu hook guard-delete --host ${host}`, timeout: 10 });
     const stop = host === 'agy' ? events.Stop[0] : events.Stop[0].hooks[0];
     expect(stop.command).toBe(`edu hook format-typecheck --host ${host}`);
   });
@@ -49,12 +50,42 @@ describe('quality hook commands', () => {
     expect(c.exitCode).toBe(0);
   });
 
+  it('delegates an unclassified Antigravity shell call to host policy', async () => {
+    const c = await project();
+    c.ctx.readStdin = async () => JSON.stringify({
+      cwd: c.dirs.cwd, toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf "$DIR"' } },
+    });
+    await runCli(c, ['hook', 'guard-delete', '--host', 'agy']);
+    expect(c.stdout.map(line => JSON.parse(line))).toEqual([{ decision: 'allow' }]);
+  });
+
+  it('uses Windows USERPROFILE even with a different Git Bash HOME', async () => {
+    const c = await project();
+    c.ctx.home = '/c/Users/GitBash';
+    c.ctx.env.USERPROFILE = String.raw`C:\Users\Alice`;
+    c.ctx.readStdin = async () => JSON.stringify({ tool_input: {
+      command: String.raw`Remove-Item -Recurse -Force "C:\Users\Alice"`,
+    } });
+    await guardDelete(c.ctx, c.dirs.cwd, 'claude', 'win32');
+    expect(JSON.parse(c.stdout[0]!)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+  });
+
+  it.each(['USER_CANCELED', 'ERROR'])('skips npm scripts after Antigravity %s', async terminationReason => {
+    const c = await project(true);
+    await writeFile(join(c.dirs.cwd, 'package.json'), JSON.stringify({ scripts: { 'format:check': 'node missing.cjs' } }));
+    c.ctx.readStdin = async () => JSON.stringify({ cwd: c.dirs.cwd, terminationReason });
+    await runCli(c, ['hook', 'format-typecheck', '--host', 'agy']);
+    expect(c.stdout.map(line => JSON.parse(line))).toEqual([{ decision: 'stop' }]);
+    expect(c.stderr).toEqual([]);
+  });
+
   it('runs declared npm scripts in order and reports failure without blocking', async () => {
     const c = await project(true);
     await mkdir(join(c.dirs.cwd, '.git'));
     await mkdir(join(c.dirs.cwd, 'src'));
     await writeFile(join(c.dirs.cwd, 'package.json'), JSON.stringify({ scripts: {
-      format: 'node format.cjs',
+      'format:check': 'node format.cjs',
+      format: 'node mutating-formatter.cjs',
       fmt: 'node missing.cjs',
       typecheck: 'node typecheck.cjs',
     } }));

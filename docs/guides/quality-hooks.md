@@ -18,14 +18,14 @@ Enable Edu's two quality hooks per trusted project. The standard Edu plugins lea
 ## What runs
 
 - **Stop.** Edu runs up to two npm scripts from the nearest applicable `package.json` in the
-  checkout. It picks the first available formatter from `format`, `fmt`, `format:check` and
+  checkout. It picks the first available formatter from `format:check`, `format`, `fmt` and
   the first type check from `typecheck`, `type-check`, `type:check`, `check:types`.
   It allows seven seconds per script, reports failures without holding the session open, and skips
-  projects without matching scripts. In Antigravity, failures go to the hook's stderr. Project
-  scripts can edit files, so enable this only where you
-  trust the checkout and want its formatter run automatically.
+  projects without matching scripts. In Antigravity, it also skips canceled or errored runs and
+  sends script failures to the hook's stderr. When a project provides only a formatter that edits
+  files, enable the profile only if you want those edits to run automatically in that checkout.
 - **Before a shell tool call.** Edu blocks recognizable recursive deletes of a filesystem root,
-  your home directory, a Git checkout root or its Git metadata. It covers common
+  your home directory, a Git checkout root, their parent directories, or Git metadata. It covers common
   `rm -rf`, PowerShell `Remove-Item -Recurse -Force`, and cmd `del /s /q` forms.
   Scoped cleanup such as `rm -rf ./dist` is allowed. The guard only recognizes direct commands
   and common literal paths. Keep host permissions for scripts, dynamic shell expressions and other

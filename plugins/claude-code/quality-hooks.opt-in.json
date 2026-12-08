@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "edu hook guard-delete --host claude",
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }

@@ -48,7 +48,7 @@ SOFTWARE.
     ECC's `skills/tdd-workflow` and `skills/security-review`.
   - `templates/skills/edu-security-scan/SKILL.md`, from ECC's `skills/security-scan`.
   - The opt-in quality hooks (`src/cli/quality-hooks.ts`, `src/cli/quality-delete.ts`), inspired by
-    ECC's `stop:format-typecheck` and `pre:edit-write:gateguard-fact-force` hooks.
+    ECC's `stop:format-typecheck` and `pre:powershell:gateguard-fact-force` hooks.
   - All of the above are generated into `plugins/*/`.
 
 ```

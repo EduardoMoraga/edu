@@ -47,6 +47,7 @@ function resolveTarget(word, scope) {
   if (!scope.windows) expanded = expanded.replace(/\\([ \t;&|])/g, "$1");
   if (scope.windows || !/^['"]/.test(word)) expanded = expanded.replace(/^~(?=$|[/\\])/, () => scope.home);
   if (scope.windows || !word.startsWith("'")) expanded = expanded.replace(HOME_VAR, () => scope.home);
+  if (scope.windows) expanded = expanded.replace(/^\/([a-z])(?=\/|$)\/?/i, "$1:/");
   const resolved = path.resolve(scope.cwd, expanded);
   return scope.windows ? resolved.toLowerCase() : resolved;
 }
@@ -55,46 +56,114 @@ function protectedTarget(word, scope, glob) {
   const target = resolveTarget(word, scope);
   const wildcard = ["*", "*.*", ".*"].includes(path.basename(target)) && (scope.windows || !/['"]\s*$/.test(word));
   const directory = glob && wildcard ? path.dirname(target) : target;
-  return directory === path.parse(directory).root || directory === resolveTarget(scope.home, scope) || scope.repo !== void 0 && directory === resolveTarget(scope.repo, scope) || directory.split(path.sep).includes(".git");
+  if (directory === path.parse(directory).root || directory.split(path.sep).includes(".git")) return true;
+  return [scope.home, scope.repo].some((protectedPath) => {
+    if (!protectedPath) return false;
+    const relative = path.relative(directory, resolveTarget(protectedPath, scope));
+    if (relative === "") return true;
+    const first = relative.split(path.sep)[0];
+    if (first === ".." || path.isAbsolute(relative)) return false;
+    if (!glob || !wildcard) return true;
+    const pattern = path.basename(target);
+    if (pattern === ".*") return first.startsWith(".");
+    return scope.windows || !first.startsWith(".") && (pattern === "*" || first.includes("."));
+  });
 }
 function unquote(word) {
   return word.replace(/"([^"]*)"|'([^']*)'/g, (_, double, single) => double ?? single);
 }
-function deleteTargets(exe, args) {
+var PS_VALUE_PARAMS = [
+  "path",
+  "literalpath",
+  "filter",
+  "include",
+  "exclude",
+  "credential",
+  "erroraction",
+  "warningaction",
+  "informationaction",
+  "progressaction",
+  "errorvariable",
+  "warningvariable",
+  "informationvariable",
+  "outvariable",
+  "outbuffer",
+  "pipelinevariable"
+];
+var PS_PARAMS = [...PS_VALUE_PARAMS, "recurse", "force", "whatif", "confirm", "debug", "verbose"];
+function powerShellDelete(words) {
+  const targets = [];
+  let recurse = false;
+  let force = false;
+  let literal = false;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    const flag = /^-([a-z]+)(?::(.*))?$/is.exec(word);
+    if (!flag) {
+      if (!word.startsWith("-")) targets.push(word);
+      continue;
+    }
+    const prefix = flag[1].toLowerCase();
+    const matches = PS_PARAMS.includes(prefix) ? [prefix] : PS_PARAMS.filter((name2) => name2.startsWith(prefix));
+    const [name] = matches;
+    if (matches.length !== 1 || name === void 0) continue;
+    const enabled = flag[2] === void 0 || /^\$true$/i.test(flag[2]);
+    if (name === "whatif" && enabled) return void 0;
+    if (name === "recurse") recurse = enabled;
+    if (name === "force") force = enabled;
+    if (!PS_VALUE_PARAMS.includes(name)) continue;
+    const value = flag[2] || words[index + 1];
+    if (!flag[2] && value && !value.startsWith("-")) index++;
+    if ((name === "path" || name === "literalpath") && value && !value.startsWith("-")) {
+      targets.push(value);
+      literal ||= name === "literalpath";
+    }
+  }
+  if (!recurse || !force) return void 0;
+  return {
+    targets: targets.flatMap((arg) => arg.match(/(?:"[^"]*"|'[^']*'|[^,'"])+/g) ?? []),
+    glob: !literal
+  };
+}
+function deleteTargets(exe, words) {
+  const args = words.map(unquote);
   const end = exe === "rm" ? args.indexOf("--") : -1;
   const options = end < 0 ? args : args.slice(0, end);
   if (options.some((arg) => /^(?:--help|--version|-\?|\/\?|-whatif(?::\$true)?)$/i.test(arg))) return void 0;
-  if (REMOVE_ITEM.has(exe) && args.some((arg) => /^-recurse(?::\$true)?$/i.test(arg)) && args.some((arg) => /^-force(?::\$true)?$/i.test(arg))) {
-    const targets2 = args.filter((arg) => !arg.startsWith("-")).flatMap((arg) => arg.match(/(?:"[^"]*"|'[^']*'|[^,'"])+/g) ?? []);
-    return { targets: targets2, glob: !args.some((arg) => /^-literalpath$/i.test(arg)) };
-  }
-  const cmdArgs = args.flatMap((arg) => /^\/(?:[sqf])+$/i.test(arg) ? [...arg.slice(1).toLowerCase()].map((flag) => `/${flag}`) : [arg]);
-  if (["del", "erase", "rd", "rmdir"].includes(exe) && cmdArgs.includes("/s") && cmdArgs.includes("/q")) {
-    return { targets: cmdArgs.filter((arg) => !/^\/[a-z]$/i.test(arg)), glob: exe === "del" || exe === "erase" };
+  const powerShell = REMOVE_ITEM.has(exe) && powerShellDelete(words);
+  if (powerShell) return powerShell;
+  if (["del", "erase", "rd", "rmdir"].includes(exe)) {
+    const switches = args.map((arg) => /^(?:(?:\/[a-z])+|\/[sqf]+)$/i.test(arg) ? arg.toLowerCase().replaceAll("/", "") : "");
+    const flags = switches.join("");
+    if (flags.includes("s") && flags.includes("q")) {
+      return { targets: words.filter((_, index) => !switches[index]), glob: exe === "del" || exe === "erase" };
+    }
   }
   if (exe !== "rm") return void 0;
   const recursive = options.some((option) => option === "--recursive" || /^-[^-]*[rR]/.test(option));
   const forced = options.some((option) => option === "--force" || /^-[^-]*f/.test(option));
   if (!recursive || !forced) return void 0;
-  const targets = args.filter((arg, index) => index !== end && (!arg.startsWith("-") || end >= 0 && index > end));
+  const targets = words.filter((_, index) => index !== end && (!args[index].startsWith("-") || end >= 0 && index > end));
   return { targets, glob: true };
 }
 function blocksDestructiveDelete(command, initialScope, depth = 0) {
   if (command.length > 128e3 || depth > 2) return false;
   let scope = initialScope;
   const lexer = initialScope.windows ? /(?<!\S)#[^\r\n]*|[;&|\r\n]+|(?:"[^"]*"|'[^']*'|[^\s"';&|])+/g : /(?<!\S)#[^\r\n]*|<<|[;&|\r\n]+|(?:"[^"]*"|'[^']*'|\\[ \t;&|]|[^\s"';&|<])+|</g;
-  const tokens = command.match(lexer) ?? [];
+  const tokens = [...command.matchAll(lexer), { 0: ";", index: command.length }];
   let segment = [];
-  for (const token of [...tokens, ";"]) {
+  for (const match of tokens) {
+    const token = match[0];
     const heredoc = token === "<<";
     if (token.startsWith("#")) continue;
     if (!heredoc && !/^[;&|\r\n]+$/.test(token)) {
-      segment.push(token);
+      segment.push(match);
       continue;
     }
-    const [prefix, operand] = segment;
+    const [prefix, operand] = segment.map((item) => item[0]);
     const wrapped = prefix && ["sudo", "command"].includes(executable(prefix)) && operand && !operand.startsWith("-");
-    const [head, ...words] = wrapped ? segment.slice(1) : segment;
+    const commandTokens = wrapped ? segment.slice(1) : segment;
+    const [head, ...words] = commandTokens.map((item) => item[0]);
     segment = [];
     if (!head && heredoc) return false;
     if (!head) continue;
@@ -102,11 +171,16 @@ function blocksDestructiveDelete(command, initialScope, depth = 0) {
     const args = words.map(unquote);
     const unixShell = ["sh", "bash", "zsh"].includes(exe);
     if (unixShell || ["cmd", "pwsh", "powershell"].includes(exe)) {
-      const wrapper = exe === "cmd" ? /^\/[ck]$/i : /^(?:-command|-[il]*c)$/i;
+      const wrapper = exe === "cmd" ? /^\/[ck]$/i : unixShell ? /^-[a-z]*c$/i : /^(?:-command|-c)$/i;
       const index = args.findIndex((arg) => wrapper.test(arg));
       const rest = words.slice(index + 1);
-      if (index >= 0 && rest.length) {
-        const nested = unixShell || rest.length === 1 ? unquote(rest[0]) : rest.join(" ");
+      const passesScriptArgs = unixShell && args.slice(0, index).some((arg) => !arg.startsWith("-") || arg === "--");
+      if (index >= 0 && rest.length && !passesScriptArgs) {
+        let nested = unixShell || rest.length === 1 ? unquote(rest[0]) : rest.join(" ");
+        if (exe === "cmd") {
+          const raw = command.slice(commandTokens[index + 2].index, match.index).trim();
+          nested = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+        }
         if (blocksDestructiveDelete(nested, scope, depth + 1)) return true;
       }
     }
@@ -146,7 +220,7 @@ function repositoryRoot(cwd) {
     if (dirname(dir) === dir) return void 0;
   }
 }
-async function guardDelete(ctx, fallback, host) {
+async function guardDelete(ctx, fallback, host, platform = process.platform) {
   let blocked = false;
   try {
     const input = await readInput(ctx);
@@ -159,7 +233,9 @@ async function guardDelete(ctx, fallback, host) {
     const cwd = absolute(workdir) ?? (base && typeof workdir === "string" ? resolve(base, workdir) : base);
     if (!cwd) return;
     const repo = repositoryRoot(cwd) ?? (base && repositoryRoot(base));
-    blocked = blocksDestructiveDelete(command, { cwd, home: ctx.home, repo, windows: process.platform === "win32" });
+    const windows = platform === "win32";
+    const home = windows ? ctx.env.USERPROFILE || ctx.home : ctx.home;
+    blocked = blocksDestructiveDelete(command, { cwd, home, repo, windows });
     if (blocked && host !== "agy") ctx.out(JSON.stringify({ hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
@@ -169,8 +245,8 @@ async function guardDelete(ctx, fallback, host) {
     if (host === "agy") ctx.out(JSON.stringify(blocked ? { decision: "deny", reason: DENY_REASON } : { decision: "allow" }));
   }
 }
-var DENY_REASON = "Edu blocked a recursive delete targeting a filesystem root, home, repository root, or .git.";
-var QUICK_SCRIPTS = [["format", "fmt", "format:check"], ["typecheck", "type-check", "type:check", "check:types"]];
+var DENY_REASON = "Edu blocked a recursive delete targeting a filesystem root, home, repository root, their ancestors, or .git.";
+var QUICK_SCRIPTS = [["format:check", "format", "fmt"], ["typecheck", "type-check", "type:check", "check:types"]];
 async function packageChecks(cwd) {
   const root = repositoryRoot(cwd) ?? cwd;
   for (let dir = cwd; ; dir = dirname(dir)) {
@@ -223,6 +299,7 @@ async function formatTypecheck(ctx, fallback, host) {
   try {
     const input = await readInput(ctx);
     if (input.stop_hook_active === true || input.continuationActive === true) return;
+    if (host === "agy" && (input.terminationReason === "USER_CANCELED" || input.terminationReason === "ERROR")) return;
     const cwd = workspace(input, fallback, host);
     const check = cwd && await packageChecks(cwd);
     if (!check) return;
@@ -244,4 +321,4 @@ export {
   formatTypecheck,
   guardDelete
 };
-//# sourceMappingURL=quality-hooks-Y6VYJILP.js.map
+//# sourceMappingURL=quality-hooks-OATEZOEC.js.map

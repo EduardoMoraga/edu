@@ -1850,7 +1850,7 @@ import { Argument, Option } from "commander";
 // src/platform/quality-profile.ts
 var QUALITY_HOSTS = ["claude", "codex", "agy"];
 function qualityProfile(host) {
-  const guard = { type: "command", command: `edu hook guard-delete --host ${host}`, timeout: 3 };
+  const guard = { type: "command", command: `edu hook guard-delete --host ${host}`, timeout: 10 };
   const stop = { type: "command", command: `edu hook format-typecheck --host ${host}`, timeout: 20 };
   if (host === "agy") return { "edu-quality": {
     PreToolUse: [{ matcher: "^run_command$", hooks: [guard] }],
@@ -1901,14 +1901,14 @@ function registerIntegrations(program, ctx) {
   hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "guard-delete", async () => {
-      const { guardDelete } = await import("./quality-hooks-Y6VYJILP.js");
+      const { guardDelete } = await import("./quality-hooks-OATEZOEC.js");
       await guardDelete(ctx, g.cwd, opts.host);
     });
   });
   hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "format-typecheck", async () => {
-      const { formatTypecheck } = await import("./quality-hooks-Y6VYJILP.js");
+      const { formatTypecheck } = await import("./quality-hooks-OATEZOEC.js");
       await formatTypecheck(ctx, g.cwd, opts.host);
     });
   });
@@ -2615,4 +2615,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-WQ4QEP7M.js.map
+//# sourceMappingURL=chunk-WMGMBFBF.js.map

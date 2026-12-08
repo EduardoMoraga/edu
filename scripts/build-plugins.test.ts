@@ -26,6 +26,13 @@ afterEach(async () => {
 });
 
 describe('buildPlugins', () => {
+
+  it('credits the ECC PowerShell guard in the source and shipped notices', async () => {
+    const source = await readFile(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+    const shipped = await readFile(new URL('../plugins/claude-code/THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+    expect(source).toContain('pre:powershell:gateguard-fact-force');
+    expect(shipped.replaceAll('\r\n', '\n')).toBe(source.replaceAll('\r\n', '\n'));
+  });
   it('generates versioned manifests and CLI-specific MCP, hook, command, and prompt formats', async () => {
     const root = await fixture();
     await buildPlugins(root);

@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "edu hook guard-delete --host codex",
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }

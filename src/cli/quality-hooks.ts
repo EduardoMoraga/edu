@@ -37,7 +37,7 @@ function repositoryRoot(cwd: string): string | undefined {
   }
 }
 
-export async function guardDelete(ctx: CliContext, fallback: string, host: QualityHost): Promise<void> {
+export async function guardDelete(ctx: CliContext, fallback: string, host: QualityHost, platform = process.platform): Promise<void> {
   let blocked = false;
   try {
     const input = await readInput(ctx);
@@ -50,19 +50,22 @@ export async function guardDelete(ctx: CliContext, fallback: string, host: Quali
     const cwd = absolute(workdir) ?? (base && typeof workdir === 'string' ? resolve(base, workdir) : base);
     if (!cwd) return;
     const repo = repositoryRoot(cwd) ?? (base && repositoryRoot(base));
-    blocked = blocksDestructiveDelete(command, { cwd, home: ctx.home, repo, windows: process.platform === 'win32' });
+    const windows = platform === 'win32';
+    const home = windows ? ctx.env.USERPROFILE || ctx.home : ctx.home;
+    blocked = blocksDestructiveDelete(command, { cwd, home, repo, windows });
     if (blocked && host !== 'agy') ctx.out(JSON.stringify({ hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason: DENY_REASON,
     } }));
   } finally {
+    // Antigravity's allow delegates to host policy. Its auto_approve decision bypasses prompts.
     if (host === 'agy') ctx.out(JSON.stringify(blocked ? { decision: 'deny', reason: DENY_REASON } : { decision: 'allow' }));
   }
 }
 
-const DENY_REASON = 'Edu blocked a recursive delete targeting a filesystem root, home, repository root, or .git.';
-const QUICK_SCRIPTS = [['format', 'fmt', 'format:check'], ['typecheck', 'type-check', 'type:check', 'check:types']] as const;
+const DENY_REASON = 'Edu blocked a recursive delete targeting a filesystem root, home, repository root, their ancestors, or .git.';
+const QUICK_SCRIPTS = [['format:check', 'format', 'fmt'], ['typecheck', 'type-check', 'type:check', 'check:types']] as const;
 
 async function packageChecks(cwd: string): Promise<{ dir: string; scripts: string[] } | undefined> {
   const root = repositoryRoot(cwd) ?? cwd;
@@ -118,6 +121,7 @@ export async function formatTypecheck(ctx: CliContext, fallback: string, host: Q
   try {
     const input = await readInput(ctx);
     if (input.stop_hook_active === true || input.continuationActive === true) return;
+    if (host === 'agy' && (input.terminationReason === 'USER_CANCELED' || input.terminationReason === 'ERROR')) return;
     const cwd = workspace(input, fallback, host);
     const check = cwd && await packageChecks(cwd);
     if (!check) return;
