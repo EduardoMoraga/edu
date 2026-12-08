@@ -38,13 +38,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Everything Claude Code (ECC)
+## ECC (Everything Claude Code)
 
-- Project: Everything Claude Code (ECC), agent configuration skills and security-scan guidance
+- Project: ECC (Everything Claude Code)
 - Source: https://github.com/affaan-m/ECC
-- Used in: `templates/skills/edu-security-scan/SKILL.md` (condensed and adapted from ECC's
-  `skills/security-scan/SKILL.md` for Edu's multi-host agent configurations, generated into
-  `plugins/*/skills/`).
+- Revision used: `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`
+- Used in (condensed and adapted, not vendored):
+  - `templates/skills/edu-tdd/SKILL.md` and `templates/skills/edu-security-review/SKILL.md`, from
+    ECC's `skills/tdd-workflow` and `skills/security-review`.
+  - `templates/skills/edu-security-scan/SKILL.md`, from ECC's `skills/security-scan`.
+  - The opt-in quality hooks (`src/cli/quality-hooks.ts`, `src/cli/quality-delete.ts`), inspired by
+    ECC's `stop:format-typecheck` and `pre:edit-write:gateguard-fact-force` hooks.
+  - All of the above are generated into `plugins/*/`.
 
 ```
 MIT License
