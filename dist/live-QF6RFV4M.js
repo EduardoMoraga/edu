@@ -1,9 +1,9 @@
 import {
-  executeRun
-} from "./chunk-KPS63EDM.js";
-import {
   createCommandHandler
 } from "./chunk-EIO6TRXK.js";
+import {
+  executeRun
+} from "./chunk-KPS63EDM.js";
 import {
   t,
   uiLang
@@ -142,7 +142,7 @@ function createHomeSession(deps) {
 
 // src/cli/run/live.ts
 async function runInTui(ctx, opts) {
-  const { renderTui } = await import("./tui-3JKNCLDN.js");
+  const { renderTui } = await import("./tui-5YJ6AUCY.js");
   const channel = createChannel();
   const bridge = new ApprovalBridge();
   const abort = new AbortController();
@@ -183,7 +183,7 @@ async function runInTui(ctx, opts) {
   return result;
 }
 async function runHome(ctx, opts) {
-  const { renderTui } = await import("./tui-3JKNCLDN.js");
+  const { renderTui } = await import("./tui-5YJ6AUCY.js");
   const { respond } = await import("./respond-POQXHMW7.js");
   const { createEngine } = await import("./engine-B3THVKRZ.js");
   const channel = createChannel();
@@ -265,7 +265,7 @@ async function runHome(ctx, opts) {
   channel.close();
 }
 async function playInTui(events, name, lang = "en") {
-  const { renderTui } = await import("./tui-3JKNCLDN.js");
+  const { renderTui } = await import("./tui-5YJ6AUCY.js");
   const app = renderTui({ events, name, lang });
   await app.waitUntilExit();
 }
@@ -274,4 +274,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-7UFXNNZ6.js.map
+//# sourceMappingURL=live-QF6RFV4M.js.map

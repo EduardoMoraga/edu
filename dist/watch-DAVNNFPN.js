@@ -8,11 +8,11 @@ import {
   t
 } from "./chunk-RRYWWZZB.js";
 import "./chunk-QNEUTXM7.js";
+import "./chunk-55CRREQO.js";
+import "./chunk-2XG4GDFC.js";
 import {
   getGlyphs
 } from "./chunk-IK4YS5DS.js";
-import "./chunk-55CRREQO.js";
-import "./chunk-2XG4GDFC.js";
 import "./chunk-3GP7AXNZ.js";
 import "./chunk-IEJTCIPT.js";
 import "./chunk-VSUT5F4U.js";
@@ -27,7 +27,7 @@ import "./chunk-6VFEBPIR.js";
 
 // src/cli/run/watch.ts
 async function watchInTui(setup) {
-  const [{ renderTui }, { watchCrew }] = await Promise.all([import("./tui-3JKNCLDN.js"), import("./crew-5U6BYNNZ.js")]);
+  const [{ renderTui }, { watchCrew }] = await Promise.all([import("./tui-5YJ6AUCY.js"), import("./crew-5U6BYNNZ.js")]);
   const abort = new AbortController();
   const app = renderTui({
     events: watchCrew(setup.source, { jobId: setup.jobId, pollMs: setup.pollMs, signal: abort.signal }),
@@ -67,4 +67,4 @@ export {
   watchInTui,
   watchPlain
 };
-//# sourceMappingURL=watch-MTZHLHTH.js.map
+//# sourceMappingURL=watch-DAVNNFPN.js.map

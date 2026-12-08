@@ -1,5 +1,6 @@
 import { assertContained, readSkillBundle, type SkillBundle } from '../src/skills/bundle.ts';
 import { agyMcpEntry, codexMcpEntry } from '../src/platform/child-env.ts';
+import { qualityProfile } from '../src/platform/quality-profile.ts';
 import { access, readdir, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -107,6 +108,10 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   }
   // agy skips agents without `name` and `description`; its `tools` is a list of agy tool names, so omit it.
   for (const agent of agents) add(`plugins/agy/agents/${agent.name}.md`, agyAgent(agent));
+  // Ship templates separately from the host-discovered hook entrypoints so opt-out costs no invocations.
+  add('plugins/claude-code/quality-hooks.opt-in.json', json(qualityProfile('claude')));
+  add('plugins/codex/quality-hooks.opt-in.json', json(qualityProfile('codex')));
+  add('plugins/agy/quality-hooks.opt-in.json', json(qualityProfile('agy')));
   for (const door of doors) add(`plugins/doors/${door.id}/AGENTS.md`, door.content);
 
   for (const path of ['.claude-plugin', '.agents/plugins', 'plugins/claude-code', 'plugins/codex', 'plugins/pi', 'plugins/opencode', 'plugins/agy', 'plugins/doors', ...generated.keys()]) await assertContained(root, join(root, path));
