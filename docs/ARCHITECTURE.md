@@ -1,13 +1,67 @@
-# Edu — Architecture (6.0)
+# Edu — Architecture (8.0)
 
-Edu is an installable, LLM-agnostic agent harness. One install gives every coding CLI it supports
-(Claude Code, Codex, Pi, OpenCode and Antigravity) **an identity**, **a Markdown second brain that
-learns**, **a context budget that respects the model**, **an orchestrator** that works with one LLM and
-scales to a crew, and **live views** of agents, tokens, cost and approvals.
+Edu is a portable Markdown second brain and LLM-agnostic agent harness. One install gives every
+supported host (Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity, Pi, OpenCode, and
+remote mobile/web MCP clients) **an identity**, **a Markdown second brain that learns**, **a
+unified MCP server (stdio + Streamable HTTP)**, **a context budget that respects the model**, **an
+orchestrator** that works with one LLM and scales to a crew, and **live views** of agents, tokens,
+cost and approvals.
 
-This document describes the code as it is. The tables marked *checked* are compared with the code by
-tests (`src/test-support/architecture.test.ts`, `src/test-support/architecture-doc.test.ts`): when the
-code changes, the test names what to update here.
+This document describes the architecture and the code. The tables marked *checked* are compared
+with the code by tests (`src/test-support/architecture.test.ts`,
+`src/test-support/architecture-doc.test.ts`): when the code changes, the test names what to update
+here.
+
+## Overview: the three-layer portable brain
+
+Edu is **both** an MCP server and a set of thin host plugins, structured in three layers where each
+layer has one job:
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│  LAYER 3 — THIN HOST PLUGINS & BUNDLES (native UX, zero manual config)  │
+│  • Claude Desktop: .mcpb one-click bundle (`dist/edu.mcpb`)             │
+│  • Claude Code:    .claude-plugin/marketplace.json (skills, hooks, MCP) │
+│  • Codex CLI:      .agents/plugins/marketplace.json (config + skills)   │
+│  • Gemini / agy:   gemini-extension.json + SKILL.md                     │
+│  • Cursor / Pi / OpenCode / any CLI: AGENTS.md + SKILL.md + CLI doors   │
+├─────────────────────────────────────────────────────────────────────────┤
+│  LAYER 2 — UNIVERSAL MCP DOOR (`edu mcp`, one server, two transports)   │
+│  • Local:  stdio (`edu mcp`, default)                                   │
+│  • Remote: Streamable HTTP (`edu mcp --http`) over Tailscale / HTTPS    │
+│    with Bearer tokens + RFC 9728 OAuth 2.1 discovery scaffold,          │
+│    --readonly default, --write-folders allowlist, MCP_INSTRUCTIONS      │
+│  • Tool profiles: `memory` (core memory tools) | `full` (21 tools+crew) │
+├─────────────────────────────────────────────────────────────────────────┤
+│  LAYER 1 — PORTABLE BRAIN (local-first Markdown vault + Git)            │
+│  • Plain Markdown + YAML frontmatter (Obsidian-native, zero DB lock-in) │
+│  • Git sync (`edu sync`, keep-both conflict safety, offline-first)      │
+│  • Hard profile isolation: `personal` (`EduardoMoraga/edu-vault`) vs    │
+│    `cheil` (`EduardoMCheil/cheil-vault`) — never mixed                  │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Why MCP + thin plugins + Markdown/Git
+
+- **MCP is the universal door.** Speaking both `stdio` (local) and `Streamable HTTP` (remote) lets
+  the same brain serve desktop terminals, Claude Desktop, and mobile/web clients without copying or
+  forking the vault.
+- **Thin host plugins deliver native habits.** Raw MCP provides tools, not workflows. Plugins
+  package `SKILL.md` bundles, lightweight lifecycle hooks (`SessionStart`/`SessionEnd`), output
+  styles, and one-click installers (`.mcpb`, marketplaces, `gemini-extension.json`). Quality hooks
+  remain **OFF by default** on every host.
+- **Plain Markdown + Git stays the source of truth.** Unlike database- or CRDT-backed sync layers
+  (CouchDB/LiveSync, Neo4j, Postgres/pgvector), Markdown + Git is human-editable in Obsidian,
+  diffable, offline-first, and carries zero SaaS or database lock-in.
+
+### Folding `edu-cloud` into `edu mcp --http`
+
+Previously, `edu-cloud` provided Streamable HTTP transport and Bearer token auth, but kept its own
+separate store under `~/.edu-cloud` instead of reading the Obsidian/Git vault — causing split-brain.
+In v8, the Streamable HTTP transport (`StreamableHTTPServerTransport` from
+`@modelcontextprotocol/sdk/server/streamableHttp.js`), constant-time Bearer token verification,
+RFC 9728 OAuth 2.1 discovery routes, and fail-closed safety policy fold directly into `edu mcp` so
+both transports read and guard the exact same Markdown vault.
 
 ## 1. Principles
 
@@ -241,13 +295,27 @@ Single sources worth knowing:
 - **Learning.** Session close and run end queue structured evidence; `reflect/auto-maintain.ts`
   consolidates it into candidate lessons and runs throttled maintenance. `edu reflect` and `edu dream`
   propose more, and a person accepts or rejects proposals.
-- **Hosts.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts` builds `plugins/`
-  from `templates/`) through each host's own installer, and falls back to managed files.
+- **Unified MCP transports (`stdio` and Streamable HTTP).** `edu mcp` defaults to local `stdio`
+  with full backward compatibility. Passing `--http` starts a `StreamableHTTPServerTransport`
+  endpoint (default `127.0.0.1:8787`, single `/mcp` endpoint) reading the real Markdown vault —
+  replacing the separate `edu-cloud` store. Both transports accept `--home <path>` and
+  `--profile <personal|cheil>` so hosts that strip environment variables (such as Codex stripping
+  `EDU_HOME`) can pin the exact home and profile via CLI arguments. On MCP `initialize`, the server
+  injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md` via the MCP
+  `instructions` field (`MCP_INSTRUCTIONS`) so remote clients immediately receive working rules.
+- **Hosts and packaging.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts`
+  builds `plugins/` from `templates/`, including `templates/gemini-extension.json` for Gemini CLI /
+  Antigravity) through each host's own installer, and falls back to managed files. For Claude
+  Desktop, `npm run build:mcpb` packages a self-contained `dist/edu.mcpb` desktop bundle running
+  `edu mcp` locally over `stdio`. Quality hooks stay off by default in every generated plugin.
 
 ## 6. MCP tools (*checked*)
 
-`edu mcp` serves these tools over stdio, in this order. The `memory` profile serves only the memory
-tools. **Access** follows each tool's annotations: a crew worker can call only `read-only` tools.
+`edu mcp` serves these tools over `stdio` (default) or Streamable HTTP (`--http`), in this order.
+The `memory` profile serves only the memory tools. **Access** follows each tool's annotations: a
+crew worker — and any `--http` session running in its default `--readonly` mode — can call only
+`read-only` tools. Mutating tools over HTTP require `--readwrite` (and can be confined with
+`--write-folders <csv>`).
 
 | Tool | Profiles | Access | What it does |
 |---|---|---|---|
@@ -314,7 +382,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu eval` | Evaluate memory without model calls |
 | `edu bench` | Measure retrieval quality, context cost and activation |
 | **Integrations** | |
-| `edu mcp` | Serve the brain over MCP (stdio) |
+| `edu mcp` | Serve the brain over MCP (stdio or Streamable HTTP) |
 | `edu connect` | Connect Edu to an agent gateway (Hermes) |
 | `edu statusline` | One status line for Claude Code |
 | `edu hook` | Lifecycle hooks the coding CLIs call; they never fail the host |
@@ -369,7 +437,24 @@ CLI refuse any approval, dispatch, cancel or detached run: a worker can read and
 notes, approve, dispatch, cancel or switch workspaces. This is a guard for cooperative agents; the
 global-home location of gates and decisions is what keeps a sandboxed agent out.
 
+**Remote HTTP transport (`edu mcp --http`, fail-closed).**
+- **Loopback by default:** binds to `127.0.0.1` (default port `8787`). Binding to any non-loopback
+  address (such as a Tailscale IP or `0.0.0.0`) is refused unless `--allow-remote` is passed AND a
+  Bearer token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) is
+  configured. Tokens are compared in constant time (`crypto.timingSafeEqual`) and never logged.
+- **Read-only by default:** `--http` enables `--readonly` automatically, blocking all mutating and
+  destructive MCP tools (`edu_remember`, `edu_propose_canonical`, `edu_crew_dispatch`, etc.). Opt-in
+  mutations require `--readwrite`, and `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`)
+  confines writes to allowlisted relative directories while rejecting path traversal (`..`).
+- **Hard Cheil profile guard:** `--http` refuses to start when the resolved profile is `cheil`
+  unless `--allow-cheil-http` is explicitly set. `src/profile/profile.ts` invariants remain
+  untouched, so personal and work vaults never share a process, token, endpoint, or path.
+- **RFC 9728 discovery scaffold:** `GET /.well-known/oauth-protected-resource` and
+  `GET /.well-known/oauth-protected-resource/mcp` fail closed with `404` unless `EDU_OAUTH_ISSUER`
+  is configured, in which case they return RFC 9728 Protected Resource Metadata JSON.
+
 **Installs and updates.** Host configs are merged only in Edu's own keys, blocks and TOML sections;
-user values are never overwritten, and uninstall keeps edits made after install. `edu update` and the
-installers accept only `https://github.com/EduardoMoraga/edu/releases/download/<tag>/` and verify the
-package against the release's `SHA256SUMS` before installing it.
+user values are never overwritten, and uninstall keeps edits made after install. Quality hooks stay
+off by default across every host plugin. `edu update` and the installers accept only
+`https://github.com/EduardoMoraga/edu/releases/download/<tag>/` and verify the package against the
+release's `SHA256SUMS` before installing it.
