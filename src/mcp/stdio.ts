@@ -8,6 +8,7 @@ import type { BrainLocation } from '../core/contracts.js';
 import { resolveBrainLocations } from '../brain/locations.js';
 import { startHeartbeat } from '../presence/presence.js';
 import { selectWorkspace } from './projects.js';
+import type { ToolPolicy } from './policy.js';
 import { createEduMcpServer } from './server.js';
 import { getCapabilities } from '../release/capabilities.js';
 
@@ -17,6 +18,10 @@ export interface StdioOptions {
   project?: string;
   /** Select the declared tool surface without changing stored memory or enabling inference. */
   toolProfile?: 'full' | 'memory';
+  /** What clients may change; undefined keeps every tool available (the stdio default). */
+  policy?: ToolPolicy;
+  /** Server instructions for `initialize`; stdio sends none unless `--instructions` names a file. */
+  instructions?: string;
 }
 
 /**
@@ -52,7 +57,7 @@ export async function createStdioServer(opts: StdioOptions = {}) {
     const selection = await selectWorkspace(project, env, cwd, { create: true });
     return createEduMcpServer({
       locations: selection.locations, now: opts.now, env, workspace: selection.root ?? 'global',
-      capabilities, toolProfile: profile,
+      capabilities, toolProfile: profile, policy: opts.policy, instructions: opts.instructions,
       eduMdPath: join(selection.locations[0]!.root, 'EDU.md'),
     });
   }
@@ -63,7 +68,7 @@ export async function createStdioServer(opts: StdioOptions = {}) {
     locations,
     now: opts.now,
     env,
-    capabilities, toolProfile: profile,
+    capabilities, toolProfile: profile, policy: opts.policy, instructions: opts.instructions,
     workspaceLocked,
     eduMdPath: join(locations[0]!.root, 'EDU.md'),
     resolveLocations: async (mcp) => {

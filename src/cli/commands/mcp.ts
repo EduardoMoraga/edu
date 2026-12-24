@@ -1,25 +1,55 @@
 /**
- * `edu mcp --project <name|path>`: serve one workspace's brain over stdio MCP.
+ * `edu mcp` options: serve one workspace's brain over stdio (default) or Streamable HTTP (`--http`).
  *
- * The `mcp` command itself is declared with the other integrations; this module adds the workspace
- * selector and takes over its action, so hosts outside any project (Hermes on Telegram, launchd
- * services) can pin a workspace. EDU_PROJECT does the same for hosts that only pass environment.
+ * The `mcp` command itself is declared with the other integrations; this module adds its options and takes over
+ * its action. `--project` pins a workspace for hosts outside any project (Hermes on Telegram, launchd services);
+ * `--home` and `--profile personal|cheil` pin the Edu home and profile for hosts that strip the environment
+ * (Codex). EDU_PROJECT, EDU_HOME and EDU_MCP_PROFILE do the same for hosts that pass environment.
  */
 import type { Command } from 'commander';
 import type { CliContext } from '../context.js';
 import { action } from '../kit.js';
+import { assertExpectedProfile, collectProfile, resolveMcpLaunch, type McpFlags } from '../../mcp/launch.js';
+import { loadSessionProfile } from '../../profile/profile.js';
 
 export function registerMcpProject(program: Command, ctx: CliContext): void {
   const mcp = program.commands.find((c) => c.name() === 'mcp');
   if (!mcp) throw new Error('The mcp command must be registered before its --project option');
   mcp
+    .description('serve the brain over MCP: stdio (default) or Streamable HTTP (--http)')
     .option('--project <name|path>', 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')
-    .option('--profile <full|memory>', 'tool surface: full (default) or memory only (env EDU_MCP_PROFILE)')
+    .option('--profile <value>', 'repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home', collectProfile)
+    .option('--home <path>', 'Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)')
+    .option('--http', 'serve Streamable HTTP instead of stdio (read-only by default)')
+    .option('--host <ip>', 'HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)')
+    .option('--port <n>', 'HTTP port (default 8787)')
+    .option('--allow-remote', 'allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE')
+    .option('--readonly', 'block every tool that changes memory or starts agents (default with --http)')
+    .option('--readwrite', 'allow memory writes over --http')
+    .option('--write-folders <csv>', 'with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)')
+    .option('--allow-cheil-http', 'allow --http on a cheil profile (refused by default)')
+    .option('--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)')
     .action(
-      action<{ project?: string; profile?: string }>(ctx, async ({ g, opts }) => {
-        if (opts.profile && opts.profile !== 'full' && opts.profile !== 'memory') throw new Error('Unknown MCP tool profile; use full or memory');
-        const { runStdioServer } = await import('../../mcp/stdio.js');
-        await runStdioServer({ cwd: g.cwd, project: opts.project, toolProfile: opts.profile as 'full' | 'memory' | undefined, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
+      action<McpFlags>(ctx, async ({ g, opts }) => {
+        const launch = resolveMcpLaunch(opts, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
+        // HTTP always knows its profile (the cheil guard needs it); stdio reads it only to check --profile.
+        const profile = launch.transport === 'http' || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : undefined;
+        if (profile) assertExpectedProfile(profile, launch.expectedProfile);
+        if (launch.transport === 'stdio') {
+          const { loadInstructions } = await import('../../mcp/instructions.js');
+          const instructions = launch.instructionsPath ? await loadInstructions({ explicit: launch.instructionsPath }) : undefined;
+          const { runStdioServer } = await import('../../mcp/stdio.js');
+          await runStdioServer({ ...launch.options, ...(instructions ? { instructions } : {}) });
+          return;
+        }
+        const { startHttpServer } = await import('../../mcp/http.js');
+        const running = await startHttpServer({ ...launch.options, profile: profile! });
+        const policy = launch.options.policy;
+        const access = policy.readonly ? 'read-only' : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(', ')})` : 'read-write';
+        ctx.err(`Edu MCP over HTTP: ${running.url} · ${access} · profile ${running.profile.id}`);
+        const stop = () => { void running.close(); };
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
       }),
     );
 }

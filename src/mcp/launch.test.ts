@@ -1,0 +1,123 @@
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Command } from 'commander';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadSessionProfile } from '../profile/profile.js';
+import { assertExpectedProfile, collectProfile, parseProfileFlags, pinHome, resolveMcpLaunch, resolvePolicy } from './launch.js';
+import { createStdioServer } from './stdio.js';
+
+const roots: string[] = [];
+afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+const dir = async () => { const root = await mkdtemp(join(tmpdir(), 'edu-mcp-launch-')); roots.push(root); return root; };
+
+describe('--profile', () => {
+  it('splits tool surface and session profile, keeping the old full|memory meaning', () => {
+    expect(parseProfileFlags()).toEqual({});
+    expect(parseProfileFlags(['memory'])).toEqual({ toolProfile: 'memory' });
+    expect(parseProfileFlags(['personal'])).toEqual({ sessionProfile: 'personal' });
+    expect(parseProfileFlags(['cheil', 'memory'])).toEqual({ toolProfile: 'memory', sessionProfile: 'cheil' });
+    expect(parseProfileFlags(['memory', 'memory'])).toEqual({ toolProfile: 'memory' });
+  });
+
+  it('refuses unknown or conflicting values', () => {
+    expect(() => parseProfileFlags(['work'])).toThrow('Unknown --profile value "work"');
+    expect(() => parseProfileFlags(['full', 'memory'])).toThrow('conflict');
+    expect(() => parseProfileFlags(['personal', 'cheil'])).toThrow('one server serves one profile');
+  });
+
+  it('is repeatable on the command line', () => {
+    const cmd = new Command().exitOverride().option('--profile <value>', '', collectProfile);
+    cmd.parse(['--profile', 'personal', '--profile', 'memory'], { from: 'user' });
+    expect(cmd.opts().profile).toEqual(['personal', 'memory']);
+  });
+});
+
+describe('--home', () => {
+  it('pins EDU_HOME even when the host stripped it', () => {
+    expect(pinHome({ HOME: '/u' }, '/srv/edu', '/cwd').EDU_HOME).toBe('/srv/edu');
+    expect(pinHome({ HOME: '/u' }, '~/.edu', '/cwd').EDU_HOME).toBe('/u/.edu');
+    expect(pinHome({ HOME: '/u' }, '~', '/cwd').EDU_HOME).toBe('/u');
+    expect(pinHome({ HOME: '/u' }, 'rel/home', '/cwd').EDU_HOME).toBe('/cwd/rel/home');
+    expect(pinHome({ HOME: '/u', EDU_HOME: '/old' }, '/new', '/cwd').EDU_HOME).toBe('/new');
+    expect(pinHome({ HOME: '/u', EDU_HOME: '/old' }, undefined, '/cwd').EDU_HOME).toBe('/old');
+    expect(() => pinHome({}, '  ', '/cwd')).toThrow('--home needs a path');
+  });
+
+  it('serves the pinned home and checks --profile against it with EDU_HOME unset', async () => {
+    const root = await dir();
+    const home = join(root, 'pinned-home');
+    const cwd = join(root, 'host-plugin-dir');
+    await mkdir(home, { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    const stripped: NodeJS.ProcessEnv = { HOME: join(root, 'user') };
+    const launch = resolveMcpLaunch({ home, profile: ['personal'] }, { cwd, env: stripped });
+    expect(stripped.EDU_HOME).toBeUndefined();
+    expect(launch).toMatchObject({ transport: 'stdio', expectedProfile: 'personal', env: { EDU_HOME: home } });
+    if (launch.transport !== 'stdio') throw new Error('expected stdio');
+    const served = await loadSessionProfile({ env: launch.env });
+    expect(served).toMatchObject({ id: 'personal', home });
+    expect(() => assertExpectedProfile(served, launch.expectedProfile)).not.toThrow();
+
+    const server = await createStdioServer(launch.options);
+    const client = new Client({ name: 'codex', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b); await client.connect(a);
+    try {
+      const result = await client.callTool({ name: 'edu_remember', arguments: { tier: 'episodic', title: 'Pinned home note', body: 'x' } });
+      expect(result.isError).not.toBe(true);
+    } finally { await client.close(); }
+    expect((await readdir(join(home, 'brain', '2-episodic'))).some(file => file.includes('pinned-home-note'))).toBe(true);
+
+    await writeFile(join(home, 'profile.json'), JSON.stringify({ id: 'cheil', home, brain: join(home, 'brain'), remote: 'EduardoMCheil/cheil-vault' }));
+    const cheil = await loadSessionProfile({ env: launch.env });
+    expect(() => assertExpectedProfile(cheil, 'personal')).toThrow('--profile personal does not match the cheil profile');
+    const pinnedCheil = resolveMcpLaunch({ home, profile: ['cheil'], http: true }, { cwd, env: stripped });
+    expect(pinnedCheil.expectedProfile).toBe('cheil');
+    expect(() => assertExpectedProfile(cheil, pinnedCheil.expectedProfile)).not.toThrow();
+    expect(() => assertExpectedProfile(served, 'cheil')).toThrow('--profile cheil does not match the personal profile');
+  });
+});
+
+describe('transport and policy flags', () => {
+  const base = { cwd: '/cwd', env: { HOME: '/u' } };
+
+  it('keeps plain `edu mcp` on stdio with no policy', () => {
+    const launch = resolveMcpLaunch({}, base);
+    expect(launch.transport).toBe('stdio');
+    expect(launch.options).not.toHaveProperty('policy');
+    expect(resolveMcpLaunch({ profile: ['memory'], project: 'albert' }, base).options).toMatchObject({ toolProfile: 'memory', project: 'albert' });
+  });
+
+  it('defaults --http to 127.0.0.1:8787 semantics, read-only, with flags passed through', () => {
+    const launch = resolveMcpLaunch({ http: true }, base);
+    expect(launch).toMatchObject({ transport: 'http', options: { policy: { readonly: true }, allowRemote: false, allowCheilHttp: false } });
+    expect(launch.options).not.toHaveProperty('host');
+    expect(launch.options).not.toHaveProperty('port');
+    const remote = resolveMcpLaunch({ http: true, host: '100.64.0.1', port: '9000', allowRemote: true, allowCheilHttp: true, instructions: 'rules.md', profile: ['cheil'] }, base);
+    expect(remote).toMatchObject({ expectedProfile: 'cheil', options: { host: '100.64.0.1', port: 9000, allowRemote: true, allowCheilHttp: true, instructionsPath: '/cwd/rules.md' } });
+  });
+
+  it('refuses HTTP-only flags without --http and bad ports', () => {
+    expect(() => resolveMcpLaunch({ host: '0.0.0.0' }, base)).toThrow('--host needs --http');
+    expect(() => resolveMcpLaunch({ port: '1', allowRemote: true }, base)).toThrow('--port, --allow-remote need --http');
+    expect(() => resolveMcpLaunch({ allowCheilHttp: true }, base)).toThrow('--allow-cheil-http needs --http');
+    for (const port of ['0', '65536', '80a', '-1']) expect(() => resolveMcpLaunch({ http: true, port }, base)).toThrow('--port must be an integer');
+  });
+
+  it('resolves read-only, read-write and write folders', () => {
+    expect(resolvePolicy({ http: true }, {})).toEqual({ readonly: true });
+    expect(resolvePolicy({ http: true, readwrite: true }, {})).toEqual({ readonly: false });
+    expect(resolvePolicy({ http: true, readwrite: true, writeFolders: '2-episodic' }, {})).toEqual({ readonly: false, writeFolders: ['2-episodic'] });
+    expect(resolvePolicy({ http: true, readwrite: true }, { EDU_MCP_WRITE_FOLDERS: '3-transitive' })).toEqual({ readonly: false, writeFolders: ['3-transitive'] });
+    // The environment never loosens a read-only server, and never breaks one either.
+    expect(resolvePolicy({ http: true }, { EDU_MCP_WRITE_FOLDERS: '3-transitive' })).toEqual({ readonly: true });
+    expect(resolvePolicy({}, {})).toBeUndefined();
+    expect(resolvePolicy({ readonly: true }, {})).toEqual({ readonly: true });
+    expect(() => resolvePolicy({ readonly: true, readwrite: true }, {})).toThrow('not both');
+    expect(() => resolvePolicy({ http: true, writeFolders: '2-episodic' }, {})).toThrow('--write-folders needs --readwrite');
+    expect(() => resolvePolicy({ http: true, readwrite: true, writeFolders: '../x' }, {})).toThrow('".."');
+  });
+});

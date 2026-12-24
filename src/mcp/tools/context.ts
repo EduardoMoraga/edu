@@ -16,6 +16,7 @@ import type { BrainLocation, Note, NoteOrigin } from '../../core/contracts.js';
 import { createCrew, type CrewOptions } from '../../crew/index.js';
 import { boundedCapabilities } from '../capabilities.js';
 import { agentOfClient } from '../caller.js';
+import { createPolicyGuard, type ToolPolicy } from '../policy.js';
 import { eduHomeOf } from '../projects.js';
 import { TOOL_ANNOTATIONS } from './annotations.js';
 import { publishedSchema } from './schema.js';
@@ -46,6 +47,10 @@ export interface EduMcpOptions {
    * so a model cannot claim another version; without it the tool answers with a minimal built-in description.
    */
   capabilities?: () => string | Promise<string>;
+  /** What clients may change (read-only, write folders). Undefined: every tool runs, as before. */
+  policy?: ToolPolicy;
+  /** Working rules sent in the `initialize` result (MCP server instructions). */
+  instructions?: string;
 }
 
 /** The session this server tracks: provenance for writes and the only sessions it may close. */
@@ -147,6 +152,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
     use(rebound);
     workspace = label(rebound);
   })());
+  const guard = opts.policy ? createPolicyGuard(opts.policy, { brain: () => brain, locations: () => activeLocations }) : undefined;
   // A client that changes its roots later (or reports them late) is read again on the next call.
   server.server.setNotificationHandler(RootsListChangedNotificationSchema, () => { if (!switched) bound = undefined; });
   /**
@@ -201,6 +207,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
         }
         const parsed = strict.safeParse(args);
         if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'} ${issue.message}`).join('; ')}`);
+        await guard?.(name, parsed.data as Record<string, unknown>);
         return operation(parsed.data);
       }, name === 'edu_capabilities', defaultTokens);
     });
