@@ -31,6 +31,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "build:mcpb": "node --experimental-strip-types scripts/build-mcpb.ts",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

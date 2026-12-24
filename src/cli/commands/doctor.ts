@@ -1,5 +1,5 @@
 /** `edu doctor`: Node, CLIs (+ sign-in hint), integrations, brains, profiles, Obsidian link. */
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { Command } from 'commander';
 import { brainPath, openBrain } from '../../brain/index.js';
 import type { BrainLocation, CliId } from '../../core/contracts.js';
@@ -11,7 +11,10 @@ import { effectiveConfig, exists, openWorkspace } from '../workspace.js';
 import { readProjects } from '../../brain/registry.js';
 import { describeSync } from './sync.js';
 import { packageRoot } from '../../platform/package.js';
-import { binaryOnPath } from '../../platform/index.js';
+import { sameProfileHome, type Profile } from '../../profile/profile.js';
+import { sameRemote } from '../../vault/git.js';
+import { childEnv } from '../../platform/child-env.js';
+import { binaryOnPath, spawnCli } from '../../platform/index.js';
 
 export const AUTH_HINTS: Record<CliId, string> = {
   claude: 'run `claude` once and sign in, or set ANTHROPIC_API_KEY',
@@ -33,6 +36,43 @@ export function nodeLine(version: string, lang: 'en' | 'es'): DoctorLine {
   return major >= 22
     ? { level: 'ok', text: t(lang, 'doctor.node', { version }) }
     : { level: 'fail', text: t(lang, 'doctor.nodeOld', { version }) };
+}
+
+// Starting the server itself can initialize a brain. Probe the host's CLI without doing that.
+async function mcpHelp(env: NodeJS.ProcessEnv): Promise<boolean> {
+  try {
+    const child = spawnCli('edu', ['mcp', '--help'], { env: childEnv('edu', {}, { source: env, passthrough: [] }), stdio: ['ignore', 'pipe', 'ignore'] });
+    return await new Promise<boolean>(resolve => {
+      let usage = '';
+      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+        if (usage.length < 4096) usage += chunk;
+      });
+      const timer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.kill('SIGKILL');
+        resolve(false);
+      }, 5000);
+      const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
+      child.once('error', () => finish(false));
+      child.once('close', code => finish(code === 0 && /edu mcp\b/.test(usage)));
+    });
+  } catch { return false; }
+}
+
+async function portableBrain(ctx: CliContext, profile: Profile | undefined, onPath: boolean) {
+  const { remoteUrl } = await import('../../vault/sync.js');
+  // CopiesReport falls back to the declared remote. Only an observed origin can prove a match.
+  const origin = profile && await remoteUrl(profile.brain, {
+    ...ctx.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined,
+    GIT_CEILING_DIRECTORIES: [ctx.env.GIT_CEILING_DIRECTORIES, ctx.env.EDU_CEILING_DIRECTORIES, profile.home].filter(Boolean).join(delimiter),
+  });
+  const remote = !origin ? 'unknown' : sameRemote(origin, `https://github.com/${profile.remote}`) ? 'match' : 'mismatch';
+  const toolProfile = ctx.env.EDU_MCP_PROFILE ?? 'full';
+  const runnable = !!profile && onPath && (toolProfile === 'full' || toolProfile === 'memory') && await mcpHelp(ctx.env);
+  return {
+    profile: profile?.id ?? null, home: globalHome(ctx), homeSource: ctx.env.EDU_HOME ? 'EDU_HOME' : 'default',
+    remote, mcp: { transport: 'stdio', toolProfile, runnable },
+  } as const;
 }
 
 export function registerDoctor(program: Command, ctx: CliContext): void {
@@ -74,7 +114,8 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
         }
         const lines: DoctorLine[] = [nodeLine(process.version, lang)];
         // Hosts start `edu mcp` and the hooks by name: without `edu` on PATH every integration fails silently.
-        lines.push(await binaryOnPath('edu', ctx.env)
+        const onPath = await binaryOnPath('edu', ctx.env);
+        lines.push(onPath
           ? { level: 'ok', text: lang === 'es' ? '`edu` está en el PATH' : '`edu` is on PATH' }
           : { level: 'fail', text: lang === 'es' ? '`edu` no está en el PATH: los hosts no pueden iniciar `edu mcp` ni los hooks. Agregue el bin global de npm (npm prefix -g) al PATH.' : '`edu` is not on PATH: hosts cannot start `edu mcp` or its hooks. Add the npm global bin directory (npm prefix -g) to PATH.' });
         const profileAt = lines.length;
@@ -184,7 +225,18 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
         const profileLines: DoctorLine[] = formatProfileLines(profileReport, lang).map((line: ProfileLine) => (
           line.plain ? { level: line.level, text: line.text, plain: true } : { level: line.level, text: line.text }
         ));
-        lines.splice(profileAt, 0, ...profileLines);
+        const active = profileReport.profiles.find(profile => sameProfileHome(profile.home, session));
+        const portable = await portableBrain(ctx, active, onPath);
+        const es = lang === 'es';
+        const remoteText = es ? { match: 'coincide', mismatch: 'no coincide', unknown: 'desconocido' } : { match: 'match', mismatch: 'mismatch', unknown: 'unknown' };
+        lines.splice(profileAt, 0,
+          { level: active ? 'ok' : 'fail', text: `${es ? 'Perfil activo' : 'Active profile'}: ${portable.profile ?? 'invalid'} · EDU_HOME (${portable.homeSource}): ${session}` },
+          { level: portable.remote === 'match' ? 'ok' : portable.remote === 'unknown' ? 'warn' : 'fail',
+            text: `${es ? 'Remoto Git de la bóveda' : 'Vault Git remote'}: ${remoteText[portable.remote]} (${active?.remote ?? '-'})` },
+          { level: portable.mcp.runnable ? 'ok' : 'fail',
+            text: `edu mcp (stdio, ${portable.mcp.toolProfile}): ${portable.mcp.runnable ? (es ? 'disponible' : 'available') : (es ? 'no disponible' : 'unavailable')}` },
+          ...profileLines);
+
         if (sync) {
           const stale = Date.now() - Date.parse(sync.at) > 30 * 60_000;
           const level: Level = sync.state === 'conflict' || sync.state === 'error' ? 'fail' : stale || sync.state !== 'ok' ? 'warn' : 'ok';
@@ -204,7 +256,7 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
         if (corrections.unreadable !== undefined || corrections.outcomes.some(outcome => !outcome.ok)) ctx.setExitCode(1);
 
         if (g.json || opts.json) {
-          printJson(ctx, { node: process.version, clis, problems, projects: projects.projects, brains, vault, sync: sync ?? null, profileReport, corrections, lines });
+          printJson(ctx, { node: process.version, clis, problems, projects: projects.projects, brains, vault, sync: sync ?? null, profileReport, portable, corrections, lines });
           return;
         }
         const style = look(ctx);
