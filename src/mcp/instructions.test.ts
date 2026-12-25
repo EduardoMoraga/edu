@@ -46,7 +46,7 @@ describe('MCP instructions', () => {
     await expect(loadInstructions({ explicit: join(root, 'pipe.md') })).rejects.toThrow('--instructions file cannot be read');
     expect(await loadInstructions({ fallback: join(root, 'pipe.md') })).toBeUndefined();
     await writeFile(join(root, 'real.md'), 'Real rules');
-    const swapped = readInstructionsFile(join(root, 'real.md'), undefined, { afterCheck: async () => { await rm(join(root, 'real.md')); await rename(join(root, 'pipe.md'), join(root, 'real.md')); } });
+    const swapped = readGuidanceFile(join(root, 'real.md'), undefined, { afterCheck: async () => { await rm(join(root, 'real.md')); await rename(join(root, 'pipe.md'), join(root, 'real.md')); } });
     await expect(swapped).rejects.toBeInstanceOf(InstructionsLinkError);
   });
 
