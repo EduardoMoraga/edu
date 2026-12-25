@@ -3,6 +3,7 @@
  * proven lessons as standards) and the index rebuild. Every change is recomputed from the note as it is on disk.
  */
 import { createHash } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { Note } from '../core/contracts.js';
 import { REJECT_SOURCE, iso, pathExists, type BrainCore } from './brain-core.js';
@@ -12,7 +13,7 @@ import { applyLearning, assertFeedbackContext, feedbackUsage } from './learning.
 import { isClosedEpisode, validateTransition } from './lifecycle.js';
 import { brainPath, isInside } from './location.js';
 import { settleMoves } from './move-intent.js';
-import { INDEX_DIR, atomicWrite, inspectNote, listLocation, notePath, rawOverlay, readNote, slugify, unfinishedSupersessions } from './store.js';
+import { INDEX_DIR, atomicWrite, inspectNote, listLocation, notePath, rawOverlay, readNote, slugify, supersessionIntents } from './store.js';
 import { writeObsidianViews } from './views.js';
 
 /** Retires the lesson a newer lesson supersedes; undefined when nothing changed. */
@@ -96,12 +97,18 @@ export function maintainMethods(core: BrainCore, self: () => Brain): { methods: 
       // Multi-step changes a crash interrupted are settled first: moves, then supersessions (readers already see the
       // old decision as reverted; this writes it). Detected on the notes as they are on disk, not as readers see them.
       const repaired = await settleMoves(core);
-      for (const { old, successor } of unfinishedSupersessions(rawOverlay(await Promise.all(locations.map(loc => listLocation(loc)))))) {
-        const reverted = await withRoots([rootOf(old.path), primary.root], async () => {
+      // Only supersessions Edu recorded are completed, never decisions an import merely links by `supersedes`.
+      const intents = await supersessionIntents(locations);
+      const raw = intents.length ? new Map(rawOverlay(await Promise.all(locations.map(loc => listLocation(loc)))).map(note => [note.meta.id, note])) : new Map<string, Note>();
+      for (const intent of intents) {
+        const old = raw.get(intent.old), successor = raw.get(intent.successor);
+        // No successor: the crash came before it was written, so there is nothing to complete.
+        const reverted = old && successor ? await withRoots([rootOf(old.path), primary.root], async () => {
           const [disk, next] = await Promise.all([readNote(old.path), readNote(successor.path)]);
-          if (disk?.meta.id !== old.meta.id || disk.meta.kind !== 'decision' || disk.meta.status !== 'active' || next?.meta.id !== successor.meta.id || next.meta.supersedes !== disk.meta.id) return undefined;
+          if (disk?.meta.id !== old.meta.id || disk.meta.kind !== 'decision' || disk.meta.status !== 'active' || next?.meta.id !== successor.meta.id || next.meta.kind !== 'decision' || next.meta.supersedes !== disk.meta.id) return undefined;
           return persist({ ...disk, meta: { ...disk.meta, status: 'reverted', superseded_by: successor.meta.id, updated: iso() } });
-        });
+        }) : undefined;
+        await rm(intent.file, { force: true });
         if (!reverted) continue;
         await log(reverted, 'supersede'); report.changed.push(reverted.meta.id); repaired.push(reverted.path);
       }

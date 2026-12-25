@@ -555,15 +555,19 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       res.setHeader('access-control-expose-headers', CORS_EXPOSE_HEADERS);
       res.setHeader('vary', 'Origin');
     }
+    const metadata = path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`;
+    // A preflight carries no credentials; it is answered only for the configured origin and only on a route this
+    // server serves, before any route, so a browser can also fetch the discovery metadata cross-origin.
     if (method === 'OPTIONS' && corsOrigin !== undefined) {
+      if (path !== MCP_PATH && !(metadata && discovery) && !authServer?.handles(path)) return sendJson(res, 404, { error: 'not_found' });
       if (!cors) return sendJson(res, 403, { error: 'origin_not_allowed' });
       res.writeHead(204, {
-        'access-control-allow-methods': [...MCP_METHODS, 'OPTIONS'].join(', '), 'access-control-allow-headers': CORS_ALLOW_HEADERS,
-        'access-control-max-age': '600', 'cache-control': 'no-store',
+        'access-control-allow-methods': (metadata ? ['GET', 'HEAD', 'OPTIONS'] : [...MCP_METHODS, 'OPTIONS']).join(', '),
+        'access-control-allow-headers': CORS_ALLOW_HEADERS, 'access-control-max-age': '600', 'cache-control': 'no-store',
       });
       return res.end();
     }
-    if (path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
+    if (metadata) {
       if (!discovery || (req.method !== 'GET' && req.method !== 'HEAD')) return sendJson(res, 404, { error: 'not_found' });
       return sendJson(res, 200, protectedResourceMetadata(discovery));
     }

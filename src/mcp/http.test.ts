@@ -242,6 +242,24 @@ describe('RFC 9728 discovery', () => {
     return [`${origin}/.well-known/oauth-protected-resource`, `${origin}/.well-known/oauth-protected-resource/mcp`];
   };
 
+  it('answers a browser preflight for the metadata from the configured origin', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env: { ...env, EDU_OAUTH_ISSUER: 'https://auth.example.com', EDU_MCP_TOKEN: TOKEN }, cwd, corsOrigin: 'https://app.example' });
+    for (const route of routes(running.url)) {
+      const preflight = await raw(route, { method: 'OPTIONS', headers: { origin: 'https://app.example', 'access-control-request-method': 'GET' } });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers['access-control-allow-origin']).toBe('https://app.example');
+      expect(preflight.headers['access-control-allow-methods']).toBe('GET, HEAD, OPTIONS');
+      const fetched = await raw(route, { headers: { origin: 'https://app.example' } });
+      expect(fetched.status).toBe(200);
+      expect(fetched.headers['access-control-allow-origin']).toBe('https://app.example');
+    }
+    const plain = await start({ env, cwd, corsOrigin: 'https://app.example' });
+    for (const route of routes(plain.url)) {
+      expect((await raw(route, { method: 'OPTIONS', headers: { origin: 'https://app.example' } })).status).toBe(404);
+    }
+  });
+
   it('fails closed with 404 when EDU_OAUTH_ISSUER is unset', async () => {
     const { env, cwd } = await home();
     const running = await start({ env, cwd });

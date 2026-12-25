@@ -67,7 +67,8 @@ export async function readInstructionsFile(file: string, maxBytes = INSTRUCTIONS
   try {
     // O_NOFOLLOW is undefined on Windows; there the lstat above is the check, and the fstat below catches a file
     // swapped (for a link to elsewhere) between the lstat and the open: the opened file must be the one checked.
-    // O_NONBLOCK: a FIFO swapped in after the lstat must not hang the open (the fstat below then refuses it).
+    // O_NONBLOCK (POSIX): a FIFO or device swapped in after the lstat opens at once instead of blocking startup
+    // until a writer connects; the fstat below then refuses it. Regular-file reads ignore the flag.
     handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const opened = await handle.stat();
     if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) throw new InstructionsLinkError(file);
