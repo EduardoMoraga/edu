@@ -1,5 +1,6 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RENAME_BACKOFF_MS, atomicFs, atomicWrite, exclusiveWrite, resetNoteCache, scanLocation } from './store.js';
@@ -99,7 +100,7 @@ describe('usage tracking on read paths', () => {
 describe('exclusiveWrite where hard links are unsupported (FAT, exFAT, some shares)', () => {
   const noLinks = (code = 'EPERM') => vi.spyOn(atomicFs, 'link').mockRejectedValue(Object.assign(new Error(`${code}: link`), { code }));
   const note = (id: string) => `---\nid: ${id}\ntier: transitive\nkind: lesson\ntitle: ${id}\n---\n\nbody\n`;
-  const leftovers = async (dir: string) => (await readdir(dir)).filter(name => name.endsWith('.tmp') || name.endsWith('.claim'));
+  const leftovers = async (dir: string) => (await readdir(dir)).filter(name => name.endsWith('.tmp') || /\.claim(\.|$)/.test(name));
 
   it('publishes the flushed file whole, keeps EEXIST, and leaves nothing behind', async () => {
     for (const code of ['EPERM', 'ENOTSUP']) {
@@ -139,17 +140,125 @@ describe('exclusiveWrite where hard links are unsupported (FAT, exFAT, some shar
     expect(await readFile(target, 'utf8')).toBe(note('L-crash'));
   });
 
-  it('clears a claim left by a crashed writer, but waits on a live one and then reports EEXIST', async () => {
+  const claimOf = (target: string) => `${target}.claim`;
+  /** A claim as a writer leaves it: a directory with its owner record and token, optionally old. */
+  async function plantClaim(target: string, owner: Record<string, unknown> | undefined, { ageMs = 0, placeholder }: { ageMs?: number; placeholder?: string } = {}) {
+    const dir = claimOf(target);
+    await mkdir(dir, { recursive: true });
+    if (owner) { await writeFile(join(dir, 'owner'), JSON.stringify(owner)); await writeFile(join(dir, 'token'), String(owner.token)); }
+    if (placeholder) await writeFile(join(dir, 'placeholder'), placeholder);
+    if (ageMs) { const at = new Date(Date.now() - ageMs); await utimes(dir, at, at); }
+    return dir;
+  }
+  const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid!;
+  const owner = (pid: number, host = hostname()) => ({ pid, host, token: `t-${pid}-${host}`, at: new Date().toISOString() });
+
+  it('never overwrites a file another writer created exclusively while this one was publishing', async () => {
     noLinks();
-    const target = join(root, 'L-claimed.md');
-    await writeFile(`${target}.claim`, `999999999 ${Date.now() - 60_000}`);
-    await exclusiveWrite(target, note('L-claimed'));
-    expect(await readFile(target, 'utf8')).toBe(note('L-claimed'));
+    const target = join(root, 'L-raced.md');
+    let theirs: 'created' | 'refused' | undefined;
+    const rename = atomicFs.rename;
+    // Right before publication another process creates the path exclusively (no claim: a person, another tool).
+    vi.spyOn(atomicFs, 'rename').mockImplementation(async (from, to) => {
+      if (to === target && !theirs) {
+        theirs = await writeFile(target, 'theirs', { flag: 'wx' }).then(() => 'created' as const, () => 'refused' as const);
+      }
+      await rename(from, to);
+    });
+    const ours = await exclusiveWrite(target, note('L-raced')).then(() => 'published', (error: NodeJS.ErrnoException) => error.code);
+    // Exactly one of the two exclusive creates succeeds, and the file holds that one's content.
+    if (theirs === 'created') { expect(ours).toBe('EEXIST'); expect(await readFile(target, 'utf8')).toBe('theirs'); }
+    else { expect(theirs).toBe('refused'); expect(ours).toBe('published'); expect(await readFile(target, 'utf8')).toBe(note('L-raced')); }
     expect(await leftovers(root)).toEqual([]);
-    const busy = join(root, 'L-busy.md');
-    await writeFile(`${busy}.claim`, `${process.pid} ${Date.now()}`);
-    await expect(exclusiveWrite(busy, note('L-busy'))).rejects.toMatchObject({ code: 'EEXIST' });
-    await expect(readFile(busy, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await readFile(`${busy}.claim`, 'utf8')).toContain(String(process.pid));
+  });
+
+  it('lets exactly one of several concurrent writers create the path', async () => {
+    noLinks();
+    const target = join(root, 'L-many.md');
+    const results = await Promise.all(Array.from({ length: 6 }, (_, n) => exclusiveWrite(target, note(`L-${n}`)).then(() => n, () => -1)));
+    const winners = results.filter(n => n >= 0);
+    expect(winners).toHaveLength(1);
+    expect(await readFile(target, 'utf8')).toBe(note(`L-${winners[0]}`));
+    expect(await leftovers(root)).toEqual([]);
+  });
+
+  it('never takes a claim from a live writer, however old, nor from another host', async () => {
+    noLinks();
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+    try {
+      const live = join(root, 'L-live.md');
+      await plantClaim(live, owner(child.pid!), { ageMs: 10 * 60_000 });
+      await expect(exclusiveWrite(live, note('L-live'))).rejects.toMatchObject({ code: 'EEXIST' });
+      expect(JSON.parse(await readFile(join(claimOf(live), 'owner'), 'utf8')).pid).toBe(child.pid);
+      const remote = join(root, 'L-remote.md');
+      await plantClaim(remote, owner(deadPid(), 'another-machine'), { ageMs: 10 * 60_000 });
+      await expect(exclusiveWrite(remote, note('L-remote'))).rejects.toMatchObject({ code: 'EEXIST' });
+      await expect(readFile(remote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally { child.kill(); }
+  });
+
+  it('reclaims a claim whose writer is proven gone: a dead pid, or this pid with a token it never issued', async () => {
+    noLinks();
+    const dead = join(root, 'L-dead.md');
+    await plantClaim(dead, owner(deadPid()));
+    await exclusiveWrite(dead, note('L-dead'));
+    expect(await readFile(dead, 'utf8')).toBe(note('L-dead'));
+    const reused = join(root, 'L-reused.md');
+    await plantClaim(reused, owner(process.pid));
+    await exclusiveWrite(reused, note('L-reused'));
+    expect(await readFile(reused, 'utf8')).toBe(note('L-reused'));
+    expect(await leftovers(root)).toEqual([]);
+  });
+
+  it('recovers a claim a crash left incomplete, but only after a grace period', async () => {
+    noLinks();
+    const target = join(root, 'L-empty-claim.md');
+    // mkdir succeeded, then the writer died before its owner record: no pid to check.
+    const dir = await plantClaim(target, undefined);
+    await expect(exclusiveWrite(target, note('L-empty-claim'))).rejects.toMatchObject({ code: 'EEXIST' });
+    const old = new Date(Date.now() - 5 * 60_000);
+    await utimes(dir, old, old);
+    await exclusiveWrite(target, note('L-empty-claim'));
+    expect(await readFile(target, 'utf8')).toBe(note('L-empty-claim'));
+    expect(await leftovers(root)).toEqual([]);
+  });
+
+  it('clears the empty placeholder of a writer that died mid-publish, and never anyone else\'s file', async () => {
+    noLinks();
+    const brain = join(root, 'brain', '3-transitive');
+    await mkdir(brain, { recursive: true });
+    const target = join(brain, 'L-half.md');
+    await writeFile(target, '');
+    const id = await stat(target, { bigint: true });
+    await plantClaim(target, owner(deadPid()), { placeholder: JSON.stringify({ dev: String(id.dev), ino: String(id.ino) }) });
+    // Until then, the claimed empty placeholder is not a note (and not a problem) for readers.
+    resetNoteCache();
+    const scan = await scanLocation({ scope: 'global', root });
+    expect(scan.notes).toEqual([]);
+    expect(scan.problems).toEqual([]);
+    await exclusiveWrite(target, note('L-half'));
+    expect(await readFile(target, 'utf8')).toBe(note('L-half'));
+    // An empty file the dead writer did not record (a person's) is left alone: the write reports EEXIST.
+    const theirs = join(brain, 'L-theirs.md');
+    await writeFile(theirs, '');
+    await plantClaim(theirs, owner(deadPid()), { placeholder: JSON.stringify({ dev: '1', ino: '2' }) });
+    await expect(exclusiveWrite(theirs, note('L-theirs'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(theirs, 'utf8')).toBe('');
+  });
+
+  it('releases only its own claim', async () => {
+    noLinks();
+    const target = join(root, 'L-mine.md');
+    const rename = atomicFs.rename;
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    // While this writer publishes, its claim is replaced by another writer's (a reclaim it lost).
+    vi.spyOn(atomicFs, 'rename').mockImplementation(async (from, to) => {
+      await rm(claimOf(target), { recursive: true, force: true });
+      await plantClaim(target, owner(process.pid, 'other-writer'));
+      await rename(from, to);
+    });
+    await exclusiveWrite(target, note('L-mine'));
+    expect(JSON.parse(await readFile(join(claimOf(target), 'owner'), 'utf8')).host).toBe('other-writer');
+    expect(warn.mock.calls.some(([message]) => String(message).includes('no longer held'))).toBe(true);
   });
 });

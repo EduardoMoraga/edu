@@ -55,10 +55,23 @@ async function staleLock(dir: string): Promise<boolean> {
   try {
     const age = Date.now() - (await stat(dir)).mtimeMs;
     if (age < LOCK_STALE_MS) return false;
-    const pid = Number((await readFile(join(dir, 'owner'), 'utf8').catch(() => '')).trim());
+    const pid = Number(await readOwnerText(dir));
     return !(Number.isInteger(pid) && pid > 0 && alive(pid));
   } catch {
     return false; // vanished or unreadable: retry mkdir / keep waiting, never delete blindly
+  }
+}
+
+/**
+ * The `owner` file of a lock directory; empty when it does not exist (a crash between `mkdir` and the write).
+ * Any other read failure (EIO, EACCES, …) throws: ownership that cannot be read is indeterminate, never "gone",
+ * so callers keep waiting within their deadline instead of reclaiming a lock a live process may hold.
+ */
+export async function readOwnerText(dir: string): Promise<string> {
+  try { return (await readFile(join(dir, 'owner'), 'utf8')).trim(); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
   }
 }
 
@@ -86,8 +99,8 @@ export async function releaseLock(dir: string, token: string, remove: () => Prom
   process.emitWarning(`lock ${dir} is no longer held by this process; left in place`, 'EduWarning');
 }
 
-/** Test seam: runs between judging a reclaim marker abandoned and claiming it. Not part of the public API. */
-export const reclaimSeams: { afterAbandonedCheck?: (marker: string) => Promise<void> } = {};
+/** Test seams: between judging a reclaim marker abandoned (or a lock stale) and removing it. Not public API. */
+export const reclaimSeams: { afterAbandonedCheck?: (marker: string) => Promise<void>; afterStaleCheck?: (dir: string) => Promise<void> } = {};
 
 /**
  * Removes a stale lock directory, one reclaimer at a time, and reports whether it did. The reclaimer holds
@@ -110,11 +123,16 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
       await writeFile(join(marker, 'owner'), String(process.pid));
       mine = await writeLockToken(marker);
     } catch { return false; /* the marker vanished under this reclaimer: retry */ }
+    // The lock's identity is captured before it is judged, so what is removed is the very directory judged stale:
+    // a lock replaced meanwhile (another process acquired it) has another inode or token and is left alone.
+    const seen = await identity(dir).catch(() => undefined);
+    if (!seen) return false;
     // isStale may throw (a containment check): that refusal reaches the caller.
     if (!await holdsLock(marker, mine) || !await isStale(dir)) return false;
     // The marker could have been taken from this reclaimer while it asked; only its owner removes the lock.
     if (!await holdsLock(marker, mine)) return false;
-    return await removeByRename(dir);
+    await reclaimSeams.afterStaleCheck?.(dir);
+    return await removeIfSame(dir, seen, seen.token);
   } finally {
     if (mine) await removeIfSame(marker, await identity(marker).catch(() => undefined), mine).catch(() => false);
   }
@@ -122,17 +140,25 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
 
 interface DirIdentity { ino: bigint; token: string }
 
+/** Inode and token of a lock directory. A token that exists but cannot be read throws (indeterminate). */
 async function identity(path: string): Promise<DirIdentity> {
   const { ino } = await stat(path, { bigint: true });
-  return { ino, token: (await readFile(join(path, 'token'), 'utf8').catch(() => '')).trim() };
+  try { return { ino, token: (await readFile(join(path, 'token'), 'utf8')).trim() }; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ino, token: '' };
+    throw error;
+  }
 }
 
-/** Clears a marker whose reclaimer died; a marker that replaced it meanwhile is restored or left alone. */
+/**
+ * Clears a marker whose reclaimer died. Its identity is captured first and the abandonment is judged on that
+ * very directory, so a live marker that replaced it at any point is never removed (restored or left alone).
+ */
 async function clearAbandonedMarker(marker: string): Promise<void> {
   let seen: DirIdentity;
   try {
-    if (!await abandoned(marker)) return;
     seen = await identity(marker);
+    if (!await abandoned(marker, seen.ino)) return;
   } catch { return; }
   await reclaimSeams.afterAbandonedCheck?.(marker);
   await removeIfSame(marker, seen, seen.token);
@@ -156,18 +182,13 @@ async function removeIfSame(path: string, seen: DirIdentity | undefined, token: 
   return true;
 }
 
-async function abandoned(marker: string): Promise<boolean> {
+/** Old, the directory still the one identified by `ino` around the owner read, and its owner provably gone. */
+async function abandoned(marker: string, ino: bigint): Promise<boolean> {
   try {
-    if (Date.now() - (await stat(marker)).mtimeMs < RECLAIM_STALE_MS) return false;
-    const pid = Number((await readFile(join(marker, 'owner'), 'utf8').catch(() => '')).trim());
+    const info = await stat(marker, { bigint: true });
+    if (info.ino !== ino || Date.now() - Number(info.mtimeMs) < RECLAIM_STALE_MS) return false;
+    const pid = Number(await readOwnerText(marker));
+    if ((await stat(marker, { bigint: true })).ino !== ino) return false;
     return !(Number.isInteger(pid) && pid > 0 && alive(pid));
   } catch { return false; }
-}
-
-/** Rename first, so the path is free at once and two removers cannot both act on whatever appears there next. */
-async function removeByRename(path: string): Promise<boolean> {
-  const claimed = `${path}.stale-${process.pid}-${randomUUID()}`;
-  try { await rename(path, claimed); } catch { return false; /* already gone or held: the caller retries */ }
-  await rm(claimed, { recursive: true, force: true }).catch(() => { /* a leftover tombstone holds no lock */ });
-  return true;
 }

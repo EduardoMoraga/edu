@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { AgentId } from '../core/agent.js';
-import { holdsLock, reclaimStaleLock, releaseLock, writeLockToken } from '../platform/file-lock.js';
+import { holdsLock, readOwnerText, reclaimStaleLock, releaseLock, writeLockToken } from '../platform/file-lock.js';
 import { assertInsideBrain, isUnsafeBrainPath } from './safe-path.js';
 
 /** Lock wait; `lockTiming` lets tests shorten it. Not part of the public API. */
@@ -145,15 +145,18 @@ async function removeOwnedLock(dir: string): Promise<void> {
   }
 }
 
-/** The owner file: a bare process id, or a turn's JSON record. Unreadable or malformed fields come back absent. */
+/**
+ * The owner file: a bare process id, or a turn's JSON record. Malformed fields come back absent; a missing file
+ * reads as empty. A file that exists but cannot be read throws: that ownership is indeterminate, not gone.
+ */
 async function readOwner(dir: string): Promise<Partial<TurnOwner>> {
-  const text = (await readFile(join(dir, 'owner'), 'utf8').catch(() => '')).trim();
+  const text = await readOwnerText(dir);
   if (!text.startsWith('{')) return { pid: Number(text) };
   try { return JSON.parse(text) as Partial<TurnOwner>; } catch { return {}; }
 }
 
 async function heldBy(dir: string): Promise<string> {
-  const { agent, pid, host, at } = await readOwner(dir);
+  const { agent, pid, host, at } = await readOwner(dir).catch(() => ({} as Partial<TurnOwner>));
   return agent ? `, held by ${agent} (pid ${pid} on ${host} since ${at})` : '';
 }
 

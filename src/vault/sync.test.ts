@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { appendLog, journalName } from '../brain/catalog.js';
-import { parseMarkdownLenient } from '../brain/frontmatter.js';
-import { isVerifiedLesson } from '../brain/learning.js';
+import { parseMarkdownLenient, serializeMarkdown } from '../brain/frontmatter.js';
+import { feedbackUsage, isVerifiedLesson } from '../brain/learning.js';
 import { logLockDir } from '../brain/note-lock.js';
 import { CHEIL_REMOTE } from '../profile/profile.js';
 import { REBASE_MARKER, REBASE_NONCE, conflictBranches, ensureRepoFiles, feedbackOf, isAppendOnly, isEduBase, isEmptySession, isGenerated, mergeAppendOnly, mergeCounters, remoteUrl, syncBrain, trackedConflictCopies, withoutCounters } from './sync.js';
@@ -334,6 +334,46 @@ describe('edu sync', () => {
     expect(existsSync(join(b.vault, '.git', 'rebase-merge')) || existsSync(join(b.vault, '.git', 'rebase-apply'))).toBe(true);
   });
 
+  it('never stamps, settles or aborts a rebase a person starts while sync is fetching', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    let before = '';
+    let started = false;
+    const result = await syncBrain({ eduHome: b.home, host: 'b', env, hooks: { afterFetch: async () => {
+      if (started) return;
+      started = true;
+      // The person's own rebase, begun between sync's fetch and its next critical section; it stops on the conflict.
+      try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stopped */ }
+      before = git(b.vault, 'rev-list', '--all', '--count');
+    } } });
+    expect(started).toBe(true);
+    expect(result.state).toBe('busy');
+    expect(result.message).toMatch(/did not start/);
+    const dir = join(b.vault, '.git', 'rebase-merge');
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(join(dir, REBASE_NONCE))).toBe(false);
+    expect(read(b, '01-CONOCIMIENTO/1-canonical/D-x.md')).toMatch(/<<<<<<<|edited on/);
+    expect(git(b.vault, 'rev-list', '--all', '--count')).toBe(before);
+  });
+
+  it('changes nothing when a person switches branch while sync is fetching', async () => {
+    write(b, 'notes.md', 'mine\n');
+    let switched = false;
+    const result = await syncBrain({ eduHome: b.home, host: 'b', env, hooks: { afterFetch: async () => {
+      if (switched) return;
+      switched = true;
+      git(b.vault, 'checkout', '-q', '-b', 'person-branch');
+      write(b, 'draft.md', 'not for sync\n');
+    } } });
+    expect(result.state).toBe('busy');
+    expect(result.message).toMatch(/left branch main/);
+    expect(git(b.vault, 'symbolic-ref', '--short', 'HEAD')).toBe('person-branch');
+    expect(git(b.vault, 'status', '--porcelain')).toContain('draft.md');
+    expect(git(b.vault, 'log', '--oneline', 'main..person-branch')).toBe('');
+  });
+
   it('aborts and redoes its own interrupted rebase', async () => {
     write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
     await sync(a, 'a');
@@ -660,6 +700,22 @@ describe('sync helpers', () => {
     expect(feedbackOf(at(1, ['v:e0'], 5))).toBe(feedbackOf(at(1, ['v:e0'], 9)));
     expect(feedbackOf(at(1, ['v:e0'], 5))).not.toBe(feedbackOf(at(1, ['v:e0', 'a:e9'], 5)));
   });
+  it('takes a shared event back from the counter its recorded outcome raised', () => {
+    const verified = (eventId: string) => ({ eventId, verified: true });
+    const text = (usage: object) => serializeMarkdown({ id: 'L-x', usage }, 'Same\n');
+    const base = { uses: 0, wins: 0, losses: 0 };
+    // Both machines recorded the same verified loss; each also recorded a distinct verified win.
+    const shared = feedbackUsage(base, false, new Date(), verified('shared-loss'));
+    const up = feedbackUsage(shared, true, new Date(), verified('win-up'));
+    const mine = feedbackUsage(shared, true, new Date(), verified('win-mine'));
+    expect(up.outcomes).toEqual({ 'shared-loss': 'loss', 'win-up': 'win' });
+    const usage = parseMarkdownLenient(mergeCounters(text(up), text(mine), text(base))).meta.usage as Record<string, unknown>;
+    // Three distinct events: two wins and one loss, never one win and two losses.
+    expect(usage).toMatchObject({ wins: 2, losses: 1, verifiedWins: 2, verifiedLosses: 1 });
+    expect(usage.outcomes).toEqual({ 'shared-loss': 'loss', 'win-up': 'win', 'win-mine': 'win' });
+    expect([...(usage.events as string[])].sort()).toEqual(['v:shared-loss', 'v:win-mine', 'v:win-up']);
+  });
+
   it('counts each distinct feedback event once when both sides recorded it', () => {
     const at = (wins: number, events: string[]) => `---\nid: D-x\nusage:\n  uses: 1\n  wins: ${wins}\n  verifiedWins: ${wins}\n  events:\n${events.map(event => `    - ${event}\n`).join('')}---\n\nSame\n`;
     // Two distinct events since a shared base: one on both sides, one only upstream. Never three.
