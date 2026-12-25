@@ -25,6 +25,12 @@ export function assertFeedbackContext(context: FeedbackContext): void {
   if (value.evidence !== undefined && !(Array.isArray(value.evidence) && value.evidence.every(item => typeof item === 'string'))) throw new Error('Feedback context evidence must be an array of strings');
 }
 
+/** Event outcomes from frontmatter: only `win` / `loss` values under string keys survive. */
+export function outcomesOf(value: unknown): Record<string, 'win' | 'loss'> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, 'win' | 'loss'] => entry[1] === 'win' || entry[1] === 'loss'));
+}
+
 /** Tolerates hand-edited or older frontmatter: wrong-typed counters and event lists are treated as absent, never as proof. */
 function sanitizeUsage(usage: UsageStats | undefined): UsageStats {
   const raw = (usage && typeof usage === 'object' ? usage : {}) as unknown as Record<string, unknown>;
@@ -33,6 +39,7 @@ function sanitizeUsage(usage: UsageStats | undefined): UsageStats {
   if ('verifiedWins' in raw) out.verifiedWins = count(raw.verifiedWins);
   if ('verifiedLosses' in raw) out.verifiedLosses = count(raw.verifiedLosses);
   if ('events' in raw) out.events = Array.isArray(raw.events) ? raw.events.filter((key): key is string => typeof key === 'string') : [];
+  if ('outcomes' in raw) out.outcomes = outcomesOf(raw.outcomes);
   return out;
 }
 
@@ -57,6 +64,8 @@ export function feedbackUsage(usage: UsageStats | undefined, helpful: boolean, n
     else next.verifiedLosses = (current.verifiedLosses ?? 0) + 1;
   }
   next.events = [...events.filter(key => key !== advisory || !context.verified), context.verified ? verified : advisory];
+  // The outcome is kept with the event, so a merge of two machines' feedback knows which counter it raised.
+  next.outcomes = { ...current.outcomes, [context.eventId]: helpful ? 'win' : 'loss' };
   return next;
 }
 
