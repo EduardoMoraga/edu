@@ -77,6 +77,9 @@ export async function agentIntro(eduRoot: string): Promise<string> {
   ].filter(Boolean).join('\n');
 }
 
+/** Paths already reported, so a repeated brief does not warn again for the same symlink. */
+const warnedGuidanceLinks = new Set<string>();
+
 async function identityCore(path?: string): Promise<string> {
   if (!path) return '';
   const intro = await agentIntro(dirname(path));
@@ -86,7 +89,10 @@ async function identityCore(path?: string): Promise<string> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return intro;
     // Dotfile managers symlink EDU.md. HTTP initialize still refuses that link. A local brief skips it.
     if (isGuidanceLinkError(error)) {
-      process.emitWarning(`${error.message}; identity core skipped`, 'EduWarning');
+      if (!warnedGuidanceLinks.has(path)) {
+        warnedGuidanceLinks.add(path);
+        process.emitWarning(`${error.message}; identity core skipped`, 'EduWarning');
+      }
       return intro;
     }
     throw error;

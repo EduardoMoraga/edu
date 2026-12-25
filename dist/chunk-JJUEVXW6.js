@@ -2,7 +2,7 @@ import {
   isGuidanceLinkError,
   readGuidanceFile,
   stripHiddenInstructionChars
-} from "./chunk-H72E5E7C.js";
+} from "./chunk-WIQDN5GH.js";
 import {
   estimateTokens,
   truncateToTokens
@@ -53,4 +53,4 @@ export {
   boundInstructions,
   loadInstructions
 };
-//# sourceMappingURL=chunk-5CFYWQIK.js.map
+//# sourceMappingURL=chunk-JJUEVXW6.js.map

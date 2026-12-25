@@ -12,14 +12,21 @@ export const GUIDANCE_BYTE_CAP = 64 * 1024;
 
 /**
  * Characters that can hide text from a person reading EDU.md.
- * Kept: LRM and RLM, ZWNJ (U+200C, Persian and Indic), and ZWJ (U+200D, emoji sequences).
- * Stripped: bidi overrides and isolates, the Arabic letter mark, word joiner and invisible
- * operators (U+2060–U+2064), BOM, zero-width space, Unicode tags (U+E0000–U+E007F), and
- * supplementary variation selectors (U+E0100–U+E01EF).
+ * Kept: LRM and RLM, and one ZWNJ (U+200C, Persian and Indic) or ZWJ (U+200D, emoji sequences).
+ * A run of two or more ZWNJ/ZWJ characters is removed; a single one between letters or emoji stays.
+ * Stripped: soft hyphen (U+00AD), Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), bidi overrides
+ * and isolates, the Arabic letter mark, word joiner and invisible operators (U+2060–U+2064), BOM,
+ * zero-width space, Unicode tags (U+E0000–U+E007F), and supplementary variation selectors
+ * (U+E0100–U+E01EF).
  */
 function isHiddenInstructionChar(code: number): boolean {
-  return code === 0x061c
+  return code === 0x00ad
+    || code === 0x061c
+    || code === 0x115f
+    || code === 0x1160
     || code === 0x200b
+    || code === 0x3164
+    || code === 0xffa0
     || (code >= 0x202a && code <= 0x202e)
     || (code >= 0x2060 && code <= 0x2064)
     || (code >= 0x2066 && code <= 0x2069)
@@ -27,6 +34,8 @@ function isHiddenInstructionChar(code: number): boolean {
     || (code >= 0xe0000 && code <= 0xe007f)
     || (code >= 0xe0100 && code <= 0xe01ef);
 }
+
+const isJoiner = (code: number) => code === 0x200c || code === 0x200d;
 
 export class GuidanceLinkError extends Error {
   readonly code = 'guidance-symlink' as const;
@@ -40,10 +49,25 @@ export const isGuidanceLinkError = (error: unknown): error is GuidanceLinkError 
 
 export function stripHiddenInstructionChars(text: string): string {
   let kept = '';
+  let pendingJoiner = '';
+  let joinerRun = 0;
+  const flushJoiners = () => {
+    if (joinerRun === 1) kept += pendingJoiner;
+    pendingJoiner = '';
+    joinerRun = 0;
+  };
   for (const char of text) {
     const code = char.codePointAt(0);
-    if (code === undefined || !isHiddenInstructionChar(code)) kept += char;
+    if (code === undefined || isHiddenInstructionChar(code)) continue;
+    if (isJoiner(code)) {
+      if (joinerRun === 0) pendingJoiner = char;
+      joinerRun += 1;
+      continue;
+    }
+    flushJoiners();
+    kept += char;
   }
+  flushJoiners();
   return kept;
 }
 

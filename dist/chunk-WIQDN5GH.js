@@ -3,8 +3,9 @@ import { constants } from "fs";
 import { lstat, open } from "fs/promises";
 var GUIDANCE_BYTE_CAP = 64 * 1024;
 function isHiddenInstructionChar(code) {
-  return code === 1564 || code === 8203 || code >= 8234 && code <= 8238 || code >= 8288 && code <= 8292 || code >= 8294 && code <= 8297 || code === 65279 || code >= 917504 && code <= 917631 || code >= 917760 && code <= 917999;
+  return code === 173 || code === 1564 || code === 4447 || code === 4448 || code === 8203 || code === 12644 || code === 65440 || code >= 8234 && code <= 8238 || code >= 8288 && code <= 8292 || code >= 8294 && code <= 8297 || code === 65279 || code >= 917504 && code <= 917631 || code >= 917760 && code <= 917999;
 }
+var isJoiner = (code) => code === 8204 || code === 8205;
 var GuidanceLinkError = class extends Error {
   code = "guidance-symlink";
   constructor(file) {
@@ -15,10 +16,25 @@ var GuidanceLinkError = class extends Error {
 var isGuidanceLinkError = (error) => error instanceof GuidanceLinkError;
 function stripHiddenInstructionChars(text) {
   let kept = "";
+  let pendingJoiner = "";
+  let joinerRun = 0;
+  const flushJoiners = () => {
+    if (joinerRun === 1) kept += pendingJoiner;
+    pendingJoiner = "";
+    joinerRun = 0;
+  };
   for (const char of text) {
     const code = char.codePointAt(0);
-    if (code === void 0 || !isHiddenInstructionChar(code)) kept += char;
+    if (code === void 0 || isHiddenInstructionChar(code)) continue;
+    if (isJoiner(code)) {
+      if (joinerRun === 0) pendingJoiner = char;
+      joinerRun += 1;
+      continue;
+    }
+    flushJoiners();
+    kept += char;
   }
+  flushJoiners();
   return kept;
 }
 async function readGuidanceFile(file, maxBytes = GUIDANCE_BYTE_CAP) {
@@ -52,4 +68,4 @@ export {
   stripHiddenInstructionChars,
   readGuidanceFile
 };
-//# sourceMappingURL=chunk-H72E5E7C.js.map
+//# sourceMappingURL=chunk-WIQDN5GH.js.map

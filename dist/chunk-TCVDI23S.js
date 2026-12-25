@@ -28,8 +28,8 @@ async function runSession(host, request) {
   }
   const [{ defaultConfig, loadConfig, loadCrewPolicy, stricterApprovals }, { orchestrate }, { buildContext }, { createEngine }] = await Promise.all([
     import("./config-X6PWX5YR.js"),
-    import("./run-QCARSBH7.js"),
-    import("./context-QNHTSOVS.js"),
+    import("./run-IQF3OEY6.js"),
+    import("./context-KIOMLCKJ.js"),
     import("./engine-ALBLXFYJ.js")
   ]);
   const configPath = join(primary.root, "config.json");
@@ -65,4 +65,4 @@ export {
   NO_CLI_MESSAGE,
   runSession
 };
-//# sourceMappingURL=chunk-VZOYYM5S.js.map
+//# sourceMappingURL=chunk-TCVDI23S.js.map

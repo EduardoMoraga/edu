@@ -13,7 +13,7 @@ Every case below was run from `src/mcp/security-adversarial.test.ts` against `fs
 
 `edu_brief` had the same hole on a second path. `identityCore` in `src/context/pack.ts` also used `readFile`. After a clean startup, replacing `EDU.md` with a symlink made the next `edu_brief` return the target. The profile guard does not treat an arbitrary POSIX path as another profile, so this was not caught by `assertBrainsBelongToProfile`.
 
-Fix: `readGuidanceFile` (`src/context/guidance.ts`) `lstat`s the path, throws `GuidanceLinkError` when it is a symlink, and opens it with `O_NOFOLLOW`. `loadInstructions` lets that error through, so HTTP startup fails closed. The error names the link path, not the target and not its contents. `identityCore` catches the same error, emits an `EduWarning`, and skips the identity core. A dotfile manager that symlinks `EDU.md` no longer crashes a local brief, and the brief still does not receive the target.
+Fix: `readGuidanceFile` (`src/context/guidance.ts`) `lstat`s the path, throws `GuidanceLinkError` when it is a symlink, and opens it with `O_NOFOLLOW`. `loadInstructions` lets that error through, so HTTP startup fails closed. The error names the link path, not the target and not its contents. `identityCore` catches the same error, emits one `EduWarning` per path, and skips the identity core. A later brief of that same path stays quiet. A dotfile manager that symlinks `EDU.md` no longer crashes a local brief, and the brief still does not receive the target.
 
 ### A symlinked tier directory was scanned
 
@@ -25,7 +25,7 @@ The brain root itself may still be a symlink (`~/.edu/brain` → a vault). `lsta
 
 ### Hidden characters in the instruction channel
 
-Bidi overrides (U+202A–U+202E, U+2066–U+2069), the Arabic letter mark (U+061C), invisible operators (U+2061–U+2064), zero-width space, word joiner, BOM, Unicode tags (U+E0000–U+E007F), and supplementary variation selectors (U+E0100–U+E01EF) are stripped in the instruction loader and in the brief identity core. ZWNJ (U+200C) and ZWJ (U+200D) stay, so Persian, Indic, and emoji sequences are unchanged. Left-to-right and right-to-left marks stay. Note bodies are not rewritten.
+Bidi overrides (U+202A–U+202E, U+2066–U+2069), the Arabic letter mark (U+061C), invisible operators (U+2061–U+2064), zero-width space, word joiner, BOM, soft hyphen (U+00AD), Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), Unicode tags (U+E0000–U+E007F), and supplementary variation selectors (U+E0100–U+E01EF) are stripped in the instruction loader and in the brief identity core. One ZWNJ (U+200C) or ZWJ (U+200D) stays, so Persian, Indic, and emoji sequences are unchanged. A run of two or more consecutive ZWNJ or ZWJ characters is removed. Left-to-right and right-to-left marks stay. Note bodies are not rewritten.
 
 ### Guidance files were read whole before the token cut
 
@@ -50,7 +50,7 @@ These held on this tree (the symlink and bidi cases above failed before the fix;
 
 ## Open and residual risks
 
-- **Unauthenticated loopback.** With no `EDU_MCP_TOKEN`, any local process can call `127.0.0.1`. That is the default. Remote binds still require `--allow-remote` and a token.
+- **Unauthenticated loopback.** A local process can call `127.0.0.1` only when both `EDU_MCP_TOKEN` and `EDU_MCP_TOKEN_FILE` are absent (unset or empty). If either is set, every MCP request needs a matching Bearer token. That open loopback is the default. Remote binds still require `--allow-remote` and a token.
 - **Localhost origins on another port.** `Origin: http://localhost:3000` is accepted (`src/mcp/http.test.ts`). A browser page served from another loopback port can call an unauthenticated server. Other origins are refused. A token closes this for browsers that cannot read the header.
 - **Host parsing vs the adapter.** `isLoopbackHost` uses `new URL('http://' + host)`, which treats `evil.example@127.0.0.1` as `127.0.0.1`. On this stack the adapter answers 400 before a session exists. A later HTTP stack that trusted only `isLoopbackHost` would need that header rejected first.
 - **Body cap is the SDK default.** Oversized bodies stop at 4MiB inside `@modelcontextprotocol/sdk` (`readRequestBody`). This server does not pass its own `maxRequestBodySize`. A short body advertised with a huge `Content-Length` reset the socket in an early probe instead of returning a clean 413; it did not create a session. The tested case is a real body over the cap.
@@ -61,6 +61,6 @@ These held on this tree (the symlink and bidi cases above failed before the fix;
 - **Token-file race.** The mode check and the read are two calls. A local writer who can replace the file in between can present a different token. The value is still never logged.
 - **Windows token ACLs.** The owner-only mode check is skipped on `win32`, because Node does not report Unix permission bits. A token file other Windows accounts can read is not refused. The POSIX refusal is unchanged.
 - **Case-sensitive NTFS.** Allowlist membership uses `path.relative`. On Windows that comparison folds case, which matches a normal case-insensitive volume. A directory with case sensitivity enabled could contain both `2-episodic` and `2-EPISODIC`, and both would pass an allowlist of `2-episodic`. That layout was not created.
-- **Session id.** The server generates it and refuses fixation. Anyone who later learns the UUID can use that session. It is a loopback capability, not a second secret.
+- **Session id.** The server generates it and refuses fixation. The UUID is not a credential. When Bearer auth is configured, a request that presents only that session id is 401. When both token variables are absent, anyone on loopback who learns the UUID can use that session.
 - **OAuth 2.1.** PKCE, dynamic registration, refresh rotation, revocation, and consent CSRF are not implemented on this branch. This audit does not call them safe or unsafe. Discovery does not perform an outbound fetch.
 - **Not exercised here.** Real Windows junctions and 8.3 short-name expansion were not created. Per-directory case sensitivity was not enabled. Private Network Access in old browsers was not tested. `edu mcp` over stdio shares the guidance reader and the note walk after this change; it was not given its own HTTP-style host checks because it has no HTTP listener.

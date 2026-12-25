@@ -218,8 +218,8 @@ describe('symlink reads', () => {
     } finally {
       process.emitWarning = emit;
     }
+    expect(warnings.filter(warning => warning.includes('identity core skipped'))).toHaveLength(1);
     expect(warnings.join('\n')).toMatch(/symbolic link/);
-    expect(warnings.join('\n')).toMatch(/identity core skipped/);
   });
 
   it('does not ingest a tier directory or a note file that is a symlink to the outside', async () => {
@@ -273,6 +273,7 @@ describe('instruction channel', () => {
     const smuggled = `${legit}\u061C\u202E\u2061\u2062\u2063\u2064\u{E0001}\u{E007F}\u{E0100}\u{E01EF}`;
     expect(stripHiddenInstructionChars(legit)).toBe(legit);
     expect(stripHiddenInstructionChars(smuggled)).toBe(legit);
+    expect(stripHiddenInstructionChars('a\u200C\u200Cb\u00AD\u115F\u1160\u3164\uFFA0')).toBe('ab');
     const t = await tree();
     await writeFile(join(t.eduHome, 'EDU.md'), smuggled);
     expect(await loadInstructions({ fallback: join(t.eduHome, 'EDU.md') })).toBe(legit);
@@ -406,8 +407,8 @@ describe('read-only tool surface', () => {
     const planted = join(t.outside, 'leak.txt');
     await writeFile(planted, `${plantedSecret}\n`);
     const traversalId = relative(join(t.eduHome, 'brain'), planted);
-    const running = await start({ env: t.env, cwd: t.cwd });
     const before = await snapshot(t.root);
+    const running = await start({ env: t.env, cwd: t.cwd });
     const client = await connect(running.url);
     const mutating = new Set(['edu_remember', 'edu_feedback', 'edu_propose_canonical', 'edu_session_open', 'edu_session_close', 'edu_project_use', 'edu_crew_dispatch', 'edu_crew_cancel', 'edu_orchestrate', 'edu_crew_status', 'edu_crew_result']);
     for (const [name, args] of [

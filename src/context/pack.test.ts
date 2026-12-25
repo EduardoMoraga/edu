@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -66,6 +66,26 @@ describe('context packs', () => {
     expect(pack.text).toContain('Release episode');
     expect(pack.text).toContain('checksum V9');
     expect(pack.sections.flatMap(section => section.noteIds).filter(id => id === canonical.meta.id)).toHaveLength(1);
+  });
+
+  it('warns once when EDU.md is a symlink and still omits the target', async () => {
+    const { root, brain, eduMdPath } = await fixture();
+    const target = join(root, 'real.md');
+    await writeFile(target, 'SECRET-TARGET\n');
+    await rm(eduMdPath);
+    await symlink(target, eduMdPath);
+    const warnings: string[] = [];
+    const emit = process.emitWarning;
+    process.emitWarning = ((warning: string | Error) => { warnings.push(String(warning)); }) as typeof process.emitWarning;
+    try {
+      const first = await brief(brain, 400, { eduMdPath });
+      const second = await brief(brain, 400, { eduMdPath });
+      expect(first).not.toContain('SECRET-TARGET');
+      expect(second).not.toContain('SECRET-TARGET');
+    } finally {
+      process.emitWarning = emit;
+    }
+    expect(warnings.filter(warning => warning.includes('identity core skipped'))).toHaveLength(1);
   });
 
   it('makes a deterministic brief with only the last three episodes', async () => {

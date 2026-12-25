@@ -24,7 +24,7 @@ import {
   sessionEnd,
   sessionStart,
   workspaceBrief
-} from "./chunk-DPC2MZZF.js";
+} from "./chunk-TS6STHGF.js";
 import {
   statuslineText
 } from "./chunk-CNEHHRXQ.js";
@@ -204,7 +204,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-SJOOKH7I.js");
+      const { runContextBench } = await import("./bench-context-6W5HQATE.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -888,7 +888,7 @@ function parseCli2(value) {
 }
 function registerCrew(program, ctx) {
   const crew = async (cwd, extra = {}) => {
-    const [ws, { createCrew }] = await Promise.all([openWorkspace(ctx, cwd), import("./crew-WNAZMAWW.js")]);
+    const [ws, { createCrew }] = await Promise.all([openWorkspace(ctx, cwd), import("./crew-4PW3DGOS.js")]);
     return createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: cwd, ...extra });
   };
   const print = (json2, value, view) => {
@@ -949,7 +949,7 @@ function registerCrew(program, ctx) {
     const policy = decodeWorkerPolicy(ctx.env[CREW_POLICY_ENV]);
     if (!ctx.env[CREW_POLICY_ENV] || policy.job === void 0) return refuse("this internal entry point runs only jobs started by `edu crew dispatch` or `edu run --detach`");
     try {
-      const { runWorker } = await import("./crew-WNAZMAWW.js");
+      const { runWorker } = await import("./crew-4PW3DGOS.js");
       await runWorker(id, { brainRoot: ctx.env[CREW_BRAIN_ENV] || globalRoot, globalRoot, policy });
     } catch (error) {
       ctx.err(`Crew worker failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1826,7 +1826,7 @@ var DEFAULT_MIN_TRIALS = 10;
 function registerEvaluation(program, ctx) {
   const evaluation = program.command("eval").description("honest evaluation of memory: trial aggregation and a deterministic behaviour suite (no model calls)");
   evaluation.command("aggregate").description("aggregate recorded trials (native-clean, edu-cold, memory-static, memory-adaptive) for one model and harness").argument("<file>", 'JSON file: an array of trials or { "trials": [...] }').option("--min-trials <n>", "minimum trials per arm before a comparison is reported", String(DEFAULT_MIN_TRIALS)).option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }, file) => {
-    const { aggregateTrials, parseTrials } = await import("./eval-EJ6PFMZ6.js");
+    const { aggregateTrials, parseTrials } = await import("./eval-3Z24DLFQ.js");
     const trials = parseTrials(JSON.parse(await readFile6(resolve6(g.cwd, file ?? ""), "utf8")));
     const report = aggregateTrials(trials, { minTrialsPerArm: parseIntOption(opts.minTrials ?? String(DEFAULT_MIN_TRIALS), "--min-trials") });
     if (opts.json || g.json) return printJson(ctx, report);
@@ -1837,7 +1837,7 @@ function registerEvaluation(program, ctx) {
     for (const limit of report.limits) ctx.out(`- ${limit}`);
   }));
   evaluation.command("suite").description("run the deterministic transfer -> distractor -> correction memory suite in temporary brains").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }) => {
-    const { aggregateTrials, runMemorySuite } = await import("./eval-EJ6PFMZ6.js");
+    const { aggregateTrials, runMemorySuite } = await import("./eval-3Z24DLFQ.js");
     const result = await runMemorySuite();
     const report = aggregateTrials(result.trials);
     if (opts.json || g.json) return printJson(ctx, { ...result, aggregate: report });
@@ -1888,7 +1888,7 @@ function registerIntegrations(program, ctx) {
   );
   program.command("mcp").description("serve the brain over MCP (stdio) for any MCP-capable CLI").action(
     action(ctx, async ({ g }) => {
-      const { runStdioServer } = await import("./stdio-FXCRF25W.js");
+      const { runStdioServer } = await import("./stdio-NVPR5F4E.js");
       await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -1954,7 +1954,7 @@ function registerLearn(program, ctx) {
       const ws = await openWorkspace(ctx, g.cwd);
       const config = await effectiveConfig(ws.primary.root, []);
       const budgetTokens = opts.budget ? parseIntOption(opts.budget, "--budget") : config.context.budgetTokens;
-      const { buildContext } = await import("./context-QNHTSOVS.js");
+      const { buildContext } = await import("./context-KIOMLCKJ.js");
       const pack = await buildContext(ws.brain, { budgetTokens, ...opts.query ? { query: opts.query } : {} }, { eduMdPath: join10(ws.primary.root, "EDU.md"), trackUsage: false });
       if (g.json || opts.json) return printJson(ctx, pack);
       const { glyphs } = look(ctx);
@@ -2104,7 +2104,7 @@ function resolveMcpLaunch(flags, base) {
 
 // src/cli/commands/mcp.ts
 async function profilePathGuard(profile, physical) {
-  const resolvePhysical = physical ?? (await import("./http-J3HQ7AJQ.js")).physicalPath;
+  const resolvePhysical = physical ?? (await import("./http-W5Z5I6DN.js")).physicalPath;
   const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) };
   return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
@@ -2117,13 +2117,13 @@ function registerMcpProject(program, ctx) {
       const profile = launch.transport === "http" || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : void 0;
       if (profile) assertExpectedProfile(profile, launch.expectedProfile);
       if (launch.transport === "stdio") {
-        const { loadInstructions } = await import("./instructions-XKE4NT3V.js");
+        const { loadInstructions } = await import("./instructions-WNYFJ37S.js");
         const instructions = launch.instructionsPath ? await loadInstructions({ explicit: launch.instructionsPath }) : void 0;
-        const { runStdioServer } = await import("./stdio-FXCRF25W.js");
+        const { runStdioServer } = await import("./stdio-NVPR5F4E.js");
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
-      const { startHttpServer } = await import("./http-J3HQ7AJQ.js");
+      const { startHttpServer } = await import("./http-W5Z5I6DN.js");
       if (!profile) throw new Error("HTTP MCP needs the session profile of the served home");
       const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile) });
       const policy = launch.options.policy;
@@ -2198,7 +2198,7 @@ function registerWatch(program, ctx) {
     action(ctx, async ({ g, opts, cmd }, jobId) => {
       const pollMs = parseIntOption(opts.poll ?? "500", "--poll");
       const ws = await openWorkspace(ctx, g.cwd);
-      const [{ createCrew }, { fsCrewSource }] = await Promise.all([import("./crew-WNAZMAWW.js"), import("./crew-5U6BYNNZ.js")]);
+      const [{ createCrew }, { fsCrewSource }] = await Promise.all([import("./crew-4PW3DGOS.js"), import("./crew-5U6BYNNZ.js")]);
       const crew = createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: g.cwd });
       const disk = fsCrewSource(ws.primary.root, (jobId2) => crew.status(jobId2));
       const source = {
@@ -2257,7 +2257,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-WC7R3H6F.js");
+  const { runHome } = await import("./live-FG4BRJIZ.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -2285,7 +2285,7 @@ function registerLive(program, ctx) {
       }
       if (!text) throw new Error("a goal is required");
       if (opts.detach) {
-        const [{ createCrew }, { isCrewWorker: isCrewWorker2 }] = await Promise.all([import("./crew-WNAZMAWW.js"), import("./store-Y7GK7NTL.js")]);
+        const [{ createCrew }, { isCrewWorker: isCrewWorker2 }] = await Promise.all([import("./crew-4PW3DGOS.js"), import("./store-Y7GK7NTL.js")]);
         if (isCrewWorker2(ctx.env)) throw new Error("A crew worker cannot start detached runs");
         const ws = await openWorkspace(ctx, g.cwd);
         const job = await createCrew({ brainRoot: ws.primary.root, locations: ws.locations, workspaceRoot: g.cwd, engineFactory: ctx.engineFactory, detectClis: ctx.detectClis }).orchestrate({
@@ -2303,7 +2303,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-WC7R3H6F.js");
+        const { runInTui } = await import("./live-FG4BRJIZ.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -2324,7 +2324,7 @@ function registerLive(program, ctx) {
       const run = await loadRun(opts.replay);
       for (const issue of run.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run.events);
-      const { playInTui } = await import("./live-WC7R3H6F.js");
+      const { playInTui } = await import("./live-FG4BRJIZ.js");
       await playInTui(timedEvents(run.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2339,7 +2339,7 @@ function registerLive(program, ctx) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-WC7R3H6F.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-FG4BRJIZ.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2348,7 +2348,7 @@ async function runPlain(ctx, g, goal, mode, cli, harnessLevel, playbook, yes, al
   const available = ctx.availableClis ?? await ctx.detectClis();
   if (!available.length) throw new Error(t(g.lang, "run.noCli"));
   if (!yes && !ctx.stdinIsTTY) throw new Error("Plain runs require --yes when stdin is not a TTY");
-  const { executeRun } = await import("./session-ANY7WJJM.js");
+  const { executeRun } = await import("./session-C5TTIMIW.js");
   const format = createPlainFormatter(getGlyphs(ctx.env));
   const abort = new AbortController();
   const onSigint = () => {
@@ -2723,4 +2723,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-2UTDKC4C.js.map
+//# sourceMappingURL=chunk-7IVDHLCK.js.map

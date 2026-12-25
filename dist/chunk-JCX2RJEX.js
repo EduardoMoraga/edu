@@ -2,7 +2,7 @@ import {
   isGuidanceLinkError,
   readGuidanceFile,
   stripHiddenInstructionChars
-} from "./chunk-H72E5E7C.js";
+} from "./chunk-WIQDN5GH.js";
 import {
   estimateTokens,
   truncateToTokens
@@ -63,6 +63,7 @@ async function agentIntro(eduRoot) {
     identity.tone ? `Tone: ${identity.tone}` : ""
   ].filter(Boolean).join("\n");
 }
+var warnedGuidanceLinks = /* @__PURE__ */ new Set();
 async function identityCore(path) {
   if (!path) return "";
   const intro = await agentIntro(dirname(path));
@@ -72,7 +73,10 @@ async function identityCore(path) {
   } catch (error) {
     if (error.code === "ENOENT") return intro;
     if (isGuidanceLinkError(error)) {
-      process.emitWarning(`${error.message}; identity core skipped`, "EduWarning");
+      if (!warnedGuidanceLinks.has(path)) {
+        warnedGuidanceLinks.add(path);
+        process.emitWarning(`${error.message}; identity core skipped`, "EduWarning");
+      }
       return intro;
     }
     throw error;
@@ -252,4 +256,4 @@ export {
   resolveBriefBudget,
   brief
 };
-//# sourceMappingURL=chunk-BKRA3WNY.js.map
+//# sourceMappingURL=chunk-JCX2RJEX.js.map

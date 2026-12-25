@@ -1,6 +1,6 @@
 import {
   createCrew
-} from "./chunk-5SUNFSWB.js";
+} from "./chunk-QG57N7NY.js";
 import {
   eduHomeOf,
   listWorkspaces,
@@ -42,7 +42,7 @@ import {
 import {
   brief,
   resolveBriefBudget
-} from "./chunk-BKRA3WNY.js";
+} from "./chunk-JCX2RJEX.js";
 import {
   estimateTokens,
   truncateToTokens
@@ -750,4 +750,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-SCMSNCDZ.js.map
+//# sourceMappingURL=chunk-D7Q3JKJI.js.map
