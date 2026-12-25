@@ -53,6 +53,8 @@ export interface RecallOptions {
    * false and records the ids it actually showed with `recordUse`.
    */
   recordUse?: boolean;
+  /** Answer-coverage floor (`SearchOptions.minAnswerCoverage`). Default ANSWER_COVERAGE_FLOOR; 0 returns every lexical hit. */
+  minAnswerCoverage?: number;
 }
 export interface MaintenanceReport { changed: string[]; promoted: string[]; retired: string[]; overdue: string[]; indexRebuilt: boolean }
 export interface BrainStats { total: number; byTier: Record<Tier, number>; byKind: Record<string, number>; byStatus: Record<string, number> }
