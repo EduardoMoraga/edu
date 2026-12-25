@@ -38,9 +38,11 @@ Al terminar un run normal, la consolidación local consume un número acotado de
 
 El servidor conserva el perfil completo por compatibilidad. Si no necesitas orquestación/crew,
 configura el MCP de tu host con argumentos `mcp --profile memory`, o con el entorno
-`EDU_MCP_PROFILE=memory`, y reinícialo. Declara 12 herramientas en vez de 18; omite los seis
+`EDU_MCP_PROFILE=memory`, y reinícialo. Declara 12 herramientas en vez de 21; omite los nueve
 schemas de crew/orquestación, sin borrar memoria ni ejecutar un modelo. `full` restaura el
-contrato completo. `edu_capabilities` del servidor muestra su perfil efectivo.
+contrato completo. `edu_capabilities` del servidor muestra su perfil efectivo. En modo HTTP
+(`edu mcp --http`), `--readonly` (por defecto) permite 8 herramientas en `full` o 6 en `memory`
+(excluye `edu_crew_status` y `edu_crew_result`), y `edu_project_use` siempre permanece bloqueado.
 
 Esto reduce el catálogo, no demuestra el mismo ahorro en factura: hosts como Pi pueden diferir
 schemas mediante Code Mode incluso en el perfil completo. Es una opción explícita del host;
@@ -54,6 +56,6 @@ La reutilización está probada a nivel de almacenamiento, MCP y construcción d
 
 ## Ámbito y seguridad
 
-En Pi, la integración estándar solicita un MCP fijado al workspace del host: no puede cambiar de cerebro solo con `edu_project_use` y conservar un brief distinto. Cambia el cwd del host y reinicia MCP. Las configuraciones manuales que sobrescriban ese registro deben revisarse por separado. Los demás clientes MCP pueden permitir selección explícita: verifica siempre el ámbito y conserva un ID por workspace.
+En Pi, la integración estándar solicita un MCP fijado al workspace del host: no puede cambiar de cerebro solo con `edu_project_use` y conservar un brief distinto. En `edu mcp --http`, `edu_project_use` también queda siempre bloqueado al workspace del servidor. Cambia el cwd del host y reinicia MCP. Las configuraciones manuales que sobrescriban ese registro deben revisarse por separado. Los demás clientes MCP locales por `stdio` pueden permitir selección explícita: verifica siempre el ámbito y conserva un ID por workspace.
 
 El historial sigue disponible aunque un elemento deje de recomendarse. La concurrencia de writers se controla, pero los ficheros Markdown no son una base de datos con transacciones multiarchivo y snapshots aislados. Los respaldos y journals son datos locales potencialmente privados: no los incluyas en el repositorio público.
