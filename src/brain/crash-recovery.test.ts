@@ -81,6 +81,29 @@ describe('a supersession interrupted between creating the new decision and rever
     // Settled once: a second run changes nothing.
     expect((await brain().maintain()).changed).not.toContain(old.meta.id);
   });
+
+  it('keeps the intent while a decision cannot be read, and completes it once it can', async () => {
+    const { project, brain, old } = await interrupted();
+    const successor = (await brain().read('D-use-postgres'))!;
+    const recorded = async () => readdir(join(brainPath(project), '.edu-local', 'supersessions')).catch(() => []);
+    expect(await recorded()).toHaveLength(1);
+    resetNoteCache();
+    // EIO (or EBUSY on Windows) on the successor while maintain lists the brain; its persistent cache cannot help.
+    crash.read = path => path === successor.path || path.endsWith('notes-cache.json');
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain().catch(() => undefined);
+    crash.read = undefined;
+    resetNoteCache();
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: active/);
+    expect(await recorded()).toHaveLength(1);
+    expect(warn.mock.calls.some(([message]) => String(message).includes('kept for a later run'))).toBe(true);
+    // Readers still see one active decision until the revert is written.
+    expect((await brain().read(old.meta.id))?.meta).toMatchObject({ status: 'reverted', superseded_by: successor.meta.id });
+    await brain().maintain();
+    resetNoteCache();
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: reverted/);
+    expect(await recorded()).toEqual([]);
+  });
 });
 
 describe('decisions an import links by supersedes (historical)', () => {
@@ -177,6 +200,30 @@ describe('a move interrupted after the copy, before the source was removed', () 
     expect(await exists(note.path)).toBe(true);
     expect(await exists(copy)).toBe(true);
     expect(await intents(project)).toHaveLength(1);
+    resetNoteCache();
+    await brain().maintain();
+    expect(await exists(note.path)).toBe(false);
+    expect(await intents(project)).toEqual([]);
+  });
+
+  it('keeps the intent and both ledgers unchanged when a copy no longer validates, and settles once it does', async () => {
+    const { project, global, brain, note, copy } = await interrupted();
+    const valid = await readFile(copy, 'utf8');
+    // A half-edited copy: its frontmatter does not parse, so it may still be this note.
+    await writeFile(copy, valid.replace(/^---\n/, '---\nid: [unclosed\n'));
+    resetNoteCache(); resetLedgerCache();
+    const ledgers = async () => [(await readLedger(project.root)).notes[note.meta.id], (await readLedger(global.root)).notes[note.meta.id]];
+    const before = await ledgers();
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain();
+    expect(await exists(note.path)).toBe(true);
+    expect(await exists(copy)).toBe(true);
+    expect(await intents(project)).toHaveLength(1);
+    resetLedgerCache();
+    expect(await ledgers()).toEqual(before);
+    expect(warn.mock.calls.some(([message]) => String(message).includes('not a valid note'))).toBe(true);
+    // Once the copy validates again it is this note, untouched since the copy: the move completes.
+    await writeFile(copy, valid);
     resetNoteCache();
     await brain().maintain();
     expect(await exists(note.path)).toBe(false);
