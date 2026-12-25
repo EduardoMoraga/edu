@@ -2105,25 +2105,22 @@ function resolveMcpLaunch(flags, base) {
 
 // src/cli/commands/mcp.ts
 async function profilePathGuard(profile, physical) {
-  const resolvePhysical = physical ?? (await import("./http-3QSCFEDY.js")).physicalPath;
+  const resolvePhysical = physical ?? (await import("./http-ZK24JN2Q.js")).physicalPath;
   const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) };
   return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
 function resolveOAuthFlags(flags) {
-  const given = [["--oauth", flags.oauth], ["--oauth-issuer", flags.oauthIssuer], ["--oauth-approval-secret", flags.oauthApprovalSecret]].filter(([, value]) => value !== void 0 && value !== false).map(([name]) => name);
+  const given = [["--oauth", flags.oauth], ["--oauth-issuer", flags.oauthIssuer]].filter(([, value]) => value !== void 0 && value !== false).map(([name]) => name);
   if (!given.length) return void 0;
   if (!flags.http) throw new Error(`${given.join(", ")} ${given.length === 1 ? "needs" : "need"} --http`);
-  return {
-    ...flags.oauthIssuer !== void 0 ? { issuer: flags.oauthIssuer } : {},
-    ...flags.oauthApprovalSecret !== void 0 ? { approvalSecret: flags.oauthApprovalSecret } : {}
-  };
+  return flags.oauthIssuer !== void 0 ? { issuer: flags.oauthIssuer } : {};
 }
 function registerMcpProject(program, ctx) {
   const mcp = program.commands.find((c) => c.name() === "mcp");
   if (!mcp) throw new Error("The mcp command must be registered before its --project option");
-  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home", collectProfile).option("--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)").option("--http", "serve Streamable HTTP instead of stdio (read-only by default)").option("--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote plus a token, or --oauth with --oauth-issuer)").option("--port <n>", "HTTP port (default 8787)").option("--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, or --oauth with --oauth-issuer").option("--readonly", "block every tool that changes memory or starts agents (default with --http)").option("--readwrite", "allow memory writes over --http").option("--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)").option("--allow-cheil-http", "allow --http on a cheil profile (refused by default)").option("--cors-origin <origin>", "with --http: let one browser origin call the server, e.g. https://app.example (never *)").option("--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)").option("--oauth", "with --http: run the built-in OAuth 2.1 authorization server (owner consent required); on a non-loopback --host also pass --allow-remote and --oauth-issuer").option("--oauth-issuer <url>", "with --http: public https origin clients reach this server at, e.g. https://edu.example.ts.net (implies --oauth; required with --allow-remote)").option("--oauth-approval-secret <secret>", "with --oauth: owner approval secret, 16+ characters (env EDU_OAUTH_APPROVAL_SECRET; default: generated and printed)").action(
+  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home", collectProfile).option("--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)").option("--http", "serve Streamable HTTP instead of stdio (read-only by default)").option("--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote plus a token, or --oauth with --oauth-issuer)").option("--port <n>", "HTTP port (default 8787)").option("--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, or --oauth with --oauth-issuer").option("--readonly", "block every tool that changes memory or starts agents (default with --http)").option("--readwrite", "allow memory writes over --http").option("--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)").option("--allow-cheil-http", "allow --http on a cheil profile (refused by default)").option("--cors-origin <origin>", "with --http: let one browser origin call the server, e.g. https://app.example (never *)").option("--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)").option("--oauth", "with --http: run the built-in OAuth 2.1 authorization server (owner consent with an approval secret from EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE, else generated and printed); on a non-loopback --host also pass --allow-remote and --oauth-issuer").option("--oauth-issuer <url>", "with --http: public https origin clients reach this server at, e.g. https://edu.example.ts.net (implies --oauth; required with --allow-remote)").action(
     action(ctx, async ({ g, opts }) => {
-      const { oauth: _oauth, oauthIssuer: _issuer, oauthApprovalSecret: _secret, ...mcpFlags } = opts;
+      const { oauth: _oauth, oauthIssuer: _issuer, ...mcpFlags } = opts;
       const oauth = resolveOAuthFlags(opts);
       const launch = resolveMcpLaunch(mcpFlags, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
       const profile = launch.transport === "http" || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : void 0;
@@ -2135,7 +2132,7 @@ function registerMcpProject(program, ctx) {
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
-      const { startHttpServer } = await import("./http-3QSCFEDY.js");
+      const { startHttpServer } = await import("./http-ZK24JN2Q.js");
       if (!profile) throw new Error("HTTP MCP needs the session profile of the served home");
       const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile), ...oauth ? { oauth } : {} });
       const policy = launch.options.policy;
@@ -2143,7 +2140,7 @@ function registerMcpProject(program, ctx) {
       ctx.err(`Edu MCP over HTTP: ${running.url} \xB7 ${access2} \xB7 profile ${running.profile.id}`);
       if (running.oauth) {
         ctx.err(`OAuth 2.1: issuer ${running.oauth.issuer} \xB7 resource ${running.oauth.resource}`);
-        ctx.err(running.oauth.generatedSecret ? `Owner approval secret for this run (type it on the consent page; never share it): ${running.oauth.approvalSecret}` : "Owner approval secret: the one you set (--oauth-approval-secret or EDU_OAUTH_APPROVAL_SECRET)");
+        ctx.err(running.oauth.generatedSecret ? `Owner approval secret for this run (type it on the consent page; never share it): ${running.oauth.approvalSecret}` : "Owner approval secret: the one you set (EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE)");
       }
       const stop = () => {
         void running.close();
@@ -2739,4 +2736,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-IDCZB5AO.js.map
+//# sourceMappingURL=chunk-OJCFLADM.js.map

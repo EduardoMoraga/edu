@@ -73,7 +73,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 // src/mcp/auth.ts
 import { createHash, timingSafeEqual } from "crypto";
 import { constants } from "fs";
-import { open } from "fs/promises";
+import { lstat, open } from "fs/promises";
 
 // src/mcp/acl.ts
 import { execFile } from "child_process";
@@ -144,6 +144,19 @@ async function assertOwnerOnlyAcl(targets, reader = readWindowsAcls) {
 var MIN_TOKEN_LENGTH = 32;
 var openReadOnly = (file, noFollow) => open(file, constants.O_RDONLY | (noFollow ? constants.O_NOFOLLOW ?? 0 : 0));
 async function readOwnerOnlyFile(file, label, opts = {}) {
+  let checked;
+  if (opts.noFollow) {
+    try {
+      const info = await (opts.lstat ?? lstat)(file);
+      if (info.isSymbolicLink()) throw new Error(`${label} must not be a symlink`);
+      checked = info;
+    } catch (error) {
+      const code = error.code;
+      if (code === "ENOENT") return void 0;
+      if (code === void 0) throw error;
+      throw new Error(`${label} cannot be read`);
+    }
+  }
   let handle;
   try {
     handle = await (opts.open ?? openReadOnly)(file, Boolean(opts.noFollow));
@@ -161,6 +174,7 @@ async function readOwnerOnlyFile(file, label, opts = {}) {
       throw new Error(`${label} cannot be read`);
     }
     if (!info.isFile()) throw new Error(`${label} must be a regular file`);
+    if (checked && (info.dev !== checked.dev || info.ino !== checked.ino)) throw new Error(`${label} changed while it was opened (a symlink swapped in?); refusing it`);
     if ((opts.platform ?? process.platform) !== "win32") {
       const uid = opts.uid ?? process.getuid?.();
       if (uid !== void 0 && info.uid !== uid) throw new Error(`${label} must be owned by the user running edu`);
@@ -180,16 +194,19 @@ function validateToken(token, source) {
   if (/\s/.test(token)) throw new Error(`${source} must not contain whitespace`);
   return token;
 }
-async function loadToken(env, source = {}) {
-  const inline = env.EDU_MCP_TOKEN;
-  const file = env.EDU_MCP_TOKEN_FILE?.trim();
+async function loadSecret(env, name, validate, source = {}) {
+  const inline = env[name];
+  const file = env[`${name}_FILE`]?.trim();
   const hasInline = inline !== void 0 && inline !== "";
-  if (hasInline && file) throw new Error("Set EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, not both");
-  if (hasInline) return validateToken(inline, "EDU_MCP_TOKEN");
+  if (hasInline && file) throw new Error(`Set ${name} or ${name}_FILE, not both`);
+  if (hasInline) return validate(inline, name);
   if (!file) return void 0;
-  const text = await readOwnerOnlyFile(file, "EDU_MCP_TOKEN_FILE", source);
-  if (text === void 0) throw new Error("EDU_MCP_TOKEN_FILE cannot be read");
-  return validateToken(text.replace(/^\uFEFF/, "").replace(/\r?\n$/, ""), "EDU_MCP_TOKEN_FILE");
+  const text = await readOwnerOnlyFile(file, `${name}_FILE`, source);
+  if (text === void 0) throw new Error(`${name}_FILE cannot be read`);
+  return validate(text.replace(/^\uFEFF/, "").replace(/\r?\n$/, ""), `${name}_FILE`);
+}
+function loadToken(env, source = {}) {
+  return loadSecret(env, "EDU_MCP_TOKEN", validateToken, source);
 }
 var digest = (value) => createHash("sha256").update(value, "utf8").digest();
 function bearerToken(header) {
@@ -242,7 +259,11 @@ function processAlive(pid) {
     return error.code === "EPERM";
   }
 }
-var LIVE = /* @__PURE__ */ new Set();
+var PROCESS_LOCKS = globalThis[/* @__PURE__ */ Symbol.for("edu.mcp.oauth-store.process-locks")] ??= {
+  started: Math.round(Date.now() - process.uptime() * 1e3),
+  released: /* @__PURE__ */ new Set()
+};
+var START_TOLERANCE_MS = 1e3;
 var UNPARSABLE_LOCK_GRACE_MS = 1e4;
 var RECLAIM_WAIT_MS = 3e3;
 async function readLock(path) {
@@ -256,13 +277,13 @@ async function readLock(path) {
   }
   try {
     const body = JSON.parse(text);
-    if (Number.isInteger(body.pid) && typeof body.generation === "string") return { text, body, mtimeMs };
+    if (Number.isInteger(body.pid) && typeof body.generation === "string" && (body.started === void 0 || Number.isFinite(body.started))) return { text, body, mtimeMs };
   } catch {
   }
   return { text, mtimeMs };
 }
 var LINK_UNSUPPORTED = /* @__PURE__ */ new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EINVAL"]);
-async function publishLock(path, text) {
+async function publishLock(path, text, linkFile = link) {
   const temp = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   const handle = await open2(temp, "wx", 384);
   try {
@@ -273,7 +294,7 @@ async function publishLock(path, text) {
       await handle.close();
     }
     try {
-      await link(temp, path);
+      await linkFile(temp, path);
       return true;
     } catch (error) {
       const code = error.code ?? "";
@@ -291,7 +312,7 @@ async function publishLock(path, text) {
     await rm(temp, { force: true }).catch(() => void 0);
   }
 }
-async function discardLock(path, expected) {
+async function discardLock(path, expected, linkFile = link) {
   const claimed = `${path}.${randomBytes(8).toString("hex")}.stale`;
   try {
     await rename(path, claimed);
@@ -299,12 +320,19 @@ async function discardLock(path, expected) {
     if (error.code === "ENOENT") return false;
     throw error;
   }
+  let keepClaimed = false;
   try {
-    if ((await readLock(claimed))?.text === expected) return true;
-    await link(claimed, path).catch(() => void 0);
+    const claimedLock = await readLock(claimed).catch((error) => {
+      keepClaimed = true;
+      throw error;
+    });
+    if (claimedLock?.text === expected) return true;
+    if (claimedLock) await publishLock(path, claimedLock.text, linkFile).catch(() => {
+      keepClaimed = true;
+    });
     return false;
   } finally {
-    await rm(claimed, { force: true }).catch(() => void 0);
+    if (!keepClaimed) await rm(claimed, { force: true }).catch(() => void 0);
   }
 }
 var corrupt = (path, what) => new Error(`${path} is corrupt (${what}); move it aside to start with no clients and no tokens`);
@@ -356,6 +384,8 @@ var OAuthStore = class _OAuthStore {
   generation = randomBytes(16).toString("hex");
   pid;
   closed = false;
+  /** A rename landed but its directory flush failed: nothing may be acknowledged until a flush succeeds. */
+  unflushed = false;
   /**
    * Opens (or starts) the store in an Edu home and takes its lock. Throws when another OAuth server holds the home,
    * and on a corrupt, foreign or over-shared file (the lock is released again).
@@ -375,14 +405,21 @@ var OAuthStore = class _OAuthStore {
     }
     return store;
   }
-  /** This store's lock payload: its pid and generation, the exact text removal later verifies. */
+  /** This store's lock payload: its pid, process start and generation, the exact text removal later verifies. */
   get lockText() {
-    return `${JSON.stringify({ pid: this.pid, generation: this.generation })}
-`;
+    return lockPayload(this.pid, this.generation);
   }
+  /**
+   * Whether a lock's owner is gone. Another pid: its process has exited. This pid: the lock was left by an earlier
+   * process that had the same pid, or by a store this process released. Any other lock naming this process is live,
+   * whichever module copy or thread holds it.
+   */
   stale(lock, isAlive) {
     if (!lock.body) return Date.now() - lock.mtimeMs > UNPARSABLE_LOCK_GRACE_MS;
-    return lock.body.pid === this.pid ? !LIVE.has(lock.body.generation) : !isAlive(lock.body.pid);
+    const { pid, started, generation } = lock.body;
+    if (pid !== this.pid) return !isAlive(pid);
+    if (started !== void 0 && Math.abs(started - PROCESS_LOCKS.started) > START_TOLERANCE_MS) return true;
+    return PROCESS_LOCKS.released.has(generation);
   }
   refused(lock) {
     const holder = lock?.body ? ` (pid ${lock.body.pid})` : "";
@@ -390,10 +427,11 @@ var OAuthStore = class _OAuthStore {
   }
   async acquire(isAlive) {
     await mkdir(dirname(this.lockPath), { recursive: true, mode: 448 });
-    LIVE.add(this.generation);
+    let published = false;
     try {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (await publishLock(this.lockPath, this.lockText)) {
+          published = true;
           if ((await readLock(this.lockPath))?.text !== this.lockText) throw this.refused(await readLock(this.lockPath));
           return;
         }
@@ -408,19 +446,20 @@ var OAuthStore = class _OAuthStore {
       }
       throw this.refused(await readLock(this.lockPath));
     } catch (error) {
-      LIVE.delete(this.generation);
+      PROCESS_LOCKS.released.add(this.generation);
+      if (published) await discardLock(this.lockPath, this.lockText).catch(() => void 0);
       throw error;
     }
   }
   /** Runs `step` holding the reclaim lock. A reclaim lock whose holder is gone is itself discarded (verified). */
   async reclaiming(isAlive, step) {
     const path = `${this.lockPath}.reclaim`;
-    const text = `${JSON.stringify({ pid: this.pid, generation: randomBytes(16).toString("hex") })}
-`;
+    const generation = randomBytes(16).toString("hex");
+    const text = lockPayload(this.pid, generation);
     const deadline = Date.now() + RECLAIM_WAIT_MS;
     while (!await publishLock(path, text)) {
       const holder = await readLock(path);
-      if (holder && (holder.body ? holder.body.pid !== this.pid && !isAlive(holder.body.pid) : Date.now() - holder.mtimeMs > UNPARSABLE_LOCK_GRACE_MS)) {
+      if (holder && this.stale(holder, isAlive)) {
         await discardLock(path, holder.text);
         continue;
       }
@@ -430,6 +469,7 @@ var OAuthStore = class _OAuthStore {
     try {
       await step();
     } finally {
+      PROCESS_LOCKS.released.add(generation);
       await discardLock(path, text);
     }
   }
@@ -444,8 +484,8 @@ var OAuthStore = class _OAuthStore {
     if (this.closed) return;
     await this.lock;
     this.closed = true;
+    PROCESS_LOCKS.released.add(this.generation);
     if ((await readLock(this.lockPath).catch(() => void 0))?.text === this.lockText) await discardLock(this.lockPath, this.lockText).catch(() => void 0);
-    LIVE.delete(this.generation);
   }
   async load() {
     const text = await readOwnerOnlyFile(this.path, this.path, { ...this.options, noFollow: true });
@@ -483,10 +523,17 @@ var OAuthStore = class _OAuthStore {
         try {
           await this.write(draft);
         } catch (error) {
-          if (error instanceof StoreDurabilityError) this.state = draft;
+          if (error instanceof StoreDurabilityError) {
+            this.state = draft;
+            this.unflushed = true;
+          }
           throw error;
         }
         this.state = draft;
+        this.unflushed = false;
+      } else if (this.unflushed) {
+        await this.flush();
+        this.unflushed = false;
       }
       return result;
     };
@@ -511,13 +558,25 @@ var OAuthStore = class _OAuthStore {
       open3 = false;
       await file.close();
       if (this.options.platform !== "win32") await chmod(temp, 384);
+      await this.assertLockHeld();
       await this.io.rename(temp, this.path);
     } catch (error) {
       if (open3) await file.close().catch(() => void 0);
       await rm(temp, { force: true }).catch(() => void 0);
       throw error;
     }
+    await this.flush();
+  }
+  /** Flushes the store's directory (POSIX); throws StoreDurabilityError on a real I/O failure. */
+  async flush() {
     if (this.options.platform !== "win32") await syncDirectory(dirname(this.path), this.io.openDir ?? DEFAULT_IO.openDir);
+  }
+  /**
+   * Resolves once every change this store acknowledged or applied is durable: retries a directory flush that failed
+   * earlier (throws StoreDurabilityError if it fails again). Call before acknowledging an answer that changes nothing.
+   */
+  settle() {
+    return this.exclusive(() => ({ result: void 0, changed: false }));
   }
   clientCount() {
     return this.state.clients.size;
@@ -591,6 +650,10 @@ async function syncDirectory(dir, openDir) {
   } finally {
     await handle?.close().catch(() => void 0);
   }
+}
+function lockPayload(pid, generation) {
+  return `${JSON.stringify({ pid, generation, started: PROCESS_LOCKS.started })}
+`;
 }
 function dropFamily(draft, family) {
   let changed = false;
@@ -857,14 +920,17 @@ async function fetchClientMetadataDocument(clientId, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? CIMD_TIMEOUT_MS;
   const hostname = url.hostname.replace(/^\[(.*)\]$/, "$1");
   let req;
+  let cancelled = false;
+  const timedOut = () => new OAuthError("invalid_client", "client metadata fetch timed out");
   let expire;
   const expired = new Promise((_, fail) => {
     expire = fail;
   });
   expired.catch(() => void 0);
   const deadline = setTimeout(() => {
+    cancelled = true;
     req?.destroy();
-    expire(new OAuthError("invalid_client", "client metadata fetch timed out"));
+    expire(timedOut());
   }, timeoutMs);
   const fetch = async () => {
     if (isIP(hostname)) {
@@ -873,10 +939,15 @@ async function fetchClientMetadataDocument(clientId, opts = {}) {
       const addresses = await resolveHost(hostname).catch(() => {
         throw new OAuthError("invalid_client", "client metadata host cannot be resolved");
       });
+      if (cancelled) throw timedOut();
       if (!addresses.length || addresses.some((entry) => isBlockedAddress(entry.address))) throw new OAuthError("invalid_client", "client metadata host is not a public address");
     }
     const guardedLookup = (host, options, callback) => {
       resolveHost(host).then((addresses) => {
+        if (cancelled) {
+          callback(timedOut(), "", 0);
+          return;
+        }
         if (!addresses.length || addresses.some((entry) => isBlockedAddress(entry.address))) {
           callback(new Error("blocked address"), "", 0);
           return;
@@ -885,6 +956,7 @@ async function fetchClientMetadataDocument(clientId, opts = {}) {
         else callback(null, addresses[0].address, addresses[0].family);
       }, (error) => callback(error, "", 0));
     };
+    if (cancelled) throw timedOut();
     return new Promise((done, fail) => {
       const request = (opts.request ?? httpsRequest)(url, { method: "GET", lookup: guardedLookup, headers: { accept: "application/json" }, timeout: timeoutMs }, (res) => {
         if (res.statusCode !== 200) {
@@ -1396,7 +1468,11 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       const { body, entries } = this.issue(client, record.family, record.scope, record.resource);
       try {
         await this.opts.store.addTokens(entries);
-      } catch {
+      } catch (error) {
+        if (error instanceof StoreDurabilityError) {
+          await this.revokeGrant(record.family).catch(() => void 0);
+          throw new OAuthError("server_error", "the tokens could not be saved durably and were revoked; start the authorization again", 500);
+        }
         if (record.replayed) this.codes.delete(key);
         else {
           record.used = false;
@@ -1456,6 +1532,7 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
         }
       }
     }
+    await this.opts.store.settle();
     res.writeHead(200, NO_STORE);
     res.end();
   }
@@ -1735,8 +1812,8 @@ async function startHttpServer(opts) {
   const loopback = isLoopbackHost(host);
   const fixedIssuer = oauthOptions?.issuer ? builtInIssuer(oauthOptions.issuer) : void 0;
   if (oauthOptions && !loopback && !fixedIssuer) throw new Error(`--oauth on ${host} needs --oauth-issuer: the https origin clients reach this server at`);
-  const providedSecret = oauthOptions?.approvalSecret ?? (env.EDU_OAUTH_APPROVAL_SECRET || void 0);
-  const approvalSecret = oauthOptions ? providedSecret !== void 0 ? validateApprovalSecret(providedSecret, oauthOptions.approvalSecret !== void 0 ? "--oauth-approval-secret" : "EDU_OAUTH_APPROVAL_SECRET") : newSecret("", 24) : void 0;
+  const providedSecret = !oauthOptions ? void 0 : oauthOptions.approvalSecret !== void 0 ? validateApprovalSecret(oauthOptions.approvalSecret, "the approval secret") : await loadSecret(env, "EDU_OAUTH_APPROVAL_SECRET", validateApprovalSecret, opts.tokenSource);
+  const approvalSecret = oauthOptions ? providedSecret ?? newSecret("", 24) : void 0;
   const profile = opts.profile;
   if (profile?.id !== "personal" && profile?.id !== "cheil") throw new Error("HTTP MCP needs the session profile of the served home");
   if (typeof opts.isForeignPath !== "function") throw new Error("HTTP MCP needs the profile path guard of the served home");
@@ -1749,7 +1826,7 @@ async function startHttpServer(opts) {
   const project = opts.project?.trim() || env.EDU_PROJECT?.trim() || void 0;
   const served = await resolveServedBrain(cwd, env, project);
   await assertBrainsBelongToProfile(served.locations, profile, opts.isForeignPath, opts.instructionsPath ? [opts.instructionsPath] : []);
-  const store = oauthOptions ? await OAuthStore.open(profile.home, oauthOptions.now ? { now: oauthOptions.now } : {}) : void 0;
+  const store = oauthOptions ? await OAuthStore.open(profile.home, { ...oauthOptions.now ? { now: oauthOptions.now } : {}, ...oauthOptions.storeIo ? { io: oauthOptions.storeIo } : {} }) : void 0;
   const closeStore = () => store?.close().catch(() => void 0);
   const readonly = opts.policy.readonly;
   try {
@@ -1892,6 +1969,15 @@ async function startHttpServer(opts) {
     if (sessionId) {
       session = sessions.get(sessionId);
       if (!session || session.caller !== caller.key) return rpcError(res, 404, "Session not found");
+      const used = session;
+      used.active += 1;
+      used.lastSeen = Date.now();
+      res.on("error", () => void 0);
+      res.once("close", () => {
+        used.active -= 1;
+        used.lastSeen = Date.now();
+        used.streams.delete(res);
+      });
     } else if (method !== "POST") return rpcError(res, 400, "Bad Request: Mcp-Session-Id header is required");
     let parsed;
     if (caller.scope && method === "POST" && !opts.policy.readonly) {
@@ -1909,17 +1995,8 @@ async function startHttpServer(opts) {
     if (caller.bearer !== void 0 && !stillCaller(caller.bearer, caller.key)) return rpcError(res, 401, "Unauthorized", challenge("invalid_token"));
     if (session) {
       if (sessions.get(sessionId) !== session) return rpcError(res, 404, "Session not found");
-      const open3 = session;
-      open3.active += 1;
-      open3.lastSeen = Date.now();
-      open3.streams.set(res, caller.bearer);
-      res.on("error", () => void 0);
-      res.once("close", () => {
-        open3.active -= 1;
-        open3.lastSeen = Date.now();
-        open3.streams.delete(res);
-      });
-      return open3.transport.handleRequest(req, res, parsed?.body);
+      session.streams.set(res, caller.bearer);
+      return session.transport.handleRequest(req, res, parsed?.body);
     }
     if (sessions.size + reserved >= MAX_HTTP_SESSIONS) return rpcError(res, 503, "Too many open MCP sessions; close one and retry");
     reserved += 1;
@@ -2080,4 +2157,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-3QSCFEDY.js.map
+//# sourceMappingURL=http-ZK24JN2Q.js.map

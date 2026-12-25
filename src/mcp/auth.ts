@@ -4,14 +4,14 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { assertOwnerOnlyAcl, type AclReader } from './acl.js';
 
 export const MIN_TOKEN_LENGTH = 32;
 
 /** An open file: what `readOwnerOnlyFile` needs from `fs.promises.FileHandle`. */
 export interface SecretFileHandle {
-  stat(): Promise<{ mode: number; uid: number; isFile(): boolean }>;
+  stat(): Promise<{ mode: number; uid: number; dev: number; ino: number; isFile(): boolean }>;
   readFile(options: { encoding: 'utf8' }): Promise<string>;
   close(): Promise<void>;
 }
@@ -24,6 +24,8 @@ export interface SecretFileOptions {
   uid?: number;
   /** Refuse a symlink as the last path component (files Edu writes itself). */
   noFollow?: boolean;
+  /** With `noFollow`: the path's own status, not following a link (tests inject one); default `fs.promises.lstat`. */
+  lstat?: (file: string) => Promise<{ dev: number; ino: number; isSymbolicLink(): boolean }>;
   /** Windows: reads access control lists (tests inject one); default PowerShell Get-Acl. */
   acl?: AclReader;
 }
@@ -36,8 +38,25 @@ const openReadOnly = (file: string, noFollow: boolean) => open(file, constants.O
  * owned by this user and readable only by them. On Windows its access control list must grant access only to the
  * user, SYSTEM and Administrators (checked by path: Windows offers no handle-based check here); a list that cannot
  * be read refuses the file. Returns undefined when the file does not exist.
+ *
+ * With `noFollow`, a symlink is refused on every platform: `lstat` refuses one at the path, and the opened file must
+ * be the very file that `lstat` saw (same device and inode), which catches one swapped in before the open. O_NOFOLLOW
+ * adds the same refusal at the open where it exists (POSIX; it is 0 on Windows).
  */
 export async function readOwnerOnlyFile(file: string, label: string, opts: SecretFileOptions = {}): Promise<string | undefined> {
+  let checked: { dev: number; ino: number } | undefined;
+  if (opts.noFollow) {
+    try {
+      const info = await (opts.lstat ?? lstat)(file);
+      if (info.isSymbolicLink()) throw new Error(`${label} must not be a symlink`);
+      checked = info;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return undefined;
+      if (code === undefined) throw error;
+      throw new Error(`${label} cannot be read`);
+    }
+  }
   let handle: SecretFileHandle;
   try { handle = await (opts.open ?? openReadOnly)(file, Boolean(opts.noFollow)); }
   catch (error) {
@@ -51,6 +70,7 @@ export async function readOwnerOnlyFile(file: string, label: string, opts: Secre
     try { info = await handle.stat(); }
     catch { throw new Error(`${label} cannot be read`); }
     if (!info.isFile()) throw new Error(`${label} must be a regular file`);
+    if (checked && (info.dev !== checked.dev || info.ino !== checked.ino)) throw new Error(`${label} changed while it was opened (a symlink swapped in?); refusing it`);
     if ((opts.platform ?? process.platform) !== 'win32') {
       const uid = opts.uid ?? process.getuid?.();
       if (uid !== undefined && info.uid !== uid) throw new Error(`${label} must be owned by the user running edu`);
@@ -73,19 +93,27 @@ export function validateToken(token: string, source: string): string {
   return token;
 }
 
-/** The configured token, or undefined when neither variable is set. Both set is ambiguous and refused. */
-export async function loadToken(env: NodeJS.ProcessEnv, source: TokenSource = {}): Promise<string | undefined> {
-  const inline = env.EDU_MCP_TOKEN;
-  const file = env.EDU_MCP_TOKEN_FILE?.trim();
+/**
+ * A secret from `NAME` or `NAME_FILE`, or undefined when neither is set (both set is ambiguous and refused). A file
+ * is read like a token file: owner-only, and it may be a symlink (secret managers link them); one trailing line
+ * break is dropped. `validate` checks the value and names the source, never the value.
+ */
+export async function loadSecret(env: NodeJS.ProcessEnv, name: string, validate: (value: string, source: string) => string, source: TokenSource = {}): Promise<string | undefined> {
+  const inline = env[name];
+  const file = env[`${name}_FILE`]?.trim();
   const hasInline = inline !== undefined && inline !== '';
-  if (hasInline && file) throw new Error('Set EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, not both');
-  if (hasInline) return validateToken(inline, 'EDU_MCP_TOKEN');
+  if (hasInline && file) throw new Error(`Set ${name} or ${name}_FILE, not both`);
+  if (hasInline) return validate(inline, name);
   if (!file) return undefined;
-  // A token file may be a symlink (secret managers link them); its target is what gets checked and read.
-  const text = await readOwnerOnlyFile(file, 'EDU_MCP_TOKEN_FILE', source);
-  if (text === undefined) throw new Error('EDU_MCP_TOKEN_FILE cannot be read');
-  // One trailing line break is how editors and `echo` save a file; anything else is part of the token.
-  return validateToken(text.replace(/^\uFEFF/, '').replace(/\r?\n$/, ''), 'EDU_MCP_TOKEN_FILE');
+  const text = await readOwnerOnlyFile(file, `${name}_FILE`, source);
+  if (text === undefined) throw new Error(`${name}_FILE cannot be read`);
+  // One trailing line break is how editors and `echo` save a file; anything else is part of the secret.
+  return validate(text.replace(/^\uFEFF/, '').replace(/\r?\n$/, ''), `${name}_FILE`);
+}
+
+/** The configured token, or undefined when neither variable is set. Both set is ambiguous and refused. */
+export function loadToken(env: NodeJS.ProcessEnv, source: TokenSource = {}): Promise<string | undefined> {
+  return loadSecret(env, 'EDU_MCP_TOKEN', validateToken, source);
 }
 
 const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();

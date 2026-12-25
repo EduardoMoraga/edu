@@ -20,7 +20,8 @@ import {
   basicCredentials, fetchClientMetadataDocument, scopeAllowsTool, grantPolicy, grantScopes, isBlockedAddress, MAX_CLIENTS, parseClientMetadataDocument, parseScopes,
   pkceMatches, redirectMatches, scopesSupported, validateApprovalSecret, validateClientMetadataUrl, validateRedirectUri,
 } from './oauth.js';
-import { hashSecret, OAUTH_LOCK_FILE, OAUTH_STORE_FILE, OAuthStore, StoreDurabilityError, type StoreIo, type TokenRecord } from './oauth-store.js';
+import { discardLock, hashSecret, OAUTH_LOCK_FILE, OAUTH_STORE_FILE, OAuthStore, StoreDurabilityError, type StoreIo, type TokenRecord } from './oauth-store.js';
+import { createProgram } from '../cli/program.js';
 import type { AclInfo } from './acl.js';
 import type { ToolPolicy } from './policy.js';
 
@@ -883,7 +884,7 @@ describe('OAuth store and startup', () => {
     expect(resolveOAuthFlags({})).toBeUndefined();
     expect(() => resolveOAuthFlags({ oauth: true })).toThrow('--oauth needs --http');
     expect(resolveOAuthFlags({ http: true, oauth: true })).toEqual({});
-    expect(resolveOAuthFlags({ http: true, oauthIssuer: 'https://x.example', oauthApprovalSecret: SECRET })).toEqual({ issuer: 'https://x.example', approvalSecret: SECRET });
+    expect(resolveOAuthFlags({ http: true, oauthIssuer: 'https://x.example' })).toEqual({ issuer: 'https://x.example' });
   });
 });
 
@@ -1530,5 +1531,223 @@ describe('OAuth store durability and Windows access rules', () => {
     await store.addTokens([['edu_at_one', record]]);
     expect(store.token('edu_at_one')).toBeDefined();
     await store.close();
+  });
+});
+
+describe('OAuth store ownership in one process, durability retries and secret sources', () => {
+  const record: TokenRecord = { kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+  const lockFiles = async (dir: string) => (await readdir(dir)).filter(name => name.startsWith(OAUTH_LOCK_FILE));
+  /** File operations whose directory flush fails while `fail.sync` is set; `fail.flushes` counts the attempts. */
+  const flaky = (fail: { sync?: string; flushes: number }): StoreIo => ({
+    open: async (path, flag, mode) => {
+      const handle = await openFile(path, flag, mode);
+      return { writeFile: data => handle.writeFile(data, 'utf8'), sync: () => handle.sync(), close: () => handle.close() };
+    },
+    rename,
+    openDir: async (path) => {
+      const handle = await openFile(path, 'r');
+      return {
+        sync: async () => { fail.flushes += 1; if (fail.sync) throw Object.assign(new Error(fail.sync), { code: fail.sync }); return handle.sync(); },
+        close: () => handle.close(),
+      };
+    },
+  });
+
+  it('refuses a second store opened by another copy of this module in the same process', async () => {
+    const { home: eduHome } = await home();
+    const first = await OAuthStore.open(eduHome);
+    vi.resetModules();
+    const copy = await import('./oauth-store.js');
+    expect(copy.OAuthStore).not.toBe(OAuthStore);
+    await expect(copy.OAuthStore.open(eduHome)).rejects.toThrow(`already uses this Edu home (pid ${process.pid})`);
+    await first.close();
+    const second = await copy.OAuthStore.open(eduHome);
+    await expect(OAuthStore.open(eduHome)).rejects.toThrow('already uses this Edu home');
+    await second.close();
+    expect(await lockFiles(eduHome)).toEqual([]);
+  });
+
+  it('a lock naming this pid is live unless an earlier process left it or this process released its generation', async () => {
+    const { home: eduHome } = await home();
+    const lock = join(eduHome, OAUTH_LOCK_FILE);
+    const released = await OAuthStore.open(eduHome);
+    const leftover = await readFile(lock, 'utf8');
+    const { started } = JSON.parse(leftover) as { started: number };
+    expect(Number.isFinite(started)).toBe(true);
+    await released.close();
+    // This process, a generation it never released (another module copy, a worker thread): live.
+    await writeFile(lock, JSON.stringify({ pid: process.pid, generation: 'held-elsewhere-here', started }), { mode: 0o600 });
+    await expect(OAuthStore.open(eduHome)).rejects.toThrow(`pid ${process.pid}`);
+    // A lock of a generation this process released (a close or failed start that could not remove it): taken over.
+    await writeFile(lock, leftover, { mode: 0o600 });
+    await (await OAuthStore.open(eduHome)).close();
+    // An earlier process that had this pid (a restart reused it): gone, for the lock and for a leftover reclaim lock.
+    const before = started - 3_600_000;
+    await writeFile(lock, JSON.stringify({ pid: process.pid, generation: 'before-restart', started: before }), { mode: 0o600 });
+    await writeFile(`${lock}.reclaim`, JSON.stringify({ pid: process.pid, generation: 'reclaim-before-restart', started: before }), { mode: 0o600 });
+    await (await OAuthStore.open(eduHome)).close();
+    expect(await lockFiles(eduHome)).toEqual([]);
+  });
+
+  it('checks its lock again right before the rename: a takeover during the write leaves the new owner\'s file alone', async () => {
+    const { home: eduHome } = await home();
+    const lock = join(eduHome, OAUTH_LOCK_FILE);
+    let takeOver = false;
+    const io: StoreIo = {
+      open: async (path, flag, mode) => {
+        const handle = await openFile(path, flag, mode);
+        return {
+          writeFile: async (data) => {
+            await handle.writeFile(data, 'utf8');
+            if (takeOver) await writeFile(lock, JSON.stringify({ pid: 5_200_001, generation: 'new-owner' }));
+          },
+          sync: () => handle.sync(),
+          close: () => handle.close(),
+        };
+      },
+      rename,
+    };
+    const store = await OAuthStore.open(eduHome, { io });
+    await store.addTokens([['edu_at_one', record]]);
+    const before = await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8');
+    takeOver = true;
+    await expect(store.addTokens([['edu_at_two', record]])).rejects.toThrow('owned by another');
+    expect(await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8')).toBe(before);
+    expect(store.token('edu_at_two')).toBeUndefined();
+    await store.close();
+  });
+
+  it('puts back a lock it claimed by mistake even where hard links are unsupported', async () => {
+    const { home: dir } = await home();
+    const lock = join(dir, OAUTH_LOCK_FILE);
+    await writeFile(lock, 'theirs\n', { mode: 0o600 });
+    const noLinks = (async () => { throw Object.assign(new Error('no links'), { code: 'EPERM' }); }) as unknown as typeof import('node:fs/promises').link;
+    expect(await discardLock(lock, 'mine\n', noLinks)).toBe(false);
+    expect(await readFile(lock, 'utf8')).toBe('theirs\n');
+    expect(await lockFiles(dir)).toEqual([OAUTH_LOCK_FILE]);
+    expect(await discardLock(lock, 'theirs\n', noLinks)).toBe(true);
+    expect(await lockFiles(dir)).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('after a failed flush, a change that changes nothing is acknowledged only once a flush succeeds', async () => {
+    const { home: eduHome } = await home();
+    const fail: { sync?: string; flushes: number } = { flushes: 0 };
+    const store = await OAuthStore.open(eduHome, { io: flaky(fail) });
+    await store.addTokens([['edu_at_one', record]]);
+    fail.sync = 'EIO';
+    await expect(store.revokeToken('edu_at_one')).rejects.toBeInstanceOf(StoreDurabilityError);
+    const flushes = fail.flushes;
+    // The same revocation again changes nothing (memory already has it), yet it is not confirmed while unflushed.
+    await expect(store.revokeToken('edu_at_one')).rejects.toBeInstanceOf(StoreDurabilityError);
+    await expect(store.settle()).rejects.toBeInstanceOf(StoreDurabilityError);
+    expect(fail.flushes).toBe(flushes + 2);
+    fail.sync = undefined;
+    await store.revokeToken('edu_at_one');
+    await store.settle();
+    // Once durable, nothing more to flush.
+    const settled = fail.flushes;
+    await store.settle();
+    expect(fail.flushes).toBe(settled);
+    await store.close();
+  });
+
+  it.skipIf(process.platform === 'win32')('RFC 7009: a revocation whose flush failed is not confirmed by a retry until the flush succeeds', async () => {
+    const { env, cwd } = await home();
+    const fail: { sync?: string; flushes: number } = { flushes: 0 };
+    const running = await start({ env, cwd, oauth: { storeIo: flaky(fail) } });
+    const tokens = await authorize(running);
+    fail.sync = 'EIO';
+    expect((await revoke(running, { token: tokens.access_token, client_id: tokens.client_id })).status).toBe(500);
+    // The token is gone from memory already; the old code answered this retry 200 without flushing again.
+    expect((await revoke(running, { token: tokens.access_token, client_id: tokens.client_id })).status).toBe(500);
+    fail.sync = undefined;
+    expect((await revoke(running, { token: tokens.access_token, client_id: tokens.client_id })).status).toBe(200);
+    expect((await mcpPost(running, tokens.access_token, initialize)).status).toBe(401);
+  });
+
+  it.skipIf(process.platform === 'win32')('a code whose tokens were written but not flushed stays spent: a retry mints no second family', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const fail: { sync?: string; flushes: number } = { flushes: 0 };
+    const running = await start({ env, cwd, oauth: { storeIo: flaky(fail) } });
+    const client = await register(running);
+    const { verifier, challenge } = pkce();
+    const consent = await consentPage(running, authorizeParams(client.client_id, challenge, { scope: 'edu:read offline_access' }));
+    const code = redirected(await decide(running, consent)).get('code')!;
+    const exchange = () => token(running, { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: client.client_id, resource: running.oauth!.resource });
+    fail.sync = 'EIO';
+    const failed = await exchange();
+    expect(failed.status).toBe(500);
+    expect(String(failed.json.error_description)).toContain('start the authorization again');
+    fail.sync = undefined;
+    const retried = await exchange();
+    expect(retried.status, JSON.stringify(retried.json)).toBe(400);
+    expect(retried.json.error).toBe('invalid_grant');
+    // The family the failed exchange wrote was revoked, and none was added: the store holds no token at all.
+    expect(JSON.parse(await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8')).tokens).toEqual({});
+  });
+
+  it('a body still uploading keeps its session from idling out; a body that fails to parse releases it', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, policy: { readonly: false }, idleMs: 40 });
+    const writer = await authorize(running, { scope: 'edu:read edu:write' });
+    const id = await sessionOf(running, writer.access_token);
+    const headers = { ...MCP, authorization: `Bearer ${writer.access_token}`, 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18' };
+    const list = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const target = new URL(running.url);
+    let uploading!: ClientRequest;
+    const reply = new Promise<number>((resolve, reject) => {
+      uploading = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers: { ...headers, 'content-length': String(Buffer.byteLength(list)) } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      uploading.on('error', reject);
+      uploading.write(list.slice(0, 5));
+    });
+    // Several sweeps (every 40 ms) pass while the body is still arriving.
+    await new Promise(done => setTimeout(done, 300));
+    expect(running.sessionCount()).toBe(1);
+    uploading.end(list.slice(5));
+    expect(await reply).toBe(200);
+    // A body that does not parse answers 400 and still releases the session, which then idles out.
+    expect((await send(running.url, { method: 'POST', headers, body: '{not json' })).status).toBe(400);
+    await vi.waitFor(() => expect(running.sessionCount()).toBe(0), { timeout: 2_000, interval: 25 });
+  });
+
+  it('CIMD fetch opens no request once its deadline passed, even when DNS answers late', async () => {
+    let answer!: (addresses: { address: string; family: number }[]) => void;
+    const lookup = () => new Promise<{ address: string; family: number }[]>(done => { answer = done; });
+    const opened = vi.fn(() => { throw new Error('a request was opened after the deadline'); });
+    await expect(fetchClientMetadataDocument('https://late-dns.example.com/client.json', {
+      lookup, timeoutMs: 30, request: opened as unknown as typeof import('node:https').request,
+    })).rejects.toThrow('timed out');
+    answer([{ address: '93.184.216.34', family: 4 }]);
+    for (let turn = 0; turn < 5; turn += 1) await new Promise(done => setImmediate(done));
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('takes the approval secret from EDU_OAUTH_APPROVAL_SECRET_FILE (owner-only), never from a command-line flag', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const file = join(eduHome, 'approval-secret');
+    await writeFile(file, `${SECRET}\n`, { mode: 0o600 });
+    const fromFile = await start({ env: { ...env, EDU_OAUTH_APPROVAL_SECRET_FILE: file }, cwd, oauth: { approvalSecret: undefined } });
+    expect(fromFile.oauth).toMatchObject({ approvalSecret: SECRET, generatedSecret: false });
+    await fromFile.close();
+    await expect(startHttpServer(await options({ env: { ...env, EDU_OAUTH_APPROVAL_SECRET: SECRET, EDU_OAUTH_APPROVAL_SECRET_FILE: file }, cwd, oauth: { approvalSecret: undefined } })))
+      .rejects.toThrow('Set EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE, not both');
+    await expect(startHttpServer(await options({ env: { ...env, EDU_OAUTH_APPROVAL_SECRET_FILE: join(eduHome, 'missing') }, cwd, oauth: { approvalSecret: undefined } })))
+      .rejects.toThrow('EDU_OAUTH_APPROVAL_SECRET_FILE cannot be read');
+    await writeFile(file, 'short\n', { mode: 0o600 });
+    await expect(startHttpServer(await options({ env: { ...env, EDU_OAUTH_APPROVAL_SECRET_FILE: file }, cwd, oauth: { approvalSecret: undefined } })))
+      .rejects.toThrow('EDU_OAUTH_APPROVAL_SECRET_FILE must be at least 16 characters');
+    if (process.platform !== 'win32') {
+      await writeFile(file, `${SECRET}\n`, { mode: 0o600 });
+      await chmod(file, 0o644);
+      await expect(startHttpServer(await options({ env: { ...env, EDU_OAUTH_APPROVAL_SECRET_FILE: file }, cwd, oauth: { approvalSecret: undefined } })))
+        .rejects.toThrow('chmod 600');
+    }
+    // The CLI has no flag that would put the secret in argv (ps, shell history); its help names the variables.
+    const mcp = createProgram({}, { exitOverride: true }).commands.find(command => command.name() === 'mcp')!;
+    expect(mcp.options.map(option => option.long)).not.toContain('--oauth-approval-secret');
+    expect(mcp.helpInformation()).toContain('EDU_OAUTH_APPROVAL_SECRET_FILE');
   });
 });

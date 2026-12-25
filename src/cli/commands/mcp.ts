@@ -7,7 +7,9 @@
  * (Codex). EDU_PROJECT, EDU_HOME and EDU_MCP_PROFILE do the same for hosts that pass environment.
  *
  * `--oauth` adds Edu's own OAuth 2.1 authorization server to `--http`, for remote clients such as Claude on the web
- * (see src/mcp/oauth.ts). The owner approval secret it needs on every consent is printed to stderr when generated.
+ * (see src/mcp/oauth.ts). The owner approval secret it needs on every consent comes from EDU_OAUTH_APPROVAL_SECRET or
+ * EDU_OAUTH_APPROVAL_SECRET_FILE (never a flag: argv shows in `ps` and shell history), or is generated and printed
+ * to stderr.
  * Off loopback it needs `--allow-remote` and `--oauth-issuer` (the public https origin, usually a TLS proxy).
  * `--cors-origin` lets one browser origin call the endpoint cross-origin (browser-based MCP clients).
  */
@@ -33,19 +35,15 @@ export async function profilePathGuard(profile: Profile, physical?: (path: strin
 export interface OAuthFlags {
   oauth?: boolean;
   oauthIssuer?: string;
-  oauthApprovalSecret?: string;
 }
 
 /** The OAuth options for `startHttpServer`, or undefined when OAuth is off. OAuth flags need `--http`. */
 export function resolveOAuthFlags(flags: OAuthFlags & { http?: boolean }): HttpOAuthOptions | undefined {
-  const given = ([['--oauth', flags.oauth], ['--oauth-issuer', flags.oauthIssuer], ['--oauth-approval-secret', flags.oauthApprovalSecret]] as const)
+  const given = ([['--oauth', flags.oauth], ['--oauth-issuer', flags.oauthIssuer]] as const)
     .filter(([, value]) => value !== undefined && value !== false).map(([name]) => name);
   if (!given.length) return undefined;
   if (!flags.http) throw new Error(`${given.join(', ')} ${given.length === 1 ? 'needs' : 'need'} --http`);
-  return {
-    ...(flags.oauthIssuer !== undefined ? { issuer: flags.oauthIssuer } : {}),
-    ...(flags.oauthApprovalSecret !== undefined ? { approvalSecret: flags.oauthApprovalSecret } : {}),
-  };
+  return flags.oauthIssuer !== undefined ? { issuer: flags.oauthIssuer } : {};
 }
 
 export function registerMcpProject(program: Command, ctx: CliContext): void {
@@ -66,12 +64,11 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
     .option('--allow-cheil-http', 'allow --http on a cheil profile (refused by default)')
     .option('--cors-origin <origin>', 'with --http: let one browser origin call the server, e.g. https://app.example (never *)')
     .option('--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)')
-    .option('--oauth', 'with --http: run the built-in OAuth 2.1 authorization server (owner consent required); on a non-loopback --host also pass --allow-remote and --oauth-issuer')
+    .option('--oauth', 'with --http: run the built-in OAuth 2.1 authorization server (owner consent with an approval secret from EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE, else generated and printed); on a non-loopback --host also pass --allow-remote and --oauth-issuer')
     .option('--oauth-issuer <url>', 'with --http: public https origin clients reach this server at, e.g. https://edu.example.ts.net (implies --oauth; required with --allow-remote)')
-    .option('--oauth-approval-secret <secret>', 'with --oauth: owner approval secret, 16+ characters (env EDU_OAUTH_APPROVAL_SECRET; default: generated and printed)')
     .action(
       action<McpFlags & OAuthFlags>(ctx, async ({ g, opts }) => {
-        const { oauth: _oauth, oauthIssuer: _issuer, oauthApprovalSecret: _secret, ...mcpFlags } = opts;
+        const { oauth: _oauth, oauthIssuer: _issuer, ...mcpFlags } = opts;
         const oauth = resolveOAuthFlags(opts);
         const launch = resolveMcpLaunch(mcpFlags, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
         // HTTP always knows its profile (the cheil guard needs it); stdio reads it only to check --profile.
@@ -95,7 +92,7 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
           // stderr only, never stdout or a file: the owner types this on each consent page.
           ctx.err(running.oauth.generatedSecret
             ? `Owner approval secret for this run (type it on the consent page; never share it): ${running.oauth.approvalSecret}`
-            : 'Owner approval secret: the one you set (--oauth-approval-secret or EDU_OAUTH_APPROVAL_SECRET)');
+            : 'Owner approval secret: the one you set (EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE)');
         }
         const stop = () => { void running.close(); };
         process.once('SIGINT', stop);

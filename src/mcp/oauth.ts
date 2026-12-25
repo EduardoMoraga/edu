@@ -28,7 +28,7 @@ import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { TOOL_ANNOTATIONS } from './tools/annotations.js';
 import { parseWriteFolders, REFRESHING_READS, type ToolPolicy } from './policy.js';
-import { hashSecret, newSecret, type ClientAuthMethod, type OAuthStore, type TokenRecord } from './oauth-store.js';
+import { hashSecret, newSecret, StoreDurabilityError, type ClientAuthMethod, type OAuthStore, type TokenRecord } from './oauth-store.js';
 
 export const SCOPE_READ = 'edu:read';
 export const SCOPE_WRITE = 'edu:write';
@@ -319,22 +319,27 @@ export async function fetchClientMetadataDocument(clientId: string, opts: Metada
   const timeoutMs = opts.timeoutMs ?? CIMD_TIMEOUT_MS;
   const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
   // One wall-clock deadline for the whole operation: DNS, connect, headers and body. Whatever is in progress when it
-  // fires (a lookup that never answers, a server dripping one byte at a time) is abandoned and its request destroyed.
+  // fires (a lookup that never answers, a server dripping one byte at a time) is abandoned and its request destroyed,
+  // and nothing starts after it: a lookup answering late opens no request.
   let req: ClientRequest | undefined;
+  let cancelled = false;
+  const timedOut = () => new OAuthError('invalid_client', 'client metadata fetch timed out');
   let expire!: (error: OAuthError) => void;
   const expired = new Promise<never>((_, fail) => { expire = fail; });
   expired.catch(() => undefined);
-  const deadline = setTimeout(() => { req?.destroy(); expire(new OAuthError('invalid_client', 'client metadata fetch timed out')); }, timeoutMs);
+  const deadline = setTimeout(() => { cancelled = true; req?.destroy(); expire(timedOut()); }, timeoutMs);
   const fetch = async (): Promise<string> => {
     if (isIP(hostname)) {
       if (isBlockedAddress(hostname)) throw new OAuthError('invalid_client', 'client metadata host is not a public address');
     } else {
       // Resolve once up front so a blocked host fails before any socket opens.
       const addresses = await resolveHost(hostname).catch(() => { throw new OAuthError('invalid_client', 'client metadata host cannot be resolved'); });
+      if (cancelled) throw timedOut();
       if (!addresses.length || addresses.some(entry => isBlockedAddress(entry.address))) throw new OAuthError('invalid_client', 'client metadata host is not a public address');
     }
     const guardedLookup: LookupFunction = (host, options, callback) => {
       resolveHost(host).then((addresses) => {
+        if (cancelled) { callback(timedOut() as unknown as NodeJS.ErrnoException, '', 0); return; }
         if (!addresses.length || addresses.some(entry => isBlockedAddress(entry.address))) {
           callback(new Error('blocked address'), '', 0);
           return;
@@ -343,6 +348,7 @@ export async function fetchClientMetadataDocument(clientId: string, opts: Metada
         else callback(null, addresses[0]!.address, addresses[0]!.family);
       }, (error: Error) => callback(error as NodeJS.ErrnoException, '', 0));
     };
+    if (cancelled) throw timedOut();
     return new Promise<string>((done, fail) => {
       const request = (opts.request ?? httpsRequest)(url, { method: 'GET', lookup: guardedLookup, headers: { accept: 'application/json' }, timeout: timeoutMs }, (res) => {
         // A refused answer is not read at all: its body is dropped with the connection, never drained.
@@ -901,7 +907,14 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       record.family = newSecret('fam_', 16);
       const { body, entries } = this.issue(client, record.family, record.scope, record.resource);
       try { await this.opts.store.addTokens(entries); }
-      catch {
+      catch (error) {
+        if (error instanceof StoreDurabilityError) {
+          // The tokens are in the store (only their durability is unknown) but never reached the client: the code
+          // stays spent, so a retry cannot mint a second family, and the orphaned family is revoked. A retry is a
+          // replay: it revokes again (flushing what is still pending) and is refused.
+          await this.revokeGrant(record.family).catch(() => undefined);
+          throw new OAuthError('server_error', 'the tokens could not be saved durably and were revoked; start the authorization again', 500);
+        }
         // Nothing was issued, so the code is not spent: the client may retry. Unless a replay was seen meanwhile.
         if (record.replayed) this.codes.delete(key);
         else { record.used = false; delete record.family; }
@@ -961,6 +974,9 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
         finally { this.opts.onGrantChanged?.(record.family); }
       }
     }
+    // A token already gone may be gone only in memory (an earlier revocation whose flush failed): the 200 waits for
+    // the store to be durable, so a retry never confirms a revocation that a crash could undo.
+    await this.opts.store.settle();
     res.writeHead(200, NO_STORE);
     res.end();
   }

@@ -38,10 +38,10 @@ import { identifyAgent } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import type { CrewOptions } from '../crew/index.js';
 import { getCapabilities } from '../release/capabilities.js';
-import { bearerToken, loadToken, secretsMatch, type TokenSource } from './auth.js';
+import { bearerToken, loadSecret, loadToken, secretsMatch, type TokenSource } from './auth.js';
 import { loadInstructions } from './instructions.js';
 import { grantPolicy, OAuthServer, SCOPE_OFFLINE, SCOPE_READ, SCOPE_WRITE, scopeAllowsTool, scopesSupported, validateApprovalSecret } from './oauth.js';
-import { newSecret, OAuthStore } from './oauth-store.js';
+import { newSecret, OAuthStore, type StoreIo } from './oauth-store.js';
 import type { ToolPolicy } from './policy.js';
 import { selectWorkspace } from './projects.js';
 import { createEduMcpServer } from './server.js';
@@ -107,12 +107,18 @@ export interface HttpOAuthOptions {
    * TLS proxy. Default: the bound loopback origin. Required on a non-loopback bind.
    */
   issuer?: string;
-  /** `--oauth-approval-secret`; else EDU_OAUTH_APPROVAL_SECRET; else one is generated for this run. */
+  /**
+   * Programmatic callers and tests only (the CLI never takes a secret on its command line, where `ps` and shell
+   * history would show it). Else EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE; else one is generated
+   * for this run.
+   */
   approvalSecret?: string;
   /** Tests: replaces the SSRF-guarded Client ID Metadata Document fetch. */
   fetchClientMetadata?: (clientId: string) => Promise<unknown>;
   /** Tests: the clock for codes, consent and token lifetimes. */
   now?: () => number;
+  /** Tests: the OAuth store's file operations (to inject write and flush failures). */
+  storeIo?: StoreIo;
 }
 
 /** The running authorization server, as the CLI reports it. */
@@ -422,10 +428,10 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const loopback = isLoopbackHost(host);
   const fixedIssuer = oauthOptions?.issuer ? builtInIssuer(oauthOptions.issuer) : undefined;
   if (oauthOptions && !loopback && !fixedIssuer) throw new Error(`--oauth on ${host} needs --oauth-issuer: the https origin clients reach this server at`);
-  const providedSecret = oauthOptions?.approvalSecret ?? (env.EDU_OAUTH_APPROVAL_SECRET || undefined);
-  const approvalSecret = oauthOptions
-    ? providedSecret !== undefined ? validateApprovalSecret(providedSecret, oauthOptions.approvalSecret !== undefined ? '--oauth-approval-secret' : 'EDU_OAUTH_APPROVAL_SECRET') : newSecret('', 24)
-    : undefined;
+  const providedSecret = !oauthOptions ? undefined : oauthOptions.approvalSecret !== undefined
+    ? validateApprovalSecret(oauthOptions.approvalSecret, 'the approval secret')
+    : await loadSecret(env, 'EDU_OAUTH_APPROVAL_SECRET', validateApprovalSecret, opts.tokenSource);
+  const approvalSecret = oauthOptions ? providedSecret ?? newSecret('', 24) : undefined;
   const profile = opts.profile;
   if (profile?.id !== 'personal' && profile?.id !== 'cheil') throw new Error('HTTP MCP needs the session profile of the served home');
   if (typeof opts.isForeignPath !== 'function') throw new Error('HTTP MCP needs the profile path guard of the served home');
@@ -443,7 +449,9 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   await assertBrainsBelongToProfile(served.locations, profile, opts.isForeignPath, opts.instructionsPath ? [opts.instructionsPath] : []);
   // The OAuth store sits in the Edu home, never in a brain; a corrupt or over-shared one stops the server here.
   // It is also locked: a second OAuth server on this home is refused here.
-  const store = oauthOptions ? await OAuthStore.open(profile.home, oauthOptions.now ? { now: oauthOptions.now } : {}) : undefined;
+  const store = oauthOptions
+    ? await OAuthStore.open(profile.home, { ...(oauthOptions.now ? { now: oauthOptions.now } : {}), ...(oauthOptions.storeIo ? { io: oauthOptions.storeIo } : {}) })
+    : undefined;
   const closeStore = () => store?.close().catch(() => undefined);
   // A read-only server writes nothing: no brain initialization and no note-cache saves while it runs.
   const readonly = opts.policy.readonly;
@@ -579,6 +587,14 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       // learn it exists, and a token whose policy changed (a narrower refresh) must start a new session (MCP clients
       // re-initialize on 404), which then runs with the narrower policy.
       if (!session || session.caller !== caller.key) return rpcError(res, 404, 'Session not found');
+      // In use from here: a body still uploading (or one that fails to parse) keeps the idle sweep away until this
+      // response closes, however it ends.
+      const used = session;
+      used.active += 1;
+      used.lastSeen = Date.now();
+      // Writes after a stream was ended for an invalid token are dropped, not thrown.
+      res.on('error', () => undefined);
+      res.once('close', () => { used.active -= 1; used.lastSeen = Date.now(); used.streams.delete(res); });
     } else if (method !== 'POST') return rpcError(res, 400, 'Bad Request: Mcp-Session-Id header is required');
 
     // Step-up (MCP authorization, RFC 6750 insufficient_scope): a grant calling a tool that only `edu:write` would
@@ -602,14 +618,8 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     if (session) {
       // Re-checked too: the session may have been closed (revoked grant, idle sweep) meanwhile.
       if (sessions.get(sessionId!) !== session) return rpcError(res, 404, 'Session not found');
-      const open = session;
-      open.active += 1;
-      open.lastSeen = Date.now();
-      open.streams.set(res, caller.bearer);
-      // Writes after a stream was ended for an invalid token are dropped, not thrown.
-      res.on('error', () => undefined);
-      res.once('close', () => { open.active -= 1; open.lastSeen = Date.now(); open.streams.delete(res); });
-      return open.transport.handleRequest(req, res, parsed?.body);
+      session.streams.set(res, caller.bearer);
+      return session.transport.handleRequest(req, res, parsed?.body);
     }
     // The slot is taken before the first await, so concurrent initializes cannot overrun the cap.
     if (sessions.size + reserved >= MAX_HTTP_SESSIONS) return rpcError(res, 503, 'Too many open MCP sessions; close one and retry');

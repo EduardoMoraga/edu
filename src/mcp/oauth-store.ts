@@ -12,8 +12,8 @@
  * - Expired tokens are pruned on every save. Used refresh tokens are kept until they expire, so a replay is
  *   recognized as reuse and revokes its whole family.
  *
- * One server owns a store. A lock file (`oauth-store.lock`, holding the owner's pid and a random generation) refuses a
- * second OAuth server on the same home, in this process or another:
+ * One server owns a store. A lock file (`oauth-store.lock`, holding the owner's pid, its process start time and a random
+ * generation) refuses a second OAuth server on the same home, in this process or another:
  * - it is published whole: the payload is written and flushed to a unique temporary file, then hard-linked to the
  *   lock name, which fails if a lock exists (an exclusive create is the fallback where links are unsupported, and a
  *   lock that does not parse counts as live until it is old);
@@ -26,7 +26,8 @@
  * - The persisted schema is checked in full on load: one malformed client or token refuses the whole file.
  * - After the rename the directory itself is flushed on POSIX, so the new file survives a power cut. A flush the
  *   platform or file system does not support is skipped; a real I/O failure fails the change (memory still matches
- *   the file, which is already in place), so a rotation or revocation is never acknowledged when it may be lost.
+ *   the file, which is already in place), so a rotation or revocation is never acknowledged when it may be lost. Until
+ *   a later flush succeeds, no answer that rests on it is acknowledged either (`settle`, and every no-op change).
  * - On Windows, where mode bits mean nothing, the Edu home (and through inheritance every file Edu creates there)
  *   and the store file must grant access only to the user, SYSTEM and Administrators.
  *
@@ -132,15 +133,28 @@ function processAlive(pid: number): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
-/** Generations of the stores open in this process: a lock naming this pid but none of these was left by a failed start. */
-const LIVE = new Set<string>();
+/**
+ * What this process knows about its own locks, shared on `globalThis` so that every copy of this module loaded in the
+ * process (bundles, a second module graph) sees the same thing:
+ * - `started`: this process's start time (epoch ms). A lock naming this pid with another start time was left by an
+ *   earlier process that had the same pid (pids are reused, e.g. pid 1 in a container), and that process is gone.
+ * - `released`: generations this process gave up (closed stores, failed starts). A lock naming this pid and start time
+ *   is live unless its generation is here: an unknown generation may belong to another module copy or a worker thread.
+ */
+interface ProcessLocks { started: number; released: Set<string> }
+const PROCESS_LOCKS: ProcessLocks = ((globalThis as Record<symbol, unknown>)[Symbol.for('edu.mcp.oauth-store.process-locks')] ??= {
+  started: Math.round(Date.now() - process.uptime() * 1000),
+  released: new Set<string>(),
+}) as ProcessLocks;
+/** Two readings of this process's start time (another thread, another module copy) differ by far less than this. */
+const START_TOLERANCE_MS = 1_000;
 
 /** A lock that does not parse is live while it is this young (it may be mid-write where links are unsupported). */
 const UNPARSABLE_LOCK_GRACE_MS = 10_000;
 /** How long an opener waits for another opener's reclaim (a few file operations) before giving up. */
 const RECLAIM_WAIT_MS = 3_000;
 
-interface LockBody { pid: number; generation: string }
+interface LockBody { pid: number; generation: string; started?: number }
 /** A lock as read: its exact text (what removal verifies) and, when it parses, its owner. */
 interface LockFile { text: string; body?: LockBody; mtimeMs: number }
 
@@ -151,7 +165,7 @@ async function readLock(path: string): Promise<LockFile | undefined> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
   try {
     const body = JSON.parse(text) as Partial<LockBody>;
-    if (Number.isInteger(body.pid) && typeof body.generation === 'string') return { text, body: body as LockBody, mtimeMs };
+    if (Number.isInteger(body.pid) && typeof body.generation === 'string' && (body.started === undefined || Number.isFinite(body.started))) return { text, body: body as LockBody, mtimeMs };
   } catch { /* unparsable */ }
   return { text, mtimeMs };
 }
@@ -162,13 +176,13 @@ const LINK_UNSUPPORTED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'E
  * Publishes a lock whole, or returns false when one exists. The payload is flushed to a unique temporary file first
  * and hard-linked to the lock name, so no reader ever sees a partial lock.
  */
-async function publishLock(path: string, text: string): Promise<boolean> {
+async function publishLock(path: string, text: string, linkFile: typeof link = link): Promise<boolean> {
   const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
   const handle = await open(temp, 'wx', 0o600);
   try {
     try { await handle.writeFile(text, 'utf8'); await handle.sync(); }
     finally { await handle.close(); }
-    try { await link(temp, path); return true; }
+    try { await linkFile(temp, path); return true; }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
       if (code === 'EEXIST') return false;
@@ -182,17 +196,24 @@ async function publishLock(path: string, text: string): Promise<boolean> {
 
 /**
  * Removes the lock at `path` only if it is still exactly `expected`: it is claimed first by an atomic rename to a
- * unique name and checked there, so a lock that changed meanwhile is put back, never deleted.
+ * unique name and checked there, so a lock that changed meanwhile is put back, never deleted. Exported for tests,
+ * which pass `linkFile` to stand in for a file system without hard links.
  */
-async function discardLock(path: string, expected: string): Promise<boolean> {
+export async function discardLock(path: string, expected: string, linkFile: typeof link = link): Promise<boolean> {
   const claimed = `${path}.${randomBytes(8).toString('hex')}.stale`;
   try { await rename(path, claimed); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+  let keepClaimed = false;
   try {
-    if ((await readLock(claimed))?.text === expected) return true;
-    await link(claimed, path).catch(() => undefined);
+    // Unreadable: neither judged nor deleted.
+    const claimedLock = await readLock(claimed).catch((error: unknown) => { keepClaimed = true; throw error; });
+    if (claimedLock?.text === expected) return true;
+    // Someone else's lock: put it back whole. publishLock links where it can and creates exclusively where links are
+    // unsupported, so a lock published meanwhile is never overwritten (that newer lock then stands). If putting it
+    // back fails outright, the claimed copy is kept rather than deleted.
+    if (claimedLock) await publishLock(path, claimedLock.text, linkFile).catch(() => { keepClaimed = true; });
     return false;
-  } finally { await rm(claimed, { force: true }).catch(() => undefined); }
+  } finally { if (!keepClaimed) await rm(claimed, { force: true }).catch(() => undefined); }
 }
 
 const corrupt = (path: string, what: string) => new Error(`${path} is corrupt (${what}); move it aside to start with no clients and no tokens`);
@@ -255,6 +276,8 @@ export class OAuthStore {
   private readonly generation = randomBytes(16).toString('hex');
   private readonly pid: number;
   private closed = false;
+  /** A rename landed but its directory flush failed: nothing may be acknowledged until a flush succeeds. */
+  private unflushed = false;
 
   private constructor(readonly path: string, private readonly options: OAuthStoreOptions & { platform: NodeJS.Platform; now: () => number }) {
     this.now = options.now;
@@ -281,12 +304,20 @@ export class OAuthStore {
     return store;
   }
 
-  /** This store's lock payload: its pid and generation, the exact text removal later verifies. */
-  private get lockText(): string { return `${JSON.stringify({ pid: this.pid, generation: this.generation })}\n`; }
+  /** This store's lock payload: its pid, process start and generation, the exact text removal later verifies. */
+  private get lockText(): string { return lockPayload(this.pid, this.generation); }
 
+  /**
+   * Whether a lock's owner is gone. Another pid: its process has exited. This pid: the lock was left by an earlier
+   * process that had the same pid, or by a store this process released. Any other lock naming this process is live,
+   * whichever module copy or thread holds it.
+   */
   private stale(lock: LockFile, isAlive: (pid: number) => boolean): boolean {
     if (!lock.body) return Date.now() - lock.mtimeMs > UNPARSABLE_LOCK_GRACE_MS;
-    return lock.body.pid === this.pid ? !LIVE.has(lock.body.generation) : !isAlive(lock.body.pid);
+    const { pid, started, generation } = lock.body;
+    if (pid !== this.pid) return !isAlive(pid);
+    if (started !== undefined && Math.abs(started - PROCESS_LOCKS.started) > START_TOLERANCE_MS) return true;
+    return PROCESS_LOCKS.released.has(generation);
   }
 
   private refused(lock: LockFile | undefined): Error {
@@ -296,11 +327,11 @@ export class OAuthStore {
 
   private async acquire(isAlive: (pid: number) => boolean): Promise<void> {
     await mkdir(dirname(this.lockPath), { recursive: true, mode: 0o700 });
-    // Live before published: an opener in this process that reads this lock sees it held, never stale.
-    LIVE.add(this.generation);
+    let published = false;
     try {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (await publishLock(this.lockPath, this.lockText)) {
+          published = true;
           if ((await readLock(this.lockPath))?.text !== this.lockText) throw this.refused(await readLock(this.lockPath));
           return;
         }
@@ -317,7 +348,9 @@ export class OAuthStore {
       }
       throw this.refused(await readLock(this.lockPath));
     } catch (error) {
-      LIVE.delete(this.generation);
+      // A failed start gives its generation up first, so a lock of it left behind reads as stale here, then removes it.
+      PROCESS_LOCKS.released.add(this.generation);
+      if (published) await discardLock(this.lockPath, this.lockText).catch(() => undefined);
       throw error;
     }
   }
@@ -325,11 +358,12 @@ export class OAuthStore {
   /** Runs `step` holding the reclaim lock. A reclaim lock whose holder is gone is itself discarded (verified). */
   private async reclaiming(isAlive: (pid: number) => boolean, step: () => Promise<void>): Promise<void> {
     const path = `${this.lockPath}.reclaim`;
-    const text = `${JSON.stringify({ pid: this.pid, generation: randomBytes(16).toString('hex') })}\n`;
+    const generation = randomBytes(16).toString('hex');
+    const text = lockPayload(this.pid, generation);
     const deadline = Date.now() + RECLAIM_WAIT_MS;
     while (!(await publishLock(path, text))) {
       const holder = await readLock(path);
-      if (holder && (holder.body ? holder.body.pid !== this.pid && !isAlive(holder.body.pid) : Date.now() - holder.mtimeMs > UNPARSABLE_LOCK_GRACE_MS)) {
+      if (holder && this.stale(holder, isAlive)) {
         await discardLock(path, holder.text);
         continue;
       }
@@ -337,7 +371,10 @@ export class OAuthStore {
       await new Promise(done => setTimeout(done, 5 + Math.floor(Math.random() * 10)));
     }
     try { await step(); }
-    finally { await discardLock(path, text); }
+    finally {
+      PROCESS_LOCKS.released.add(generation);
+      await discardLock(path, text);
+    }
   }
 
   /** Throws unless this store still holds its lock: a store whose lock was taken must not overwrite the new owner. */
@@ -352,9 +389,9 @@ export class OAuthStore {
     if (this.closed) return;
     await this.lock;
     this.closed = true;
-    // Discarded while still live in this process, so no opener here can judge it stale in between.
+    // Released first: if removing the lock fails, an opener in this process may take it over.
+    PROCESS_LOCKS.released.add(this.generation);
     if ((await readLock(this.lockPath).catch(() => undefined))?.text === this.lockText) await discardLock(this.lockPath, this.lockText).catch(() => undefined);
-    LIVE.delete(this.generation);
   }
 
   private async load(): Promise<void> {
@@ -394,11 +431,17 @@ export class OAuthStore {
       if (changed) {
         try { await this.write(draft); }
         catch (error) {
-          // The file already holds the draft: memory follows it, and the caller still sees the failure.
-          if (error instanceof StoreDurabilityError) this.state = draft;
+          // The file already holds the draft: memory follows it, and the caller still sees the failure. Until a later
+          // flush succeeds, even a change that changes nothing is not acknowledged: it may rest on this one.
+          if (error instanceof StoreDurabilityError) { this.state = draft; this.unflushed = true; }
           throw error;
         }
         this.state = draft;
+        this.unflushed = false;
+      } else if (this.unflushed) {
+        // Nothing to write, but what this answer rests on (an earlier revocation, say) may not be durable yet.
+        await this.flush();
+        this.unflushed = false;
       }
       return result;
     };
@@ -425,6 +468,8 @@ export class OAuthStore {
       open = false;
       await file.close();
       if (this.options.platform !== 'win32') await chmod(temp, 0o600);
+      // Checked again right before the rename: the lock may have been taken over while the file was written.
+      await this.assertLockHeld();
       await this.io.rename(temp, this.path);
     } catch (error) {
       if (open) await file.close().catch(() => undefined);
@@ -432,7 +477,20 @@ export class OAuthStore {
       throw error;
     }
     // The rename is durable only once the directory entry is: flush the directory (POSIX; Windows has no such call).
+    await this.flush();
+  }
+
+  /** Flushes the store's directory (POSIX); throws StoreDurabilityError on a real I/O failure. */
+  private async flush(): Promise<void> {
     if (this.options.platform !== 'win32') await syncDirectory(dirname(this.path), this.io.openDir ?? DEFAULT_IO.openDir!);
+  }
+
+  /**
+   * Resolves once every change this store acknowledged or applied is durable: retries a directory flush that failed
+   * earlier (throws StoreDurabilityError if it fails again). Call before acknowledging an answer that changes nothing.
+   */
+  settle(): Promise<void> {
+    return this.exclusive(() => ({ result: undefined, changed: false }));
   }
 
   clientCount(): number { return this.state.clients.size; }
@@ -507,6 +565,10 @@ async function syncDirectory(dir: string, openDir: NonNullable<StoreIo['openDir'
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
     if (!FLUSH_UNSUPPORTED.has(code)) throw new StoreDurabilityError(join(dir, OAUTH_STORE_FILE), code);
   } finally { await handle?.close().catch(() => undefined); }
+}
+
+function lockPayload(pid: number, generation: string): string {
+  return `${JSON.stringify({ pid, generation, started: PROCESS_LOCKS.started })}\n`;
 }
 
 function dropFamily(draft: State, family: string): boolean {
