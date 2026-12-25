@@ -169,6 +169,13 @@ function rpcMessage(reply: Reply): { result?: { isError?: boolean; content?: { t
   return JSON.parse(data ?? 'null');
 }
 
+/**
+ * An owner-only answer for every path, at once. Tests about lock concurrency and schema open stores hundreds of
+ * times; on Windows each real check starts PowerShell. Real Get-Acl is covered in acl.test.ts, and the store's
+ * enforcement in the Windows access rules test below.
+ */
+const fastAcl = async (paths: readonly string[]): Promise<AclInfo[]> => paths.map(path => ({ path, owner: 'S-1-5-21-0-0-0-1001', user: 'S-1-5-21-0-0-0-1001', rules: [{ sid: 'S-1-5-21-0-0-0-1001', type: 'Allow' }] }));
+
 const notes = async (dir: string) => (await readdir(dir, { recursive: true }).catch(() => [] as string[])).filter(file => file.endsWith('.md'));
 
 describe('OAuth 2.1 discovery', () => {
@@ -996,13 +1003,13 @@ describe('OAuth store exclusivity and schema', () => {
     };
     for (let round = 0; round < 30; round += 1) {
       // Same process, no lock yet.
-      const local = await winners([OAuthStore.open(eduHome), OAuthStore.open(eduHome)]);
+      const local = await winners([OAuthStore.open(eduHome, { acl: fastAcl }), OAuthStore.open(eduHome, { acl: fastAcl })]);
       expect(local, `round ${round}`).toHaveLength(1);
       await local[0]!.close();
       // Other processes (distinct live pids), no lock yet.
       const live = new Set([5_000_001, 5_000_002, 5_000_003]);
       const isAlive = (pid: number) => live.has(pid);
-      const separate = await winners([...live].map(pid => OAuthStore.open(eduHome, { pid, isAlive })));
+      const separate = await winners([...live].map(pid => OAuthStore.open(eduHome, { pid, isAlive, acl: fastAcl })));
       expect(separate, `round ${round}`).toHaveLength(1);
       await separate[0]!.close();
       // A stale lock (its process is gone) that every opener races to take over.
@@ -1010,7 +1017,7 @@ describe('OAuth store exclusivity and schema', () => {
       const pids = [5_000_011, 5_000_012, 5_000_013, 5_000_014, 5_000_015, 5_000_016];
       // Staggered by a few milliseconds, so one opener's takeover lands between another's judgement and removal.
       const reclaimers = await winners(pids.map((pid, index) => new Promise<void>(done => setTimeout(done, (index * 7 + round) % 5))
-        .then(() => OAuthStore.open(eduHome, { pid, isAlive: candidate => pids.includes(candidate) }))));
+        .then(() => OAuthStore.open(eduHome, { pid, isAlive: candidate => pids.includes(candidate), acl: fastAcl }))));
       expect(reclaimers, `round ${round}`).toHaveLength(1);
       // The winner's lock is the one on disk, and nothing else was left behind.
       expect(JSON.parse(await readFile(lock, 'utf8')).pid).toBe((reclaimers[0] as unknown as { pid: number }).pid);
@@ -1061,7 +1068,7 @@ describe('OAuth store exclusivity and schema', () => {
     const hash = hashSecret('edu_rt_one');
     const write = (clients: Record<string, unknown>, tokens: Record<string, unknown>) => writeFile(file, JSON.stringify({ version: 1, clients, tokens }), { mode: 0o600 });
     await write({ c1: client }, { [hash]: token });
-    await (await OAuthStore.open(eduHome)).close();
+    await (await OAuthStore.open(eduHome, { acl: fastAcl })).close();
     const { expires_at: _expires, ...noExpiry } = token;
     const badTokens: Record<string, unknown>[] = [
       { [hash]: noExpiry }, { [hash]: { ...token, expires_at: '2099-01-01' } }, { [hash]: { ...token, expires_at: Number.NaN } },
@@ -1070,7 +1077,7 @@ describe('OAuth store exclusivity and schema', () => {
     ];
     for (const tokens of badTokens) {
       await write({ c1: client }, tokens);
-      await expect(OAuthStore.open(eduHome), JSON.stringify(tokens)).rejects.toThrow('corrupt');
+      await expect(OAuthStore.open(eduHome, { acl: fastAcl }), JSON.stringify(tokens)).rejects.toThrow('corrupt');
     }
     const badClients: Record<string, unknown>[] = [
       { c1: { ...client, client_id: 'c2' } }, { c1: { ...client, token_endpoint_auth_method: 'private_key_jwt' } },
@@ -1079,11 +1086,11 @@ describe('OAuth store exclusivity and schema', () => {
     ];
     for (const clients of badClients) {
       await write(clients, {});
-      await expect(OAuthStore.open(eduHome), JSON.stringify(clients)).rejects.toThrow('corrupt');
+      await expect(OAuthStore.open(eduHome, { acl: fastAcl }), JSON.stringify(clients)).rejects.toThrow('corrupt');
     }
     // A refused file leaves no lock behind.
     await write({ c1: client }, { [hash]: token });
-    await (await OAuthStore.open(eduHome)).close();
+    await (await OAuthStore.open(eduHome, { acl: fastAcl })).close();
   });
 
   it('enforces the client cap under the lock: concurrent registrations cannot overrun it', async () => {
@@ -1459,7 +1466,8 @@ describe('OAuth grants on open sessions and streams', () => {
 });
 
 describe('OAuth store durability and Windows access rules', () => {
-  const record: TokenRecord = { kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+  // Built per use: a lifetime computed when the file loads can run out before a slow (Windows) run reaches the test.
+  const record = (): TokenRecord => ({ kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 });
   const flushing = (fail: { open?: string; sync?: string }): StoreIo => ({
     open: async (path, flag, mode) => {
       const handle = await openFile(path, flag, mode);
@@ -1477,7 +1485,7 @@ describe('OAuth store durability and Windows access rules', () => {
     for (const fail of [{ sync: 'EINVAL' }, { sync: 'ENOTSUP' }, { sync: 'EPERM' }, { sync: 'EBADF' }, { open: 'EISDIR' }, {}]) {
       const { home: eduHome } = await home();
       const store = await OAuthStore.open(eduHome, { io: flushing(fail) });
-      await store.addTokens([['edu_at_one', record]]);
+      await store.addTokens([['edu_at_one', record()]]);
       await store.revokeToken('edu_at_one');
       expect(store.token('edu_at_one'), JSON.stringify(fail)).toBeUndefined();
       await store.close();
@@ -1489,7 +1497,7 @@ describe('OAuth store durability and Windows access rules', () => {
       const { home: eduHome } = await home();
       const fail: { sync?: string } = {};
       const store = await OAuthStore.open(eduHome, { io: flushing(fail) });
-      await store.addTokens([['edu_at_one', record]]);
+      await store.addTokens([['edu_at_one', record()]]);
       fail.sync = code;
       const revoked = store.revokeToken('edu_at_one');
       await expect(revoked, code).rejects.toBeInstanceOf(StoreDurabilityError);
@@ -1528,14 +1536,15 @@ describe('OAuth store durability and Windows access rules', () => {
     asked.length = 0;
     const store = await OAuthStore.open(eduHome, { platform: 'win32', acl: reader(ownerOnly) });
     expect(asked).toEqual([eduHome, file]);
-    await store.addTokens([['edu_at_one', record]]);
+    await store.addTokens([['edu_at_one', record()]]);
     expect(store.token('edu_at_one')).toBeDefined();
     await store.close();
   });
 });
 
 describe('OAuth store ownership in one process, durability retries and secret sources', () => {
-  const record: TokenRecord = { kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+  // Built per use: a lifetime computed when the file loads can run out before a slow (Windows) run reaches the test.
+  const record = (): TokenRecord => ({ kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 });
   const lockFiles = async (dir: string) => (await readdir(dir)).filter(name => name.startsWith(OAUTH_LOCK_FILE));
   /** File operations whose directory flush fails while `fail.sync` is set; `fail.flushes` counts the attempts. */
   const flaky = (fail: { sync?: string; flushes: number }): StoreIo => ({
@@ -1608,10 +1617,10 @@ describe('OAuth store ownership in one process, durability retries and secret so
       rename,
     };
     const store = await OAuthStore.open(eduHome, { io });
-    await store.addTokens([['edu_at_one', record]]);
+    await store.addTokens([['edu_at_one', record()]]);
     const before = await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8');
     takeOver = true;
-    await expect(store.addTokens([['edu_at_two', record]])).rejects.toThrow('owned by another');
+    await expect(store.addTokens([['edu_at_two', record()]])).rejects.toThrow('owned by another');
     expect(await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8')).toBe(before);
     expect(store.token('edu_at_two')).toBeUndefined();
     await store.close();
@@ -1633,7 +1642,7 @@ describe('OAuth store ownership in one process, durability retries and secret so
     const { home: eduHome } = await home();
     const fail: { sync?: string; flushes: number } = { flushes: 0 };
     const store = await OAuthStore.open(eduHome, { io: flaky(fail) });
-    await store.addTokens([['edu_at_one', record]]);
+    await store.addTokens([['edu_at_one', record()]]);
     fail.sync = 'EIO';
     await expect(store.revokeToken('edu_at_one')).rejects.toBeInstanceOf(StoreDurabilityError);
     const flushes = fail.flushes;

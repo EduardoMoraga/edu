@@ -82,36 +82,70 @@ var SID_ADMINISTRATORS = "S-1-5-32-544";
 var SID_CREATOR_OWNER = "S-1-3-0";
 var SCRIPT = [
   '$ErrorActionPreference = "Stop"',
+  "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }",
   "$sid = [System.Security.Principal.SecurityIdentifier]",
   "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
   "$inheritOnly = [System.Security.AccessControl.PropagationFlags]::InheritOnly",
-  "$out = foreach ($p in @($env:EDU_ACL_PATHS | ConvertFrom-Json)) {",
+  "$items = New-Object System.Collections.ArrayList",
+  "foreach ($p in ($env:EDU_ACL_PATHS -split [char]10)) {",
   "  $acl = Get-Acl -LiteralPath $p",
-  "  $rules = foreach ($r in $acl.GetAccessRules($true, $true, $sid)) {",
-  "    @{ sid = $r.IdentityReference.Value; type = $r.AccessControlType.ToString(); inheritOnly = (($r.PropagationFlags -band $inheritOnly) -ne 0) }",
+  "  $rules = New-Object System.Collections.ArrayList",
+  "  foreach ($r in $acl.GetAccessRules($true, $true, $sid)) {",
+  "    [void]$rules.Add(@{ sid = $r.IdentityReference.Value; type = $r.AccessControlType.ToString(); inheritOnly = (($r.PropagationFlags -band $inheritOnly) -ne 0) })",
   "  }",
-  "  @{ path = $p; owner = $acl.GetOwner($sid).Value; user = $user; rules = @($rules) }",
+  "  [void]$items.Add(@{ path = $p; owner = $acl.GetOwner($sid).Value; user = $user; rules = $rules.ToArray() })",
   "}",
-  "ConvertTo-Json -InputObject @($out) -Compress -Depth 5"
-].join("; ");
+  "ConvertTo-Json -InputObject @{ items = $items.ToArray() } -Compress -Depth 6"
+].join("\n");
+var ENCODED_SCRIPT = Buffer.from(SCRIPT, "utf16le").toString("base64");
 var asArray = (value) => value == null ? [] : Array.isArray(value) ? value : [value];
+var isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+function parseAclOutput(stdout, paths) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout.replace(/^\uFEFF/, "").trim());
+  } catch {
+    throw new Error("PowerShell Get-Acl returned unreadable output (not JSON)");
+  }
+  const items = asArray(isRecord(parsed) && "items" in parsed ? parsed.items : parsed);
+  if (items.length !== paths.length) throw new Error(`PowerShell Get-Acl returned unreadable output (${items.length} entries for ${paths.length} paths)`);
+  return items.map((item, index) => {
+    if (!isRecord(item) || typeof item.owner !== "string" || typeof item.user !== "string" || item.path !== paths[index]) {
+      throw new Error(`PowerShell Get-Acl returned unreadable output (entry ${index + 1})`);
+    }
+    const rules = asArray(item.rules).map((rule) => {
+      if (!isRecord(rule) || typeof rule.sid !== "string" || rule.type !== "Allow" && rule.type !== "Deny") {
+        throw new Error(`PowerShell Get-Acl returned unreadable output (a rule of entry ${index + 1})`);
+      }
+      return { sid: rule.sid, type: rule.type, ...rule.inheritOnly === true ? { inheritOnly: true } : {} };
+    });
+    return { path: paths[index], owner: item.owner, user: item.user, rules };
+  });
+}
 var readWindowsAcls = (paths) => new Promise((resolve2, reject) => {
-  execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT], {
-    env: { ...process.env, EDU_ACL_PATHS: JSON.stringify(paths) },
+  if (!paths.length) {
+    resolve2([]);
+    return;
+  }
+  if (paths.some((path) => /[\r\n]/.test(path))) {
+    reject(new Error("a path holds a line break"));
+    return;
+  }
+  execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", ENCODED_SCRIPT], {
+    env: { ...process.env, EDU_ACL_PATHS: paths.join("\n") },
     timeout: 2e4,
     windowsHide: true,
-    maxBuffer: 1024 * 1024
+    maxBuffer: 1024 * 1024,
+    encoding: "utf8"
   }, (error, stdout) => {
     if (error) {
       reject(new Error("PowerShell Get-Acl failed"));
       return;
     }
     try {
-      const infos = asArray(JSON.parse(stdout)).map((info) => ({ ...info, rules: asArray(info.rules) }));
-      if (infos.length !== paths.length || infos.some((info) => typeof info.owner !== "string" || typeof info.user !== "string")) throw new Error("unexpected");
-      resolve2(infos);
-    } catch {
-      reject(new Error("PowerShell Get-Acl returned unreadable output"));
+      resolve2(parseAclOutput(stdout, paths));
+    } catch (parseError) {
+      reject(parseError);
     }
   });
 });
@@ -336,11 +370,11 @@ async function discardLock(path, expected, linkFile = link) {
   }
 }
 var corrupt = (path, what) => new Error(`${path} is corrupt (${what}); move it aside to start with no clients and no tokens`);
-var isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+var isRecord2 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 var isStrings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 var HASH = /^[0-9a-f]{64}$/;
 function validClient(id, value) {
-  if (!isRecord(value) || value.client_id !== id || !id) return void 0;
+  if (!isRecord2(value) || value.client_id !== id || !id) return void 0;
   const method = value.token_endpoint_auth_method;
   if (!CLIENT_AUTH_METHODS.includes(method)) return void 0;
   const secret = value.client_secret_hash;
@@ -351,7 +385,7 @@ function validClient(id, value) {
   return value;
 }
 function validToken(hash, value) {
-  if (!HASH.test(hash) || !isRecord(value)) return void 0;
+  if (!HASH.test(hash) || !isRecord2(value)) return void 0;
   if (value.kind !== "access" && value.kind !== "refresh") return void 0;
   for (const field of ["family", "client_id", "resource", "profile"]) if (typeof value[field] !== "string" || !value[field]) return void 0;
   if (!isStrings(value.scope)) return void 0;
@@ -496,7 +530,7 @@ var OAuthStore = class _OAuthStore {
     } catch {
       throw corrupt(this.path, "not JSON");
     }
-    if (!isRecord(parsed) || parsed.version !== STORE_VERSION || !isRecord(parsed.clients) || !isRecord(parsed.tokens)) throw corrupt(this.path, "unknown layout");
+    if (!isRecord2(parsed) || parsed.version !== STORE_VERSION || !isRecord2(parsed.clients) || !isRecord2(parsed.tokens)) throw corrupt(this.path, "unknown layout");
     const file = parsed;
     for (const [id, value] of Object.entries(file.clients)) {
       const client = validClient(id, value);
@@ -2157,4 +2191,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-ZK24JN2Q.js.map
+//# sourceMappingURL=http-GV7EGAME.js.map

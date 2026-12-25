@@ -33,34 +33,72 @@ export interface AclInfo {
 /** Reads the access rules of each path, in order (tests inject one). Throws when they cannot be read. */
 export type AclReader = (paths: readonly string[]) => Promise<AclInfo[]>;
 
+/**
+ * One run for all paths. Written for Windows PowerShell 5.1 (what every Windows has) as well as PowerShell 7:
+ * - paths arrive newline-separated (a Windows path cannot hold a line break), not as JSON: 5.1's ConvertFrom-Json
+ *   emits an array as one object, which `@(...)` then nests, so every path was read as one;
+ * - results are collected in lists and printed as one `{ "items": [...] }` object, so no array is ever unwrapped to a
+ *   bare object, whatever the count (one path, one rule, none);
+ * - output is UTF-8 where the console allows it (a failure to switch is not fatal), so a path or name outside the
+ *   console code page survives.
+ */
 const SCRIPT = [
   '$ErrorActionPreference = "Stop"',
+  'try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }',
   '$sid = [System.Security.Principal.SecurityIdentifier]',
   '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
   '$inheritOnly = [System.Security.AccessControl.PropagationFlags]::InheritOnly',
-  '$out = foreach ($p in @($env:EDU_ACL_PATHS | ConvertFrom-Json)) {',
+  '$items = New-Object System.Collections.ArrayList',
+  'foreach ($p in ($env:EDU_ACL_PATHS -split [char]10)) {',
   '  $acl = Get-Acl -LiteralPath $p',
-  '  $rules = foreach ($r in $acl.GetAccessRules($true, $true, $sid)) {',
-  '    @{ sid = $r.IdentityReference.Value; type = $r.AccessControlType.ToString(); inheritOnly = (($r.PropagationFlags -band $inheritOnly) -ne 0) }',
+  '  $rules = New-Object System.Collections.ArrayList',
+  '  foreach ($r in $acl.GetAccessRules($true, $true, $sid)) {',
+  '    [void]$rules.Add(@{ sid = $r.IdentityReference.Value; type = $r.AccessControlType.ToString(); inheritOnly = (($r.PropagationFlags -band $inheritOnly) -ne 0) })',
   '  }',
-  '  @{ path = $p; owner = $acl.GetOwner($sid).Value; user = $user; rules = @($rules) }',
+  '  [void]$items.Add(@{ path = $p; owner = $acl.GetOwner($sid).Value; user = $user; rules = $rules.ToArray() })',
   '}',
-  'ConvertTo-Json -InputObject @($out) -Compress -Depth 5',
-].join('; ');
+  'ConvertTo-Json -InputObject @{ items = $items.ToArray() } -Compress -Depth 6',
+].join('\n');
+const ENCODED_SCRIPT = Buffer.from(SCRIPT, 'utf16le').toString('base64');
 
 const asArray = <T>(value: T | T[] | null | undefined): T[] => value == null ? [] : Array.isArray(value) ? value : [value];
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-/** The default reader: one PowerShell run for all paths. Paths travel in the environment, never in the script. */
+/**
+ * The reader's output, checked in full: one entry per path, in order, each with string SIDs and Allow/Deny rules.
+ * A bare entry or array (another PowerShell's shape) is accepted too. Throws, naming what was wrong, otherwise.
+ */
+export function parseAclOutput(stdout: string, paths: readonly string[]): AclInfo[] {
+  let parsed: unknown;
+  try { parsed = JSON.parse(stdout.replace(/^\uFEFF/, '').trim()); }
+  catch { throw new Error('PowerShell Get-Acl returned unreadable output (not JSON)'); }
+  const items = asArray(isRecord(parsed) && 'items' in parsed ? parsed.items as unknown : parsed);
+  if (items.length !== paths.length) throw new Error(`PowerShell Get-Acl returned unreadable output (${items.length} entries for ${paths.length} paths)`);
+  return items.map((item, index) => {
+    if (!isRecord(item) || typeof item.owner !== 'string' || typeof item.user !== 'string' || item.path !== paths[index]) {
+      throw new Error(`PowerShell Get-Acl returned unreadable output (entry ${index + 1})`);
+    }
+    const rules = asArray(item.rules as unknown).map((rule) => {
+      if (!isRecord(rule) || typeof rule.sid !== 'string' || (rule.type !== 'Allow' && rule.type !== 'Deny')) {
+        throw new Error(`PowerShell Get-Acl returned unreadable output (a rule of entry ${index + 1})`);
+      }
+      return { sid: rule.sid, type: rule.type, ...(rule.inheritOnly === true ? { inheritOnly: true } : {}) } as AclRule;
+    });
+    return { path: paths[index]!, owner: item.owner, user: item.user, rules };
+  });
+}
+
+/** The default reader: PowerShell's Get-Acl. Paths travel in the environment, never in the script. */
 export const readWindowsAcls: AclReader = paths => new Promise((resolve, reject) => {
-  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT], {
-    env: { ...process.env, EDU_ACL_PATHS: JSON.stringify(paths) }, timeout: 20_000, windowsHide: true, maxBuffer: 1024 * 1024,
+  if (!paths.length) { resolve([]); return; }
+  if (paths.some(path => /[\r\n]/.test(path))) { reject(new Error('a path holds a line break')); return; }
+  // -EncodedCommand (UTF-16LE, base64): the script reaches PowerShell exactly, with no command-line quoting.
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ENCODED_SCRIPT], {
+    env: { ...process.env, EDU_ACL_PATHS: paths.join('\n') }, timeout: 20_000, windowsHide: true, maxBuffer: 1024 * 1024, encoding: 'utf8',
   }, (error, stdout) => {
     if (error) { reject(new Error('PowerShell Get-Acl failed')); return; }
-    try {
-      const infos = asArray(JSON.parse(stdout) as AclInfo | AclInfo[]).map(info => ({ ...info, rules: asArray(info.rules) }));
-      if (infos.length !== paths.length || infos.some(info => typeof info.owner !== 'string' || typeof info.user !== 'string')) throw new Error('unexpected');
-      resolve(infos);
-    } catch { reject(new Error('PowerShell Get-Acl returned unreadable output')); }
+    try { resolve(parseAclOutput(stdout, paths)); }
+    catch (parseError) { reject(parseError as Error); }
   });
 });
 
