@@ -57,7 +57,7 @@ function processContext() {
       }
     },
     async detectClis() {
-      const { detectEngines } = await import("./engine-ALBLXFYJ.js");
+      const { detectEngines } = await import("./engine-OAKPCQFQ.js");
       return detectEngines();
     },
     setExitCode: (code) => {
@@ -71,4 +71,4 @@ export {
   globalHome,
   processContext
 };
-//# sourceMappingURL=chunk-TWOWKS6O.js.map
+//# sourceMappingURL=chunk-T7GCSWBT.js.map

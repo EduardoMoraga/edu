@@ -30,7 +30,7 @@ async function runSession(host, request) {
     import("./config-V5EK4LYA.js"),
     import("./run-ZMDM3IJD.js"),
     import("./context-353K6GIB.js"),
-    import("./engine-ALBLXFYJ.js")
+    import("./engine-OAKPCQFQ.js")
   ]);
   const configPath = join(primary.root, "config.json");
   const base = await exists(configPath) ? await loadConfig(configPath) : defaultConfig(available[0] ?? "claude");
@@ -65,4 +65,4 @@ export {
   NO_CLI_MESSAGE,
   runSession
 };
-//# sourceMappingURL=chunk-ANGFBJ4A.js.map
+//# sourceMappingURL=chunk-D3YVQWUC.js.map

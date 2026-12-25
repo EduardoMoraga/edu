@@ -478,7 +478,7 @@ function pickExtractionCli(detected, requested) {
 }
 function cliRunner(cli, engineFactory, timeoutMs = EXTRACTION_TIMEOUT_MS) {
   return async (prompt) => {
-    const engine = engineFactory ? engineFactory(cli) : (await import("./engine-ALBLXFYJ.js")).createEngine(cli);
+    const engine = engineFactory ? engineFactory(cli) : (await import("./engine-OAKPCQFQ.js")).createEngine(cli);
     const cwd = await mkdtemp(join2(tmpdir(), "edu-create-"));
     const signal = AbortSignal.timeout(timeoutMs);
     let text = "";
@@ -793,4 +793,4 @@ export {
   extractKnowledge,
   readDocuments
 };
-//# sourceMappingURL=create-YEV7VV6O.js.map
+//# sourceMappingURL=create-C65RNEEN.js.map
