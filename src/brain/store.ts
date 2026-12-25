@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -227,6 +227,9 @@ export interface NoteProblem { path: string; problem: string; scope: BrainLocati
 export async function inspectNote(path: string, disk?: ReadonlyMap<string, CachedFile>): Promise<NoteInspection | undefined> {
   const key = resolve(path);
   try {
+    // A symlinked note is not read: readFile would follow it out of the brain. Writes already refuse the same link.
+    const linked = await lstat(path);
+    if (linked.isSymbolicLink()) return undefined;
     const info = await stat(path);
     const cached = noteCache.get(key);
     if (sameFile(cached, info)) return handOut(cached!, path);
@@ -249,6 +252,12 @@ export async function readNote(path: string): Promise<Note | undefined> {
 }
 
 async function markdownFiles(dir: string): Promise<string[]> {
+  // readdir follows a directory symlink. A tier folder (or one under it) that is a link would import the target's notes.
+  const own = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+    throw error;
+  });
+  if (!own || own.isSymbolicLink() || !own.isDirectory()) return [];
   let entries;
   try { entries = await readdir(dir, { withFileTypes: true }); } catch { return []; }
   const paths: string[] = [];
