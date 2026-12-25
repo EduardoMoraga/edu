@@ -9,16 +9,16 @@ import {
   syncBrain
 } from "./chunk-NPQOLZGJ.js";
 import {
+  canonicalPath,
+  createVaultLink
+} from "./chunk-C6TYVVRY.js";
+import {
   git,
   gitLines,
   redact,
   sameRemote,
   withoutCredentials
 } from "./chunk-BQ5EPEAN.js";
-import {
-  canonicalPath,
-  createVaultLink
-} from "./chunk-C6TYVVRY.js";
 import {
   ProfileError,
   assertProfileRemote,
@@ -368,4 +368,4 @@ export {
   joinBrain,
   localCopyName
 };
-//# sourceMappingURL=join-UUWI3U47.js.map
+//# sourceMappingURL=join-KSV52XIO.js.map

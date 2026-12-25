@@ -8,7 +8,7 @@ import {
 import {
   globalHome,
   resolveGlobals
-} from "./chunk-TWOWKS6O.js";
+} from "./chunk-T7GCSWBT.js";
 import {
   packageRoot,
   packageTemplatesDir
@@ -139,4 +139,4 @@ export {
   registerPluginSetup,
   shouldRunFirstSetup
 };
-//# sourceMappingURL=chunk-WYCZSSGL.js.map
+//# sourceMappingURL=chunk-BBKSVWBB.js.map

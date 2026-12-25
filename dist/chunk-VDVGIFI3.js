@@ -1,6 +1,6 @@
 import {
   createCrew
-} from "./chunk-52PWM2AK.js";
+} from "./chunk-LNYUWBTV.js";
 import {
   eduHomeOf,
   listWorkspaces,
@@ -751,4 +751,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-7UEPWU7J.js.map
+//# sourceMappingURL=chunk-VDVGIFI3.js.map

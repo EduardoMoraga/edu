@@ -71,6 +71,7 @@ describe('doctor install health (M3)', () => {
     const c = await captureContext();
     await runCli(c, ['doctor']);
     expect(out(c)).toContain('`edu` is not on PATH');
+    expect(c.exitCode).toBe(1);
     const bin = join(c.dirs.home, 'bin');
     await put(join(bin, 'edu'), '#!/bin/sh\n');
     await chmod(join(bin, 'edu'), 0o755);
@@ -79,6 +80,7 @@ describe('doctor install health (M3)', () => {
     const d = await captureContext({ env: { PATH: bin } });
     await runCli(d, ['doctor']);
     expect(out(d)).toContain('`edu` is on PATH');
+    expect(d.exitCode).toBe(1); // The empty shim cannot serve MCP.
   });
 });
 

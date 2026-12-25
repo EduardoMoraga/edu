@@ -1,9 +1,9 @@
 import {
   createCommandHandler
-} from "./chunk-BZBJ7SVQ.js";
+} from "./chunk-63NCW6BM.js";
 import {
   executeRun
-} from "./chunk-35QMCGI7.js";
+} from "./chunk-7X6ARK37.js";
 import {
   t,
   uiLang
@@ -12,9 +12,9 @@ import "./chunk-QNEUTXM7.js";
 import {
   exists,
   openWorkspace
-} from "./chunk-JDL2ITN2.js";
+} from "./chunk-7UQZ2JLB.js";
 import "./chunk-I4PJQO7U.js";
-import "./chunk-TWOWKS6O.js";
+import "./chunk-T7GCSWBT.js";
 import {
   effectiveConfig
 } from "./chunk-GEQBNRZB.js";
@@ -195,7 +195,7 @@ async function runInTui(ctx, opts) {
 async function runHome(ctx, opts) {
   const { renderTui } = await import("./tui-QZIDUVRK.js");
   const { respond } = await import("./respond-LZUP74MQ.js");
-  const { createEngine } = await import("./engine-ALBLXFYJ.js");
+  const { createEngine } = await import("./engine-OAKPCQFQ.js");
   const channel = createChannel();
   const bridge = new ApprovalBridge();
   const ws = await openWorkspace(ctx, opts.cwd);
@@ -284,4 +284,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-BQYZX6SF.js.map
+//# sourceMappingURL=live-5MTZFBZN.js.map
