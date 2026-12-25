@@ -82,6 +82,27 @@ describe('a supersession interrupted between creating the new decision and rever
     expect((await brain().maintain()).changed).not.toContain(old.meta.id);
   });
 
+  it('keeps the intent while a decision is quarantined, and completes it once it validates again', async () => {
+    const { project, brain, old } = await interrupted();
+    const successor = (await brain().read('D-use-postgres'))!;
+    const recorded = async () => readdir(join(brainPath(project), '.edu-local', 'supersessions')).catch(() => []);
+    const valid = await readFile(successor.path, 'utf8');
+    // Mid-edit, the successor's frontmatter does not parse: it is quarantined, not gone.
+    await writeFile(successor.path, valid.replace(/^---\n/, '---\nid: [unclosed\n'));
+    resetNoteCache();
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain();
+    expect(await recorded()).toHaveLength(1);
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: active/);
+    expect(warn.mock.calls.some(([message]) => String(message).includes('quarantined'))).toBe(true);
+    await writeFile(successor.path, valid);
+    resetNoteCache();
+    await brain().maintain();
+    resetNoteCache();
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: reverted/);
+    expect(await recorded()).toEqual([]);
+  });
+
   it('keeps the intent while a decision cannot be read, and completes it once it can', async () => {
     const { project, brain, old } = await interrupted();
     const successor = (await brain().read('D-use-postgres'))!;

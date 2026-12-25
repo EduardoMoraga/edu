@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const LOCK_WAIT_MS = 5000;
@@ -137,12 +137,22 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') await clearAbandonedMarker(marker);
     return false;
   }
+  // The marker's device and inode, taken at creation and before anything is written into it: they identify this
+  // reclaimer's marker even before its token exists. Without them no owner is ever published: an owner naming this
+  // live pid that could not be removed by identity would keep every other reclaimer out until this process exits.
+  // The marker is still empty, so `rmdir` (which refuses a directory with anything in it) removes only an empty one.
+  let created: DirId;
+  try { created = await whileBusy(() => dirId(marker)); }
+  catch {
+    await whileBusy(() => rmdir(marker)).catch(() => { /* not empty or gone: an ownerless marker is cleared once abandoned */ });
+    return false;
+  }
   let mine: string | undefined;
   try {
     try {
       await writeFile(join(marker, 'owner'), String(process.pid));
       mine = await writeLockToken(marker);
-    } catch { return false; /* the marker vanished under this reclaimer: retry */ }
+    } catch { return false; /* the marker could not be initialized (or vanished): retry */ }
     // The lock's identity is captured before it is judged, so what is removed is the very directory judged stale:
     // a lock replaced meanwhile (another process acquired it) has another inode or token and is left alone.
     const seen = await identity(dir).catch(() => undefined);
@@ -154,9 +164,20 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
     await reclaimSeams.afterStaleCheck?.(dir);
     return await removeIfSame(dir, seen, seen.token);
   } finally {
-    // The marker always goes: a sharing error (Windows) is retried, so no `.reclaim` outlives its reclaimer.
+    // The marker always goes: a sharing error (Windows) is retried, so no `.reclaim` outlives its reclaimer. One whose
+    // owner or token write failed still goes, by the device and inode it had at creation alone (its token, partial
+    // or missing, is never read): its live pid would otherwise keep every other reclaimer out until this process exits.
     if (mine) await removeIfSame(marker, await whileBusy(() => identity(marker)).catch(() => undefined), mine).catch(() => false);
+    else await removeIfCreated(marker, created).catch(() => false);
   }
+}
+
+/** A directory's device and inode. */
+interface DirId { dev: bigint; ino: bigint }
+
+async function dirId(path: string): Promise<DirId> {
+  const { dev, ino } = await stat(path, { bigint: true });
+  return { dev, ino };
 }
 
 interface DirIdentity { ino: bigint; token: string }
@@ -192,10 +213,28 @@ async function clearAbandonedMarker(marker: string): Promise<void> {
  */
 async function removeIfSame(path: string, seen: DirIdentity | undefined, token: string): Promise<boolean> {
   if (!seen || seen.token !== token) return false;
+  return removeVerified(path, async claimed => {
+    const got = await whileBusy(() => identity(claimed));
+    return got.ino === seen.ino && got.token === token;
+  });
+}
+
+/**
+ * Removes `path` only if it is still the directory this process created (same device and inode), verified by stat
+ * alone: nothing inside it is read.
+ */
+async function removeIfCreated(path: string, created: DirId): Promise<boolean> {
+  return removeVerified(path, async claimed => {
+    const got = await whileBusy(() => dirId(claimed));
+    return got.dev === created.dev && got.ino === created.ino;
+  });
+}
+
+/** Renames `path` to a unique tombstone, then removes it if `same` holds for it; otherwise moves it back. */
+async function removeVerified(path: string, same: (claimed: string) => Promise<boolean>): Promise<boolean> {
   const claimed = `${path}.stale-${process.pid}-${randomUUID()}`;
   try { await whileBusy(() => rename(path, claimed)); } catch { return false; }
-  const got = await whileBusy(() => identity(claimed)).catch(() => undefined);
-  if (!got || got.ino !== seen.ino || got.token !== token) {
+  if (!await same(claimed).catch(() => false)) {
     await whileBusy(() => rename(claimed, path)).catch(() => { /* the path was taken again: leave the tombstone */ });
     return false;
   }

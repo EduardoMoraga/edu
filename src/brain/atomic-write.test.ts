@@ -249,7 +249,7 @@ describe('exclusiveWrite where hard links are unsupported (FAT, exFAT, some shar
     expect(registry()).toBe(before);
   });
 
-  it('records the placeholder as pending before creating it, so a crash right after the create is recoverable', async () => {
+  it('records the placeholder as pending before creating it, and never removes an empty file on that alone', async () => {
     noLinks();
     const brain = join(root, 'brain', '3-transitive');
     await mkdir(brain, { recursive: true });
@@ -265,20 +265,43 @@ describe('exclusiveWrite where hard links are unsupported (FAT, exFAT, some shar
     vi.restoreAllMocks();
     noLinks();
     vi.spyOn(atomicFs, 'sleep').mockResolvedValue(undefined);
-    // The writer died between the exclusive create and recording the placeholder's identity.
-    const crashed = join(brain, 'L-crashed.md');
-    await writeFile(crashed, '');
-    await plantClaim(crashed, owner(deadPid()), { placeholder: JSON.stringify({ pendingAt: Date.now() }) });
-    await exclusiveWrite(crashed, note('L-crashed'));
-    expect(await readFile(crashed, 'utf8')).toBe(note('L-crashed'));
-    // An empty file from well outside that moment is not the dead writer's: it is left, and the write is EEXIST.
-    const older = join(brain, 'L-older.md');
-    await writeFile(older, '');
-    const old = new Date(Date.now() - 10 * 60_000);
-    await utimes(older, old, old);
-    await plantClaim(older, owner(deadPid()), { placeholder: JSON.stringify({ pendingAt: Date.now() }) });
-    await expect(exclusiveWrite(older, note('L-older'))).rejects.toMatchObject({ code: 'EEXIST' });
-    expect(await readFile(older, 'utf8')).toBe('');
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    // A writer died with only its pending record; an empty file created at that very moment may be anyone's.
+    const ambiguous = join(brain, 'L-ambiguous.md');
+    await writeFile(ambiguous, '');
+    await plantClaim(ambiguous, owner(deadPid()), { placeholder: JSON.stringify({ pendingAt: Date.now() }) });
+    await expect(exclusiveWrite(ambiguous, note('L-ambiguous'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(ambiguous, 'utf8')).toBe('');
+    expect(warn.mock.calls.some(([message]) => String(message).includes('was not removed'))).toBe(true);
+    // Nothing was created yet when it died: the path is free and the write succeeds.
+    const free = join(brain, 'L-free.md');
+    await plantClaim(free, owner(deadPid()), { placeholder: JSON.stringify({ pendingAt: Date.now() }) });
+    await exclusiveWrite(free, note('L-free'));
+    expect(await readFile(free, 'utf8')).toBe(note('L-free'));
+  });
+
+  it('keeps a dead writer\'s claim while its placeholder record cannot be read or understood', async () => {
+    noLinks();
+    const brain = join(root, 'brain', '3-transitive');
+    await mkdir(brain, { recursive: true });
+    const target = join(brain, 'L-record.md');
+    await writeFile(target, '');
+    const id = await stat(target, { bigint: true });
+    const dir = await plantClaim(target, owner(deadPid()));
+    // A read error that is not ENOENT (here EISDIR): the identity may be there, so the claim stays.
+    await mkdir(join(dir, 'placeholder'));
+    await expect(exclusiveWrite(target, note('L-record'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await stat(dir).then(() => true, () => false)).toBe(true);
+    // A record that does not parse: kept too.
+    await rm(join(dir, 'placeholder'), { recursive: true });
+    await writeFile(join(dir, 'placeholder'), '{"dev":');
+    await expect(exclusiveWrite(target, note('L-record'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await stat(dir).then(() => true, () => false)).toBe(true);
+    // Once the record reads, the dead writer's placeholder is cleared and the write goes through.
+    await writeFile(join(dir, 'placeholder'), JSON.stringify({ dev: String(id.dev), ino: String(id.ino) }));
+    await exclusiveWrite(target, note('L-record'));
+    expect(await readFile(target, 'utf8')).toBe(note('L-record'));
+    expect(await leftovers(brain)).toEqual([]);
   });
 
   it('recovers a claim a crash left incomplete, but only after a grace period', async () => {
