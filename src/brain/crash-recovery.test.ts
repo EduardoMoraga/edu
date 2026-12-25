@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm as removeTree, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, posix, win32 } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainLocation } from '../core/contracts.js';
 import { openBrain } from './brain.js';
 import { readLedger, resetLedgerCache } from './ledger.js';
 import { brainPath } from './location.js';
 import { withUsageLock } from './note-lock.js';
+import { fromIntentPath, toIntentPath } from './move-intent.js';
 import { atomicFs, resetNoteCache } from './store.js';
 
 // A crash is the process dying between two steps: the step after the failure point never runs. `rm` is the
@@ -85,7 +86,7 @@ describe('a move interrupted after the copy, before the source was removed', () 
     crash.rm = path => path === note.path;
     await expect(env.brain().move(note.meta.id, env.global.root)).rejects.toThrow('process killed');
     restart();
-    const copy = join(brainPath(env.global), '3-transitive', note.path.split('/').at(-1)!);
+    const copy = join(brainPath(env.global), '3-transitive', basename(note.path));
     return { ...env, note, copy };
   }
 
@@ -120,6 +121,13 @@ describe('a move interrupted after the copy, before the source was removed', () 
     expect(await exists(copy)).toBe(false);
     expect(await readFile(note.path, 'utf8')).toContain('Pin Node 24 in CI.');
     expect(await intents(project)).toEqual([]);
+  });
+
+  it('records brain-relative paths, so another spelling of the same folder still settles it', async () => {
+    const { project, note } = await interrupted();
+    const [name] = await intents(project);
+    const stored = JSON.parse(await readFile(join(brainPath(project), '.edu-local', 'moves', name!), 'utf8')) as Record<string, string>;
+    expect(stored).toMatchObject({ id: note.meta.id, from: `3-transitive/${basename(note.path)}`, to: `3-transitive/${basename(note.path)}`, target: 'global' });
   });
 
   it('never removes a file an intent names outside the brain', async () => {
@@ -158,5 +166,38 @@ describe('rebuildIndex and edu sync', () => {
     expect(await readFile(index, 'utf8')).toContain('Synced lesson');
     // No nested-lock deadlock: maintain rebuilds the index itself.
     await expect(brain.maintain()).resolves.toMatchObject({ indexRebuilt: true });
+  });
+});
+
+describe('move intent paths under Windows path rules (path.win32, on any OS)', () => {
+  const brain = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\edu-crash-x\\home\\.edu\\brain';
+  const file = `${brain}\\3-transitive\\L-pin-the-node-runtime.md`;
+
+  it('stores a path relative to its brain folder, /-separated, and resolves it back under the same folder', () => {
+    expect(toIntentPath(brain, file, win32)).toBe('3-transitive/L-pin-the-node-runtime.md');
+    expect(fromIntentPath(brain, '3-transitive/L-pin-the-node-runtime.md', win32)).toBe(file);
+    // Drive letters and case differ between spellings of one folder on Windows; relative paths do not care.
+    expect(toIntentPath(brain.toLowerCase(), file, win32)).toBe('3-transitive/L-pin-the-node-runtime.md');
+    expect(fromIntentPath(brain.replace('C:', 'c:'), '3-transitive/L-pin-the-node-runtime.md', win32)?.toLowerCase()).toBe(file.toLowerCase());
+  });
+
+  it('never stores or resolves a path that leaves the brain, whatever its Windows spelling', () => {
+    // The CI failure: an absolute path joined onto the brain folder.
+    expect(win32.join(brain, '3-transitive', file)).toBe(`${brain}\\3-transitive\\${file}`);
+    expect(fromIntentPath(brain, file, win32)).toBeUndefined();
+    expect(toIntentPath(brain, 'D:\\other\\L-x.md', win32)).toBeUndefined();
+    expect(toIntentPath(brain, brain, win32)).toBeUndefined();
+    expect(toIntentPath(brain, `${brain}\\..\\EDU.md`, win32)).toBeUndefined();
+    for (const forged of ['C:\\Windows\\win.ini', 'C:Windows\\win.ini', 'c:/Windows/win.ini', '\\\\server\\share\\x.md', '/etc/passwd',
+      '3-transitive\\..\\..\\EDU.md', '3-transitive/../../EDU.md', '../brain/x.md', '3-transitive//x.md', './x.md', '', 'x\0.md']) {
+      expect(fromIntentPath(brain, forged, win32), forged).toBeUndefined();
+    }
+    expect(fromIntentPath(brain, 42, win32)).toBeUndefined();
+  });
+
+  it('agrees with POSIX rules where a backslash is an ordinary character', () => {
+    expect(toIntentPath('/b/brain', '/b/brain/3-transitive/L-x.md', posix)).toBe('3-transitive/L-x.md');
+    expect(fromIntentPath('/b/brain', '3-transitive\\..\\x.md', posix)).toBeUndefined();
+    expect(fromIntentPath('/b/brain', '3-transitive/L-x.md', posix)).toBe('/b/brain/3-transitive/L-x.md');
   });
 });

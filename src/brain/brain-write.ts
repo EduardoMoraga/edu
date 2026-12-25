@@ -252,7 +252,7 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
         if ((await listLocation(target)).some(note => note.meta.id === id)) throw new Error(`Note id already exists in the ${target.scope} brain: ${id}; nothing was moved`);
         const path = notePath(brainPath(target), current.meta, new Date(current.meta.created));
         // Intent first: a crash after the copy is settled by the next move or maintain (see move-intent.ts).
-        const intent = await recordMove(source, { id, from: current.path, to: path, at: iso() });
+        const intent = await recordMove(source, target, { id, from: current.path, to: path, at: iso() });
         try { await exclusiveWrite(path, await readFile(current.path, 'utf8'), { root: brainPath(target) }); }
         catch (error) {
           await rm(intent, { force: true });
