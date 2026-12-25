@@ -24,6 +24,7 @@ const PERF = [
 export default defineConfig({
   test: {
     environment: 'node',
+    setupFiles: ['./src/test-support/isolation.ts'],
     testTimeout: 15000,
     coverage: {
       provider: 'v8',

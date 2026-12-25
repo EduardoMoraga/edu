@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 *.tgz
+/dist/edu.mcpb
 .DS_Store
 # MORAGENT dev-harness (local orchestration of the crew that builds Edu)
 .moragent/
