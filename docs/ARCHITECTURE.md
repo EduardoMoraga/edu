@@ -20,18 +20,20 @@ layer has one job:
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  LAYER 3 — THIN HOST PLUGINS & BUNDLES (native UX, zero manual config)  │
-│  • Claude Desktop: .mcpb one-click bundle (`dist/edu.mcpb`)             │
+│  • Claude Desktop: .mcpb local bundle (`npm run build:mcpb` → dist/)    │
 │  • Claude Code:    .claude-plugin/marketplace.json (skills, hooks, MCP) │
 │  • Codex CLI:      .agents/plugins/marketplace.json (config + skills)   │
-│  • Gemini / agy:   templates/gemini-extension.json (starter) + SKILL.md │
+│  • Antigravity:    plugins/agy/ (MCP, rules, hooks, skills)             │
+│  • Gemini CLI:     templates/gemini-extension.json (starter) + SKILL.md │
 │  • Cursor / Pi / OpenCode / any CLI: AGENTS.md + SKILL.md + CLI doors   │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  LAYER 2 — UNIVERSAL MCP DOOR (`edu mcp`, one server, two transports)   │
 │  • Local:  stdio (`edu mcp`, default)                                   │
 │  • Remote: Streamable HTTP (`edu mcp --http`) over Tailscale / HTTPS    │
-│    with Bearer tokens + RFC 9728 OAuth 2.1 discovery scaffold,          │
-│    --readonly default, --write-folders allowlist, MCP_INSTRUCTIONS      │
-│  • Tool profiles: `memory` (core memory tools) | `full` (21 tools+crew) │
+│    with Bearer tokens + built-in OAuth 2.1 / RFC 9728 discovery,        │
+│    --readonly default, --write-folders / EDU_MCP_WRITE_FOLDERS,         │
+│    `instructions` response field on `initialize`                        │
+│  • Tool profiles: `memory` (12 tools) | `full` (21 tools, incl. crew)   │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  LAYER 1 — PORTABLE BRAIN (local-first Markdown vault + Git)            │
 │  • Plain Markdown + YAML frontmatter (Obsidian-native, zero DB lock-in) │
@@ -303,21 +305,27 @@ Single sources worth knowing:
   replacing the separate `edu-cloud` store. Both transports accept `--home <path>` and
   `--profile <personal|cheil>` so hosts that strip environment variables (such as Codex stripping
   `EDU_HOME`) can pin the exact home and profile via CLI arguments. On MCP `initialize`, the server
-  injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md` via the MCP
-  `instructions` field (`MCP_INSTRUCTIONS`) so remote clients immediately receive working rules.
+  injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md` in the MCP
+  `instructions` response field so remote clients immediately receive working rules.
 - **Hosts and packaging.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts`
-  builds `plugins/` from `templates/`) through each host's own installer, and falls back to managed
-  files. `templates/gemini-extension.json` ships as a starter template for Gemini CLI. For Claude
-  Desktop, `npm run build:mcpb` packages a self-contained `dist/edu.mcpb` desktop bundle running
-  `edu mcp` locally over `stdio`. Quality hooks stay off by default in every generated plugin.
+  builds `plugins/` from `templates/`, including `plugins/agy/` for Antigravity) through each
+  host's own installer, and falls back to managed files. Separately,
+  `templates/gemini-extension.json` ships as a starter extension template for Gemini CLI. For
+  Claude Desktop, `npm run build:mcpb` packages a self-contained `dist/edu.mcpb` desktop bundle
+  running `edu mcp` locally over `stdio`. Quality hooks stay off by default in every generated
+  plugin.
 
 ## 6. MCP tools (*checked*)
 
-`edu mcp` serves these tools over `stdio` (default) or Streamable HTTP (`--http`), in this order.
-The `memory` profile serves only the memory tools. **Access** follows each tool's annotations: a
-crew worker — and any `--http` session running in its default `--readonly` mode — can call only
-`read-only` tools. Mutating tools over HTTP require `--readwrite` (and can be confined with
-`--write-folders <csv>`).
+`edu mcp` serves these 21 tools (`full`, including crew & orchestration) or 12 tools (`memory`)
+over `stdio` (default) or Streamable HTTP (`--http`), in this order. **Access** follows each tool's
+annotations: a crew worker can call only `read-only` tools. Over `--http` in its default
+`--readonly` mode, Edu permits **8 tools in `full`** (`edu_brief`, `edu_recall`, `edu_read`,
+`edu_commitments`, `edu_capabilities`, `edu_projects`, `edu_crew_artifact`, `edu_route`) or **6
+tools in `memory`** — explicitly excluding `edu_crew_status` and `edu_crew_result` because they
+refresh crew jobs while reading. `edu_project_use` is always locked on HTTP (`workspaceLocked`).
+Mutating tools over HTTP require `--readwrite` (and can be confined with `--write-folders <csv>`
+or `EDU_MCP_WRITE_FOLDERS`).
 
 | Tool | Profiles | Access | What it does |
 |---|---|---|---|
@@ -355,7 +363,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu init` | Create a brain (`./.edu`, or `~/.edu` with `--global`) |
 | `edu vault` | Create or check a safe Obsidian window onto registered brains |
 | `edu sync` | Sync the shared brain with GitHub; conflicting notes keep both versions |
-| `edu join` | Attach this profile's home to its vault (`--profile personal` or `--profile cheil`) |
+| `edu join` | Attach this profile's home to `<repo-url>` (`--profile personal --subdir 01-CONOCIMIENTO` or `--profile cheil --subdir _CONOCIMIENTO`) |
 | `edu install` | Connect Edu to coding CLIs through managed files (reversible) |
 | `edu uninstall` | Remove what `edu setup` and `edu install` added; the brain is kept |
 | `edu update` | Update to the latest verified GitHub release |
@@ -440,24 +448,35 @@ notes, approve, dispatch, cancel or switch workspaces. This is a guard for coope
 global-home location of gates and decisions is what keeps a sandboxed agent out.
 
 **Remote HTTP transport (`edu mcp --http`, fail-closed).**
-- **Loopback by default & DNS-rebinding guard:** binds to `127.0.0.1` (default port `8787`) and
-  refuses non-loopback `Host`/`Origin` headers with `403` (so `tailscale serve` in front of
-  `127.0.0.1` gets `403`). Binding to a non-loopback address (such as binding directly to a
-  Tailscale IP with `edu mcp --http --host <tailscale-ip> --allow-remote`) is refused unless
-  `--allow-remote` is passed AND a Bearer token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32
-  characters, no whitespace) is configured. Tokens are compared in constant time
-  (`crypto.timingSafeEqual`) and never logged.
-- **Read-only by default:** `--http` enables `--readonly` automatically, blocking all mutating and
-  destructive MCP tools (`edu_remember`, `edu_propose_canonical`, `edu_crew_dispatch`, etc.). Opt-in
-  mutations require `--readwrite`, and `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`)
-  confines writes to allowlisted directories relative to the brain folder (for example
-  `2-episodic,3-transitive`, not vault-root paths) while rejecting path traversal (`..`).
-- **Hard Cheil profile guard:** `--http` refuses to start when the resolved profile is `cheil`
-  unless `--allow-cheil-http` is explicitly set. `src/profile/profile.ts` invariants remain
-  untouched, so personal and work vaults never share a process, token, endpoint, or path.
-- **RFC 9728 discovery scaffold:** `GET /.well-known/oauth-protected-resource` and
-  `GET /.well-known/oauth-protected-resource/mcp` fail closed with `404` unless `EDU_OAUTH_ISSUER`
-  is configured, in which case they return RFC 9728 Protected Resource Metadata JSON.
+- **Loopback by default, DNS-rebinding guard & reverse proxies:** binds to `127.0.0.1` (default
+  port `8787`) and refuses non-loopback `Host`/`Origin` headers with `403`, **except** that
+  `--oauth --oauth-issuer <https-origin>` admits the configured issuer host/origin so a loopback
+  server can sit behind a TLS reverse proxy (such as `tailscale serve`). Without
+  `--oauth --oauth-issuer`, bind directly to your Tailscale IP with `--host <tailscale-ip> --allow-remote`.
+  Any non-loopback bind is refused unless `--allow-remote` is passed **and** either a static Bearer
+  token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) **or** built-in
+  OAuth (`--oauth --oauth-issuer <https-origin>`) is configured. Tokens are compared in constant
+  time (`crypto.timingSafeEqual`) and never logged.
+- **Read-only by default & `--write-folders` allowlist:** `--http` enables `--readonly`
+  automatically, permitting only **8 tools in `full`** or **6 tools in `memory`** (excluding
+  `edu_crew_status` and `edu_crew_result`, which refresh crew jobs while reading, and blocking all
+  mutating/destructive tools; `edu_project_use` is always locked on HTTP). Opt-in writes require
+  `--readwrite`; `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`, which never loosens
+  `--readonly`) confines **note file** writes to brain-relative folders (such as
+  `2-episodic,3-transitive`, not vault-root paths), rejects path traversal (`..`), and refuses
+  tools whose writes cannot be confined (crew, orchestration, and refreshing reads), while Edu's
+  own brain bookkeeping (catalog, index, log, usage ledger) continues normally.
+- **Hard Cheil profile guard & deployment isolation:** `--http` refuses to start when the resolved
+  profile is `cheil` unless `--allow-cheil-http` is explicitly set, and verifies every resolved
+  brain path belongs to the served profile. `src/profile/profile.ts` invariants remain untouched;
+  running separate processes, tokens, and remote endpoints per profile is an explicit deployment
+  requirement.
+- **OAuth 2.1 & RFC 9728 endpoints:** `GET /.well-known/oauth-protected-resource` and
+  `GET /.well-known/oauth-protected-resource/mcp` fail closed with `404` unless `--oauth` or
+  `EDU_OAUTH_ISSUER` is configured. Passing `--oauth` additionally exposes Edu's built-in OAuth 2.1
+  authorization server routes — `GET /.well-known/oauth-authorization-server`,
+  `GET`/`POST /oauth/authorize`, `POST /oauth/token`, `POST /oauth/register`, and
+  `POST /oauth/revoke` — which all answer `404` when `--oauth` is off.
 
 **Installs and updates.** Host configs are merged only in Edu's own keys, blocks and TOML sections;
 user values are never overwritten, and uninstall keeps edits made after install. Quality hooks stay
