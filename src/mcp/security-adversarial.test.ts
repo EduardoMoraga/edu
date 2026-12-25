@@ -138,12 +138,13 @@ describe('path grammar and write-folder escapes', () => {
     expect(slugify('../../etc/passwd\0%2e%2e').includes('..')).toBe(false);
   });
 
-  it('treats a case-mismatched folder as outside the allowlist', () => {
+  it('treats a case variant as a different folder only when the platform path does', () => {
     const root = join('/tmp', 'edu-case');
     const locations = [{ scope: 'global' as const, root }];
     const brain = join(root, 'brain');
     expect(isWritable(join(brain, '2-episodic', 'a.md'), locations, ['2-episodic'])).toBe(true);
-    expect(isWritable(join(brain, '2-EPISODIC', 'a.md'), locations, ['2-episodic'])).toBe(false);
+    // path.win32.relative folds case, so this is the same folder there. POSIX keeps it outside the allowlist.
+    expect(isWritable(join(brain, '2-EPISODIC', 'a.md'), locations, ['2-episodic'])).toBe(process.platform === 'win32');
     expect(isWritable(join(brain, '%2e%2e', 'a.md'), locations, ['%2e%2e'])).toBe(true);
     expect(isWritable('/etc/passwd', locations, parseWriteFolders('%2e%2e,PROGRA~1'))).toBe(false);
   });
@@ -428,10 +429,16 @@ describe('read-only tool surface', () => {
 });
 
 describe('token loading does not echo the secret', () => {
-  it('refuses a world-readable token file and a query is never a token source', async () => {
+  it('refuses a world-readable token file on POSIX', async () => {
     const t = await tree();
     const file = join(t.root, 'token');
     await writeFile(file, `${TOKEN}\n`, { mode: 0o644 });
+    if (process.platform === 'win32') {
+      // Node does not report Unix mode bits here, and loadToken skips that check. Force the POSIX path.
+      await expect(loadToken({ EDU_MCP_TOKEN_FILE: file }, { platform: 'linux', mode: async () => 0o100644 })).rejects.toThrow('chmod 600');
+      expect(await loadToken({ EDU_MCP_TOKEN_FILE: file })).toBe(TOKEN);
+      return;
+    }
     await expect(loadToken({ EDU_MCP_TOKEN_FILE: file })).rejects.toThrow('chmod 600');
     const { chmod } = await import('node:fs/promises');
     await chmod(file, 0o600);
