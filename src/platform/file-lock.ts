@@ -39,10 +39,8 @@ export async function withHostLock<T>(root: string, source: string, key: string,
       token = undefined;
       continue;
     }
-    if (await staleLock(dir)) {
-      await reclaimStaleLock(dir, staleLock);
-      continue;
-    }
+    // A reclaim that cannot proceed (marker held, rename refused) counts against the deadline and backs off.
+    if (await staleLock(dir) && await reclaimStaleLock(dir, staleLock)) continue;
     if (Date.now() > deadline) throw new Error(`timed out waiting for the ${source} session lock`);
     await pause(25);
   }
@@ -88,25 +86,74 @@ export async function releaseLock(dir: string, token: string, remove: () => Prom
   process.emitWarning(`lock ${dir} is no longer held by this process; left in place`, 'EduWarning');
 }
 
+/** Test seam: runs between judging a reclaim marker abandoned and claiming it. Not part of the public API. */
+export const reclaimSeams: { afterAbandonedCheck?: (marker: string) => Promise<void> } = {};
+
 /**
- * Removes a stale lock directory, one reclaimer at a time. The reclaimer holds `<lock>.reclaim` (an atomic
- * `mkdir`) and asks `isStale` again under it, so a lock that another contender reclaimed and a third process
- * re-acquired after this one first looked is never removed. When another reclaimer holds the marker this returns
- * without touching anything, and the caller retries. A marker left by a reclaimer that died is cleared.
+ * Removes a stale lock directory, one reclaimer at a time, and reports whether it did. The reclaimer holds
+ * `<lock>.reclaim` (an atomic `mkdir` carrying its own token) and asks `isStale` again under it, so a lock that
+ * another contender reclaimed and a third process re-acquired after this one first looked is never removed. The
+ * stale lock is removed, and the marker released, only while the marker still carries this reclaimer's token.
+ * When another reclaimer holds the marker this returns false without touching anything. A marker left by a
+ * reclaimer that died is cleared only if the directory claimed is the very one judged abandoned.
  */
-export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Promise<boolean>): Promise<void> {
+export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Promise<boolean>): Promise<boolean> {
   const marker = `${dir}.reclaim`;
   try { await mkdir(marker); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST' && await abandoned(marker)) await removeByRename(marker);
-    return;
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') await clearAbandonedMarker(marker);
+    return false;
   }
+  let mine: string | undefined;
   try {
-    await writeFile(join(marker, 'owner'), String(process.pid));
-    if (await isStale(dir)) await removeByRename(dir);
+    try {
+      await writeFile(join(marker, 'owner'), String(process.pid));
+      mine = await writeLockToken(marker);
+    } catch { return false; /* the marker vanished under this reclaimer: retry */ }
+    // isStale may throw (a containment check): that refusal reaches the caller.
+    if (!await holdsLock(marker, mine) || !await isStale(dir)) return false;
+    // The marker could have been taken from this reclaimer while it asked; only its owner removes the lock.
+    if (!await holdsLock(marker, mine)) return false;
+    return await removeByRename(dir);
   } finally {
-    await rm(marker, { recursive: true, force: true }).catch(() => { /* an old marker is cleared by the next reclaimer */ });
+    if (mine) await removeIfSame(marker, await identity(marker).catch(() => undefined), mine).catch(() => false);
   }
+}
+
+interface DirIdentity { ino: bigint; token: string }
+
+async function identity(path: string): Promise<DirIdentity> {
+  const { ino } = await stat(path, { bigint: true });
+  return { ino, token: (await readFile(join(path, 'token'), 'utf8').catch(() => '')).trim() };
+}
+
+/** Clears a marker whose reclaimer died; a marker that replaced it meanwhile is restored or left alone. */
+async function clearAbandonedMarker(marker: string): Promise<void> {
+  let seen: DirIdentity;
+  try {
+    if (!await abandoned(marker)) return;
+    seen = await identity(marker);
+  } catch { return; }
+  await reclaimSeams.afterAbandonedCheck?.(marker);
+  await removeIfSame(marker, seen, seen.token);
+}
+
+/**
+ * Removes `path` only if it is still the directory identified by `seen` (same inode, carrying `token`). It is
+ * renamed to a unique tombstone first, so the path is free at once; a tombstone that turns out to be another
+ * directory is moved back, or, when its path was taken again meanwhile, left in place (a tombstone holds no lock).
+ */
+async function removeIfSame(path: string, seen: DirIdentity | undefined, token: string): Promise<boolean> {
+  if (!seen || seen.token !== token) return false;
+  const claimed = `${path}.stale-${process.pid}-${randomUUID()}`;
+  try { await rename(path, claimed); } catch { return false; }
+  const got = await identity(claimed).catch(() => undefined);
+  if (!got || got.ino !== seen.ino || got.token !== token) {
+    await rename(claimed, path).catch(() => { /* the path was taken again: leave the tombstone */ });
+    return false;
+  }
+  await rm(claimed, { recursive: true, force: true }).catch(() => { /* a leftover tombstone holds no lock */ });
+  return true;
 }
 
 async function abandoned(marker: string): Promise<boolean> {
@@ -118,8 +165,9 @@ async function abandoned(marker: string): Promise<boolean> {
 }
 
 /** Rename first, so the path is free at once and two removers cannot both act on whatever appears there next. */
-async function removeByRename(path: string): Promise<void> {
+async function removeByRename(path: string): Promise<boolean> {
   const claimed = `${path}.stale-${process.pid}-${randomUUID()}`;
-  try { await rename(path, claimed); } catch { return; /* already gone or held: the caller retries */ }
+  try { await rename(path, claimed); } catch { return false; /* already gone or held: the caller retries */ }
   await rm(claimed, { recursive: true, force: true }).catch(() => { /* a leftover tombstone holds no lock */ });
+  return true;
 }
