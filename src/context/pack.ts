@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { isGuidanceLinkError, readGuidanceFile, stripHiddenInstructionChars } from './guidance.js';
 import { readWorkspaceSettings } from '../brain/location.js';
 import type { Brain } from '../brain/index.js';
 import { CATALOG_FILE } from '../brain/catalog.js';
@@ -80,19 +80,26 @@ export async function agentIntro(eduRoot: string): Promise<string> {
 async function identityCore(path?: string): Promise<string> {
   if (!path) return '';
   const intro = await agentIntro(dirname(path));
-  try {
-    const source = await readFile(path, 'utf8');
-    const beforeMarker = source.split('<!-- edu:extended -->', 1)[0] ?? '';
-    const protocolStart = beforeMarker.indexOf('<!-- edu:core -->');
-    const protocolEnd = beforeMarker.indexOf('<!-- /edu:core -->', protocolStart);
-    const core = (protocolStart >= 0
-      ? beforeMarker.slice(0, protocolEnd >= 0 ? protocolEnd + '<!-- /edu:core -->'.length : protocolStart)
-      : beforeMarker === source ? source.split('\n').slice(0, 40).join('\n') : beforeMarker).trim();
-    return intro ? `${intro}\n\n${core}` : core;
-  } catch (error) {
+  let source: string | undefined;
+  try { source = await readGuidanceFile(path); }
+  catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return intro;
+    // Dotfile managers symlink EDU.md. HTTP initialize still refuses that link. A local brief skips it.
+    if (isGuidanceLinkError(error)) {
+      process.emitWarning(`${error.message}; identity core skipped`, 'EduWarning');
+      return intro;
+    }
     throw error;
   }
+  if (!source) return intro;
+  const text = stripHiddenInstructionChars(source);
+  const beforeMarker = text.split('<!-- edu:extended -->', 1)[0] ?? '';
+  const protocolStart = beforeMarker.indexOf('<!-- edu:core -->');
+  const protocolEnd = beforeMarker.indexOf('<!-- /edu:core -->', protocolStart);
+  const core = (protocolStart >= 0
+    ? beforeMarker.slice(0, protocolEnd >= 0 ? protocolEnd + '<!-- /edu:core -->'.length : protocolStart)
+    : beforeMarker === text ? text.split('\n').slice(0, 40).join('\n') : beforeMarker).trim();
+  return intro ? `${intro}\n\n${core}` : core;
 }
 
 /** Construct an ordered context pack without spending tokens on notes that are not included. */

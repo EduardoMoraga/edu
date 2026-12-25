@@ -3,7 +3,7 @@
  * remote host knows how to use the brain before its first tool call. They come from `--instructions <file>` or the
  * workspace's `.edu/EDU.md`, bounded to a token budget and cut at a line boundary.
  */
-import { readFile } from 'node:fs/promises';
+import { isGuidanceLinkError, readGuidanceFile, stripHiddenInstructionChars } from '../context/guidance.js';
 import { estimateTokens, truncateToTokens } from '../context/tokens.js';
 
 /** Hosts put server instructions in the model's context on every turn; keep them short. */
@@ -41,13 +41,18 @@ export interface InstructionsSource {
 export async function loadInstructions(source: InstructionsSource): Promise<string | undefined> {
   const file = source.explicit ?? source.fallback;
   if (!file) return undefined;
-  let text: string;
-  try { text = await readFile(file, 'utf8'); }
+  let text: string | undefined;
+  try { text = await readGuidanceFile(file); }
   catch (error) {
+    if (isGuidanceLinkError(error)) throw error;
     if (source.explicit) throw new Error(`--instructions file cannot be read: ${source.explicit}`);
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+  if (text === undefined) {
+    if (source.explicit) throw new Error(`--instructions file cannot be read: ${source.explicit}`);
+    return undefined;
+  }
+  const clean = stripHiddenInstructionChars(text).replace(/\r\n/g, '\n').trim();
   return clean ? boundInstructions(clean, source.budget) : undefined;
 }
