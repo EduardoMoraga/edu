@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -34,12 +35,17 @@ e2e('builds and launches the extracted desktop bundle from its manifest', async 
   expect(await call(client, 'edu_brief')).toContain('amber lighthouse');
 });
 
-e2e('installs the packed tarball and runs the installed edu binary', () => {
+e2e('installs the packed tarball and runs the installed edu binary', { timeout: 300_000 }, () => {
   const box = sandbox();
   // Use the already-built dist. The prepack hook would remove dist during other tests.
   const packed = box.run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', box.root], repo);
   const tarball = join(box.root, JSON.parse(packed)[0].filename);
-  box.run('npm', ['install', '--prefix', box.cwd, '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
+  // Killing npm.cmd on timeout leaves its Node child holding the Windows temp directory.
+  // Target npm itself and allow for a cold download of the entire dependency tree.
+  execFileSync(process.execPath, [
+    process.env.npm_execpath!, 'install', '--prefix', box.cwd, '--ignore-scripts', '--no-audit', '--no-fund',
+    '--loglevel=http', tarball,
+  ], { cwd: box.cwd, env: box.env, timeout: 240_000, stdio: ['ignore', 'ignore', 'pipe'] });
   const edu = join(box.cwd, 'node_modules', '.bin', process.platform === 'win32' ? 'edu.cmd' : 'edu');
   expect(box.run(edu, ['--version'])).toBe(version);
   const doctor = JSON.parse(box.run(edu, ['doctor', '--json']));
