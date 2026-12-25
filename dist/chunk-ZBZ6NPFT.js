@@ -1,6 +1,6 @@
 import {
   parseJsonObject
-} from "./chunk-EWO5MKGL.js";
+} from "./chunk-DCXAPFJ7.js";
 import {
   exists,
   openWorkspace
@@ -124,4 +124,4 @@ export {
   sessionEnd,
   codexNotify
 };
-//# sourceMappingURL=chunk-WZK6E3KD.js.map
+//# sourceMappingURL=chunk-ZBZ6NPFT.js.map

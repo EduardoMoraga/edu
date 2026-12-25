@@ -24,16 +24,10 @@ import {
   sessionEnd,
   sessionStart,
   workspaceBrief
-} from "./chunk-WZK6E3KD.js";
+} from "./chunk-ZBZ6NPFT.js";
 import {
   statuslineText
-} from "./chunk-EWO5MKGL.js";
-import {
-  detectTheme,
-  formatTokens,
-  getGlyphs,
-  renderBanner
-} from "./chunk-IK4YS5DS.js";
+} from "./chunk-DCXAPFJ7.js";
 import {
   announcePresence,
   exists,
@@ -45,6 +39,15 @@ import {
   listPresence,
   touchPresence
 } from "./chunk-NVF65BIM.js";
+import {
+  parseWriteFolders
+} from "./chunk-XJ2J3TJQ.js";
+import {
+  detectTheme,
+  formatTokens,
+  getGlyphs,
+  renderBanner
+} from "./chunk-IK4YS5DS.js";
 import {
   globalHome,
   processContext,
@@ -200,7 +203,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-YRYFWDJL.js");
+      const { runContextBench } = await import("./bench-context-EHMD4JNN.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -779,7 +782,7 @@ import { createHash } from "crypto";
 import { existsSync } from "fs";
 import { readFile as readFile2 } from "fs/promises";
 import { dirname as dirname2 } from "path";
-var defaultRunner = (bin, args, env) => new Promise((resolve10) => {
+var defaultRunner = (bin, args, env) => new Promise((resolve11) => {
   let output = "";
   const child = spawnCli(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
   const collect2 = (chunk) => {
@@ -790,11 +793,11 @@ var defaultRunner = (bin, args, env) => new Promise((resolve10) => {
   const timer = setTimeout(() => child.kill(), 12e4);
   child.on("error", (error) => {
     clearTimeout(timer);
-    resolve10({ ok: false, output: output || error.message });
+    resolve11({ ok: false, output: output || error.message });
   });
   child.on("close", (code) => {
     clearTimeout(timer);
-    resolve10({ ok: code === 0, output: output || (code === 0 ? "" : `hermes exited with ${code ?? "a signal"}`) });
+    resolve11({ ok: code === 0, output: output || (code === 0 ? "" : `hermes exited with ${code ?? "a signal"}`) });
   });
 });
 var sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -1884,7 +1887,7 @@ function registerIntegrations(program, ctx) {
   );
   program.command("mcp").description("serve the brain over MCP (stdio) for any MCP-capable CLI").action(
     action(ctx, async ({ g }) => {
-      const { runStdioServer } = await import("./stdio-U5YFYFRD.js");
+      const { runStdioServer } = await import("./stdio-V7S63TKD.js");
       await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
     })
   );
@@ -1901,14 +1904,14 @@ function registerIntegrations(program, ctx) {
   hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "guard-delete", async () => {
-      const { guardDelete } = await import("./quality-hooks-N4BSCYDK.js");
+      const { guardDelete } = await import("./quality-hooks-4UYMEPBZ.js");
       await guardDelete(ctx, g.cwd, opts.host);
     });
   });
   hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "format-typecheck", async () => {
-      const { formatTypecheck } = await import("./quality-hooks-N4BSCYDK.js");
+      const { formatTypecheck } = await import("./quality-hooks-4UYMEPBZ.js");
       await formatTypecheck(ctx, g.cwd, opts.host);
     });
   });
@@ -2017,15 +2020,113 @@ function registerLearn(program, ctx) {
   );
 }
 
+// src/mcp/launch.ts
+import { homedir as homedir2 } from "os";
+import { isAbsolute, join as join11, resolve as resolve7 } from "path";
+function assertExpectedProfile(profile, expected) {
+  if (expected && profile.id !== expected) throw new Error(`--profile ${expected} does not match the ${profile.id} profile of ${profile.home}; refusing to serve another profile's brain`);
+}
+var collectProfile = (value, previous) => [...previous ?? [], value];
+function parseProfileFlags(values = []) {
+  let toolProfile;
+  let sessionProfile2;
+  for (const raw of values) {
+    const value = raw.trim();
+    if (value === "full" || value === "memory") {
+      if (toolProfile && toolProfile !== value) throw new Error(`--profile ${toolProfile} and --profile ${value} conflict; pick one tool surface`);
+      toolProfile = value;
+    } else if (value === "personal" || value === "cheil") {
+      const id = value;
+      if (sessionProfile2 && sessionProfile2 !== id) throw new Error(`--profile ${sessionProfile2} and --profile ${id} conflict; one server serves one profile`);
+      sessionProfile2 = id;
+    } else {
+      throw new Error(`Unknown --profile value "${raw}": use full|memory (tool surface) or personal|cheil (session profile)`);
+    }
+  }
+  return { ...toolProfile ? { toolProfile } : {}, ...sessionProfile2 ? { sessionProfile: sessionProfile2 } : {} };
+}
+function pinHome(env, home, cwd) {
+  const wanted = home?.trim();
+  if (home !== void 0 && !wanted) throw new Error("--home needs a path");
+  if (!wanted) return env;
+  const user = env.HOME || env.USERPROFILE || homedir2();
+  const path = wanted === "~" ? user : wanted.startsWith("~/") || wanted.startsWith("~\\") ? join11(user, wanted.slice(2)) : isAbsolute(wanted) ? wanted : resolve7(cwd, wanted);
+  return { ...env, EDU_HOME: resolve7(path) };
+}
+function parsePort(value) {
+  const port = Number(value);
+  if (!/^\d+$/.test(value.trim()) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got "${value}"`);
+  return port;
+}
+function resolvePolicy(flags, env) {
+  if (flags.readonly && flags.readwrite) throw new Error("Pass --readonly or --readwrite, not both");
+  const readonly = flags.readwrite ? false : flags.readonly ? true : Boolean(flags.http);
+  if (flags.writeFolders !== void 0 && readonly) throw new Error("--write-folders needs --readwrite: a read-only server writes nothing");
+  const rawFolders = flags.writeFolders ?? (readonly ? void 0 : env.EDU_MCP_WRITE_FOLDERS?.trim() || void 0);
+  const writeFolders = rawFolders === void 0 ? void 0 : parseWriteFolders(rawFolders);
+  if (!flags.http && !flags.readonly && !flags.readwrite && !writeFolders) return void 0;
+  return { readonly, ...writeFolders ? { writeFolders } : {} };
+}
+function resolveMcpLaunch(flags, base) {
+  const { toolProfile, sessionProfile: sessionProfile2 } = parseProfileFlags(flags.profile);
+  const env = pinHome(base.env, flags.home, base.cwd);
+  const policy = resolvePolicy(flags, env);
+  if (!flags.http) {
+    const httpOnly = [["--host", flags.host], ["--port", flags.port], ["--allow-remote", flags.allowRemote], ["--allow-cheil-http", flags.allowCheilHttp]].filter(([, value]) => value !== void 0 && value !== false).map(([name]) => name);
+    if (httpOnly.length) throw new Error(`${httpOnly.join(", ")} ${httpOnly.length === 1 ? "needs" : "need"} --http`);
+    return {
+      transport: "stdio",
+      env,
+      ...sessionProfile2 ? { expectedProfile: sessionProfile2 } : {},
+      ...flags.instructions ? { instructionsPath: resolve7(base.cwd, flags.instructions) } : {},
+      options: { cwd: base.cwd, env, project: flags.project, toolProfile, ...policy ? { policy } : {} }
+    };
+  }
+  return {
+    transport: "http",
+    env,
+    ...sessionProfile2 ? { expectedProfile: sessionProfile2 } : {},
+    options: {
+      cwd: base.cwd,
+      env,
+      project: flags.project,
+      toolProfile,
+      policy,
+      ...flags.host !== void 0 ? { host: flags.host } : {},
+      ...flags.port !== void 0 ? { port: parsePort(flags.port) } : {},
+      allowRemote: Boolean(flags.allowRemote),
+      allowCheilHttp: Boolean(flags.allowCheilHttp),
+      ...flags.instructions ? { instructionsPath: resolve7(base.cwd, flags.instructions) } : {}
+    }
+  };
+}
+
 // src/cli/commands/mcp.ts
 function registerMcpProject(program, ctx) {
   const mcp = program.commands.find((c) => c.name() === "mcp");
   if (!mcp) throw new Error("The mcp command must be registered before its --project option");
-  mcp.option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <full|memory>", "tool surface: full (default) or memory only (env EDU_MCP_PROFILE)").action(
+  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home", collectProfile).option("--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)").option("--http", "serve Streamable HTTP instead of stdio (read-only by default)").option("--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)").option("--port <n>", "HTTP port (default 8787)").option("--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE").option("--readonly", "block every tool that changes memory or starts agents (default with --http)").option("--readwrite", "allow memory writes over --http").option("--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)").option("--allow-cheil-http", "allow --http on a cheil profile (refused by default)").option("--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)").action(
     action(ctx, async ({ g, opts }) => {
-      if (opts.profile && opts.profile !== "full" && opts.profile !== "memory") throw new Error("Unknown MCP tool profile; use full or memory");
-      const { runStdioServer } = await import("./stdio-U5YFYFRD.js");
-      await runStdioServer({ cwd: g.cwd, project: opts.project, toolProfile: opts.profile, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
+      const launch = resolveMcpLaunch(opts, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
+      const profile = launch.transport === "http" || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : void 0;
+      if (profile) assertExpectedProfile(profile, launch.expectedProfile);
+      if (launch.transport === "stdio") {
+        const { loadInstructions } = await import("./instructions-OIIGNOR4.js");
+        const instructions = launch.instructionsPath ? await loadInstructions({ explicit: launch.instructionsPath }) : void 0;
+        const { runStdioServer } = await import("./stdio-V7S63TKD.js");
+        await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
+        return;
+      }
+      const { startHttpServer } = await import("./http-E6ZJQIJX.js");
+      const running = await startHttpServer({ ...launch.options, profile });
+      const policy = launch.options.policy;
+      const access2 = policy.readonly ? "read-only" : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(", ")})` : "read-write";
+      ctx.err(`Edu MCP over HTTP: ${running.url} \xB7 ${access2} \xB7 profile ${running.profile.id}`);
+      const stop = () => {
+        void running.close();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
     })
   );
 }
@@ -2108,7 +2209,7 @@ function registerWatch(program, ctx) {
         }))
       };
       const id = jobId?.trim() || void 0;
-      const { watchInTui, watchPlain } = await import("./watch-CH2CJP6G.js");
+      const { watchInTui, watchPlain } = await import("./watch-ANO2IBKB.js");
       if (!ctx.isTTY) return watchPlain(ctx, { source, jobId: id, lang: g.lang });
       const { cliDispatch, selfRunner } = await import("./commands-OXKK6ON3.js");
       const explicitLang = cmd.optsWithGlobals().lang !== void 0;
@@ -2127,7 +2228,7 @@ function registerWatch(program, ctx) {
 }
 
 // src/cli/commands/live.ts
-import { join as join11, resolve as resolve7 } from "path";
+import { join as join12, resolve as resolve8 } from "path";
 function printPlain(ctx, events) {
   const format = createPlainFormatter(getGlyphs(ctx.env));
   for (const event of events) {
@@ -2149,7 +2250,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-V6CTGI6J.js");
+  const { runHome } = await import("./live-DQDN2FTK.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -2173,7 +2274,7 @@ function registerLive(program, ctx) {
         if (text) throw new Error("choose a goal or --resume, not both");
         const ws = await openWorkspace(ctx, g.cwd);
         const { resumeGoal } = await import("./resume-IJOFS3TN.js");
-        text = await resumeGoal(join11(ws.primary.root, "runs"), opts.resume, g.cwd);
+        text = await resumeGoal(join12(ws.primary.root, "runs"), opts.resume, g.cwd);
       }
       if (!text) throw new Error("a goal is required");
       if (opts.detach) {
@@ -2195,7 +2296,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-V6CTGI6J.js");
+        const { runInTui } = await import("./live-DQDN2FTK.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -2216,7 +2317,7 @@ function registerLive(program, ctx) {
       const run = await loadRun(opts.replay);
       for (const issue of run.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run.events);
-      const { playInTui } = await import("./live-V6CTGI6J.js");
+      const { playInTui } = await import("./live-DQDN2FTK.js");
       await playInTui(timedEvents(run.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2225,13 +2326,13 @@ function registerLive(program, ctx) {
       const speed = parsePositive(opts.speed ?? "1", "--speed");
       const { demoEvents } = await import("./demo-WF3HATVH.js");
       const events = demoEvents();
-      if (opts.save) await atomicWrite(resolve7(g.cwd, opts.save), `${events.map((event) => JSON.stringify(event)).join("\n")}
+      if (opts.save) await atomicWrite(resolve8(g.cwd, opts.save), `${events.map((event) => JSON.stringify(event)).join("\n")}
 `);
       if (!ctx.isTTY) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-V6CTGI6J.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-DQDN2FTK.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2275,7 +2376,7 @@ async function runPlain(ctx, g, goal, mode, cli, harnessLevel, playbook, yes, al
 }
 
 // src/cli/commands/join.ts
-import { resolve as resolve8 } from "path";
+import { resolve as resolve9 } from "path";
 async function resolveJoinBinding(ctx, flag) {
   const source = { env: ctx.env, platform: process.platform };
   if (!flag) {
@@ -2302,7 +2403,7 @@ function registerJoin(program, ctx) {
       url,
       eduHome,
       binding,
-      path: opts.path ? resolve8(g.cwd, opts.path) : void 0,
+      path: opts.path ? resolve9(g.cwd, opts.path) : void 0,
       subdir: opts.subdir,
       branch: opts.branch,
       cloud,
@@ -2515,11 +2616,11 @@ function registerUpdate(program, ctx, overrides = {}) {
 }
 
 // src/cli/commands/vault.ts
-import { join as join12, resolve as resolve9 } from "path";
+import { join as join13, resolve as resolve10 } from "path";
 function registerVault(program, ctx) {
   program.command("vault").description("create or check a safe Obsidian window onto registered project brains").argument("[path]", "vault directory (default ~/EduVault)").option("--name <name>", "vault title", "Edu").option("--no-register", "do not add the vault to Obsidian").option("--check", "report unsafe paths, broken links and note counts without writing").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }, path) => {
     const home = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.home : ctx.home;
-    const vaultPath = path ? resolve9(g.cwd, path) : join12(home, "EduVault");
+    const vaultPath = path ? resolve10(g.cwd, path) : join13(home, "EduVault");
     const common = { path: vaultPath, home, eduHome: globalHome(ctx) };
     const { checkVault, createVault } = await import("./vault-XQWWNBAV.js");
     if (opts.check) {
@@ -2615,4 +2716,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-AQM7WGJF.js.map
+//# sourceMappingURL=chunk-DSDZJACM.js.map

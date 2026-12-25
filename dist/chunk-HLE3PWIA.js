@@ -17,6 +17,10 @@ import {
   autoMaintain
 } from "./chunk-PQMF6DY2.js";
 import {
+  TOOL_ANNOTATIONS,
+  createPolicyGuard
+} from "./chunk-XJ2J3TJQ.js";
+import {
   withHostLock
 } from "./chunk-UPSPAYW3.js";
 import {
@@ -167,38 +171,6 @@ function detectCallerCli(env, clientName) {
   return cliOfAgent(identifyAgent({ env, clientName }));
 }
 
-// src/mcp/tools/annotations.ts
-var READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
-var BRAIN_WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
-var STARTS_AGENTS = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
-var SWITCHES_WORKSPACE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
-var STOPS_AGENT = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
-var TOOL_ANNOTATIONS = {
-  edu_brief: READ,
-  edu_recall: READ,
-  edu_read: READ,
-  edu_capabilities: READ,
-  edu_commitments: READ,
-  edu_crew_status: READ,
-  edu_crew_result: READ,
-  edu_crew_artifact: READ,
-  edu_projects: READ,
-  edu_route: READ,
-  // Switching writes nothing, but it replaces the brain this session writes to and the folder crew tools may
-  // work in (a non-additive change of the session's environment), so hosts should ask first.
-  edu_project_use: SWITCHES_WORKSPACE,
-  edu_remember: BRAIN_WRITE,
-  edu_feedback: BRAIN_WRITE,
-  edu_propose_canonical: BRAIN_WRITE,
-  edu_session_open: BRAIN_WRITE,
-  edu_session_close: BRAIN_WRITE,
-  edu_crew_dispatch: STARTS_AGENTS,
-  edu_crew_review: STARTS_AGENTS,
-  edu_orchestrate: STARTS_AGENTS,
-  edu_crew_approve: STARTS_AGENTS,
-  edu_crew_cancel: STOPS_AGENT
-};
-
 // src/mcp/tools/context.ts
 function noteLine(note) {
   return `${note.meta.id} \xB7 ${note.meta.band ?? "unbanded"} \xB7 ${note.meta.status ?? "unspecified"} \xB7 ${cleanTitle(note.meta.title)}`;
@@ -238,6 +210,7 @@ function createToolContext(server, opts, profile, version) {
     use(rebound);
     workspace = label(rebound);
   })();
+  const guard = opts.policy ? createPolicyGuard(opts.policy, { brain: () => brain, locations: () => activeLocations }) : void 0;
   server.server.setNotificationHandler(RootsListChangedNotificationSchema, () => {
     if (!switched) bound = void 0;
   });
@@ -284,6 +257,7 @@ function createToolContext(server, opts, profile, version) {
         }
         const parsed = strict.safeParse(args);
         if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"} ${issue.message}`).join("; ")}`);
+        await guard?.(name, parsed.data);
         return operation(parsed.data);
       }, name === "edu_capabilities", defaultTokens);
     });
@@ -757,7 +731,7 @@ function createEduMcpServer(opts) {
   const profile = opts.toolProfile ?? "full";
   if (profile !== "full" && profile !== "memory") throw new Error("Unknown MCP tool profile; use full or memory");
   const version = packageVersion();
-  const server = new McpServer({ name: "edu", version });
+  const server = new McpServer({ name: "edu", version }, opts.instructions ? { instructions: opts.instructions } : void 0);
   const { context, listed } = createToolContext(server, opts, profile, version);
   registerMemoryTools(context);
   registerSessionTools(context);
@@ -776,4 +750,4 @@ function createEduMcpServer(opts) {
 export {
   createEduMcpServer
 };
-//# sourceMappingURL=chunk-6N6UGJ46.js.map
+//# sourceMappingURL=chunk-HLE3PWIA.js.map

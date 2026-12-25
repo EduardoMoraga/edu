@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Command } from 'commander';
@@ -11,6 +11,8 @@ import { createStdioServer } from './stdio.js';
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+/** Native absolute paths: `/srv/edu` on POSIX, `D:\srv\edu` (the current drive) on Windows. */
+const abs = (...parts: string[]) => resolve('/', ...parts);
 const dir = async () => { const root = await mkdtemp(join(tmpdir(), 'edu-mcp-launch-')); roots.push(root); return root; };
 
 describe('--profile', () => {
@@ -37,13 +39,18 @@ describe('--profile', () => {
 
 describe('--home', () => {
   it('pins EDU_HOME even when the host stripped it', () => {
-    expect(pinHome({ HOME: '/u' }, '/srv/edu', '/cwd').EDU_HOME).toBe('/srv/edu');
-    expect(pinHome({ HOME: '/u' }, '~/.edu', '/cwd').EDU_HOME).toBe('/u/.edu');
-    expect(pinHome({ HOME: '/u' }, '~', '/cwd').EDU_HOME).toBe('/u');
-    expect(pinHome({ HOME: '/u' }, 'rel/home', '/cwd').EDU_HOME).toBe('/cwd/rel/home');
-    expect(pinHome({ HOME: '/u', EDU_HOME: '/old' }, '/new', '/cwd').EDU_HOME).toBe('/new');
-    expect(pinHome({ HOME: '/u', EDU_HOME: '/old' }, undefined, '/cwd').EDU_HOME).toBe('/old');
-    expect(() => pinHome({}, '  ', '/cwd')).toThrow('--home needs a path');
+    const user = abs('u');
+    const cwd = abs('cwd');
+    expect(pinHome({ HOME: user }, abs('srv', 'edu'), cwd).EDU_HOME).toBe(abs('srv', 'edu'));
+    expect(pinHome({ HOME: user }, '~/.edu', cwd).EDU_HOME).toBe(join(user, '.edu'));
+    expect(pinHome({ HOME: user }, '~\\.edu', cwd).EDU_HOME).toBe(join(user, '.edu'));
+    expect(pinHome({ HOME: user }, '~', cwd).EDU_HOME).toBe(user);
+    // Windows hosts may set USERPROFILE and no HOME.
+    expect(pinHome({ USERPROFILE: user }, '~/.edu', cwd).EDU_HOME).toBe(join(user, '.edu'));
+    expect(pinHome({ HOME: user }, join('rel', 'home'), cwd).EDU_HOME).toBe(join(cwd, 'rel', 'home'));
+    expect(pinHome({ HOME: user, EDU_HOME: abs('old') }, abs('new'), cwd).EDU_HOME).toBe(abs('new'));
+    expect(pinHome({ HOME: user, EDU_HOME: abs('old') }, undefined, cwd).EDU_HOME).toBe(abs('old'));
+    expect(() => pinHome({}, '  ', cwd)).toThrow('--home needs a path');
   });
 
   it('serves the pinned home and checks --profile against it with EDU_HOME unset', async () => {
@@ -82,7 +89,7 @@ describe('--home', () => {
 });
 
 describe('transport and policy flags', () => {
-  const base = { cwd: '/cwd', env: { HOME: '/u' } };
+  const base = { cwd: abs('cwd'), env: { HOME: abs('u') } };
 
   it('keeps plain `edu mcp` on stdio with no policy', () => {
     const launch = resolveMcpLaunch({}, base);
@@ -97,7 +104,7 @@ describe('transport and policy flags', () => {
     expect(launch.options).not.toHaveProperty('host');
     expect(launch.options).not.toHaveProperty('port');
     const remote = resolveMcpLaunch({ http: true, host: '100.64.0.1', port: '9000', allowRemote: true, allowCheilHttp: true, instructions: 'rules.md', profile: ['cheil'] }, base);
-    expect(remote).toMatchObject({ expectedProfile: 'cheil', options: { host: '100.64.0.1', port: 9000, allowRemote: true, allowCheilHttp: true, instructionsPath: '/cwd/rules.md' } });
+    expect(remote).toMatchObject({ expectedProfile: 'cheil', options: { host: '100.64.0.1', port: 9000, allowRemote: true, allowCheilHttp: true, instructionsPath: join(abs('cwd'), 'rules.md') } });
   });
 
   it('refuses HTTP-only flags without --http and bad ports', () => {

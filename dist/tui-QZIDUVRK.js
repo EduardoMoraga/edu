@@ -1,4 +1,7 @@
 import {
+  demoEvents
+} from "./chunk-KFTON6RY.js";
+import {
   eventProblem,
   isEduEvent,
   loadRun,
@@ -9,9 +12,6 @@ import {
   fsCrewSource,
   watchCrew
 } from "./chunk-NGZ663P7.js";
-import {
-  demoEvents
-} from "./chunk-KFTON6RY.js";
 import "./chunk-X4DEIY6R.js";
 import {
   fill,
@@ -2655,4 +2655,4 @@ export {
   wrapSegments,
   wrapText
 };
-//# sourceMappingURL=tui-2INCWMWH.js.map
+//# sourceMappingURL=tui-QZIDUVRK.js.map

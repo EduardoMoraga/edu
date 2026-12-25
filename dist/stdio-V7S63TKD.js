@@ -1,6 +1,6 @@
 import {
   createEduMcpServer
-} from "./chunk-6N6UGJ46.js";
+} from "./chunk-HLE3PWIA.js";
 import "./chunk-C5AH5UBH.js";
 import "./chunk-BVPYRNYS.js";
 import {
@@ -18,6 +18,7 @@ import {
 import {
   startHeartbeat
 } from "./chunk-NVF65BIM.js";
+import "./chunk-XJ2J3TJQ.js";
 import "./chunk-UPSPAYW3.js";
 import "./chunk-D4XEW6AN.js";
 import {
@@ -87,6 +88,8 @@ async function createStdioServer(opts = {}) {
       workspace: selection.root ?? "global",
       capabilities,
       toolProfile: profile,
+      policy: opts.policy,
+      instructions: opts.instructions,
       eduMdPath: join(selection.locations[0].root, "EDU.md")
     });
   }
@@ -99,6 +102,8 @@ async function createStdioServer(opts = {}) {
     env,
     capabilities,
     toolProfile: profile,
+    policy: opts.policy,
+    instructions: opts.instructions,
     workspaceLocked,
     eduMdPath: join(locations[0].root, "EDU.md"),
     resolveLocations: async (mcp) => {
@@ -138,4 +143,4 @@ export {
   resolveReboundLocations,
   runStdioServer
 };
-//# sourceMappingURL=stdio-U5YFYFRD.js.map
+//# sourceMappingURL=stdio-V7S63TKD.js.map
