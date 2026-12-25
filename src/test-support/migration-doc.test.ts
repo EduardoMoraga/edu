@@ -96,18 +96,20 @@ describe('v8 migration and security documentation', () => {
     ]);
     // Concise doc: no hand-rolled TOML parser embedded in Markdown
     expect(mig).not.toContain('function parseToml');
-    expect(mig.split('\n').length).toBeLessThanOrEqual(540);
+    expect(mig.split('\n').length).toBeLessThanOrEqual(580);
     const psBlocks = fences(mig, 'powershell');
     expect(psBlocks.length).toBeGreaterThanOrEqual(6);
     for (const ps of psBlocks) {
       expect(ps).not.toContain("'\\''");
       expect(ps).not.toContain('Resolve-Path');
     }
-    // Round 7 & 8 PowerShell & Bash requirements
+    // Round 7-9 PowerShell & Bash requirements
     expect(psBlocks[0]).toContain('GetUnresolvedProviderPathFromPSPath');
     expect(psBlocks[0]).toContain('Copy-Item -LiteralPath');
     expect(psBlocks[0]).toContain('$env:EDU_STATUS_JSON');
     expect(psBlocks[0]).toContain('icacls failed');
+    expect(psBlocks[0]).toContain("[Guid]::NewGuid().ToString('N')");
+    expect(psBlocks[0]).not.toContain('node -e');
     expect(mig).toContain('codex-config.toml.bak');
     expect(mig).toContain('codex-config.absent');
     expect(mig).toContain('diff -u');
@@ -143,13 +145,18 @@ describe('v8 migration and security documentation', () => {
     const realTmp = await realpath(tmp);
     const cleanEnv = sanitizedEnv({ HOME: join(realTmp, 'user') });
 
-    // 1) Syntax-check EVERY PowerShell fence in MIGRATION-7-to-8.md
-    for (let idx = 0; idx < psBlocks.length; idx++) {
-      const psFile = join(realTmp, `block-${idx}.ps1`);
-      await writeFile(psFile, psBlocks[idx]!, 'utf8');
-      const parseCmd = `$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:PS_FILE, [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }`;
-      execFileSync('pwsh', ['-NoProfile', '-Command', parseCmd], { env: { ...cleanEnv, PS_FILE: psFile }, stdio: 'pipe' });
-    }
+    // 1) Syntax-check EVERY PowerShell fence in MIGRATION-7-to-8.md in a single pwsh process
+    const fenceDir = join(realTmp, 'ps-fences');
+    await mkdir(fenceDir, { recursive: true });
+    await Promise.all(psBlocks.map((block, idx) => writeFile(join(fenceDir, `block-${idx}.ps1`), block, 'utf8')));
+    const parseAllCmd = [
+      'foreach ($f in Get-ChildItem -LiteralPath $env:PS_FENCE_DIR -Filter *.ps1) {',
+      '  $errors = $null; $tokens = $null',
+      '  [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)',
+      '  if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error "$($f.Name): $($_.Message)" }; exit 1 }',
+      '}',
+    ].join('\n');
+    execFileSync('pwsh', ['-NoProfile', '-Command', parseAllCmd], { env: { ...cleanEnv, PS_FENCE_DIR: fenceDir }, stdio: 'pipe' });
 
     // 2) Create Windows-compatible fixtures with literal [dev] and [test] bracket characters in physical paths!
     const bin = join(realTmp, 'bin');
@@ -203,10 +210,10 @@ describe('v8 migration and security documentation', () => {
     const resolvedEdu = execFileSync('pwsh', ['-NoProfile', '-Command', '(Get-Command edu).Source'], { env: psEnv, encoding: 'utf8' }).trim();
     expect(await realpath(resolvedEdu)).toBe(await realpath(eduBin));
 
-    // Run Step 1 PowerShell backup AFTER Set-Location from dirA to dirB (both have ./rel-home!)
+    // Run Step 1 PowerShell backup AFTER Set-Location from dirA to dirB (also works in Legacy argument mode!)
     const backupBody = fences(sectionBody(mig, '1. Pin'), 'powershell')[0]!;
     const backupPs = join(realTmp, 'step1.ps1');
-    await writeFile(backupPs, `Set-Location -LiteralPath $env:PS_DIR_B\n${backupBody}\n`, 'utf8');
+    await writeFile(backupPs, `$PSNativeCommandArgumentPassing = 'Legacy'\nSet-Location -LiteralPath $env:PS_DIR_B\n${backupBody}\n`, 'utf8');
     const psOut = execFileSync('pwsh', ['-NoProfile', '-File', backupPs], { cwd: dirA, env: { ...psEnv, PS_DIR_B: dirB }, encoding: 'utf8' });
     const backupDir = /Backup written to: (.+)/.exec(psOut)?.[1]?.trim();
     expect(backupDir).toBeTruthy();
@@ -233,20 +240,44 @@ describe('v8 migration and security documentation', () => {
     expect(backupDir2).toBeTruthy();
     expect(backupDir2).not.toBe(backupDir);
 
-    // Order-sensitive git diff detects swapped lines between Edu and another server
+    // Order-sensitive git diff detects swapped lines even with $PSNativeCommandUseErrorActionPreference = $true
+    const strictDiffPs = join(realTmp, 'step5-diff-strict.ps1');
+    await writeFile(strictDiffPs, `$PSNativeCommandUseErrorActionPreference = $true\n${rollbackPsBlocks[1]!}\n`, 'utf8');
     const baseSwap = '[mcp_servers.edu]\nargs = ["mcp"]\n[mcp_servers.other]\nargs = ["other"]\n';
     const swapped = '[mcp_servers.edu]\nargs = ["other"]\n[mcp_servers.other]\nargs = ["mcp"]\n';
     await writeFile(join(backupDir!, 'codex-config.toml.bak'), baseSwap, 'utf8');
     await writeFile(codexConfig, swapped, 'utf8');
-    const diffOut = execFileSync('pwsh', ['-NoProfile', '-File', diffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
+    const diffOut = execFileSync('pwsh', ['-NoProfile', '-File', strictDiffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
     expect(diffOut).toContain('-args = ["mcp"]');
     expect(diffOut).toContain('+[mcp_servers.other]');
     expect(diffOut).toContain('+args = ["mcp"]');
 
     // Identical files also exit 0 with empty diff
     await writeFile(codexConfig, baseSwap, 'utf8');
-    const sameOut = execFileSync('pwsh', ['-NoProfile', '-File', diffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
+    const sameOut = execFileSync('pwsh', ['-NoProfile', '-File', strictDiffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
     expect(sameOut.trim()).toBe('');
+
+    // Missing live config.toml must abort PowerShell diff (not be misclassified as an ordinary exit-1 diff)
+    await unlink(codexConfig);
+    expect(() => execFileSync('pwsh', ['-NoProfile', '-File', diffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, stdio: 'pipe' })).toThrow();
+    await writeFile(codexConfig, baseSwap, 'utf8');
+
+    // Nested dangling symlink ancestor (<temp>/broken/private) aborts PowerShell Step 1 without writing codex-config.absent
+    if (process.platform !== 'win32') {
+      const brokenRoot = join(realTmp, 'ps-broken-backups');
+      const brokenLink = join(realTmp, 'ps-broken-link');
+      await symlink(join(realTmp, 'does-not-exist'), brokenLink);
+      expect(() => execFileSync('pwsh', ['-NoProfile', '-File', backupPs], {
+        cwd: dirA,
+        env: { ...psEnv, PS_DIR_B: dirB, CODEX_HOME: join(brokenLink, 'private'), BACKUP_ROOT: brokenRoot },
+        stdio: 'pipe',
+      })).toThrow();
+      for (const d of await readdir(brokenRoot)) {
+        const entries = await readdir(join(brokenRoot, d));
+        expect(entries).not.toContain('codex-config.absent');
+        expect(entries).not.toContain('edu-home.txt');
+      }
+    }
 
     // Unreadable .bak aborts PowerShell rollback BEFORE any CLI call and aborts the PowerShell diff block
     if (process.platform !== 'win32') {
@@ -286,7 +317,7 @@ describe('v8 migration and security documentation', () => {
     const calls = (await readFile(stubLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l) as { args: string[]; eduHome: string });
     expect(calls.map(c => c.args[0])).toEqual(['update', 'setup', 'doctor']);
     expect(calls.every(c => c.eduHome === linkEduHome)).toBe(true);
-  });
+  }, 45_000);
 
   it.skipIf(process.platform === 'win32')('executes Bash backup, section-selected setup guards (including zero-byte marker), and rollback safely', async () => {
     const mig = await readFile(MIGRATION, 'utf8');
@@ -472,6 +503,20 @@ describe('v8 migration and security documentation', () => {
     await mkdir(symCodexDir, { recursive: true });
     await symlink(codexConfig, join(symCodexDir, 'config.toml'));
     expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ CODEX_HOME: symCodexDir, BACKUP_ROOT: accessFailRoot }), stdio: 'pipe' })).toThrow();
+
+    // Nested dangling symlink ancestor (<temp>/broken/private) aborts Bash Step 1 without writing codex-config.absent
+    const nestedBrokenRoot = join(realTmp, 'nested-broken-backups');
+    const nestedBrokenLink = join(realTmp, 'bash-broken-link');
+    await symlink(join(realTmp, 'missing-target'), nestedBrokenLink);
+    expect(() => execFileSync('bash', ['-c', backupSnippet], {
+      env: runEnv({ CODEX_HOME: join(nestedBrokenLink, 'private'), BACKUP_ROOT: nestedBrokenRoot }),
+      stdio: 'pipe',
+    })).toThrow();
+    for (const d of await readdir(nestedBrokenRoot)) {
+      const entries = await readdir(join(nestedBrokenRoot, d));
+      expect(entries).not.toContain('codex-config.absent');
+      expect(entries).not.toContain('edu-home.txt');
+    }
 
     // 3d) Same-second retry after removing config.toml produces a distinct directory and never leaves both markers
     const retryRoot = join(realTmp, 'retry-backups');

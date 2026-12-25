@@ -108,10 +108,19 @@ if(fd!==null){
     wp(path.join(out,"codex-config.toml.bak"),fs.readFileSync(fd));
   }finally{fs.closeSync(fd);}
 }else{
-  let lst=null;try{lst=fs.lstatSync(cfg);}catch(e){if(!e||e.code!=="ENOENT")throw e;}
-  if(lst)throw new Error("Refusing symlink or non-regular Codex config");
-  let pd=null;try{pd=fs.lstatSync(path.dirname(cfg));}catch(e){if(!e||e.code!=="ENOENT")throw e;}
-  if(pd&&pd.isSymbolicLink()&&!fs.statSync(path.dirname(cfg)).isDirectory())throw new Error("Invalid Codex home link");
+  let cur=path.resolve(cfg),cfgRes=cur;
+  for(;;){
+    let st=null;try{st=fs.lstatSync(cur);}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+    if(st){
+      if(cur===cfgRes)throw new Error("Refusing symlink or non-regular Codex config");
+      if(!fs.statSync(cur).isDirectory())throw new Error("Codex config ancestor is not an accessible directory");
+      fs.readdirSync(cur);
+      break;
+    }
+    const parent=path.dirname(cur);
+    if(parent===cur)throw new Error("Codex config ancestor not found");
+    cur=parent;
+  }
   wp(path.join(out,"codex-config.absent"),"");
 }
 wp(path.join(out,"edu-home.txt"),alias+"\n");
@@ -182,8 +191,7 @@ const gr=norm(originRaw); if(gr!==expRem.toLowerCase())throw new Error("Live vau
 }
 
 # 3) Create backup dir exclusively with restrictive permissions BEFORE copying, copy with -LiteralPath, read Codex config directly, publish edu-home.txt LAST
-$backupSuffix = (& node -e 'process.stdout.write(require("node:crypto").randomBytes(6).toString("hex"))').Trim()
-if ($LASTEXITCODE -ne 0 -or -not $backupSuffix) { throw 'Failed to generate unique backup suffix' }
+$backupSuffix = [Guid]::NewGuid().ToString('N')
 $backup = Join-Path $backupRoot ("{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $backupSuffix)
 @'
 const fs=require("node:fs"),path=require("node:path"),dir=process.argv[2];
@@ -215,10 +223,19 @@ if(fd!==null){
     wp(path.join(out,"codex-config.toml.bak"),fs.readFileSync(fd));
   }finally{fs.closeSync(fd);}
 }else{
-  let lst=null;try{lst=fs.lstatSync(cfg);}catch(e){if(!e||e.code!=="ENOENT")throw e;}
-  if(lst)throw new Error("Refusing symlink or non-regular Codex config");
-  let pd=null;try{pd=fs.lstatSync(path.dirname(cfg));}catch(e){if(!e||e.code!=="ENOENT")throw e;}
-  if(pd&&pd.isSymbolicLink()&&!fs.statSync(path.dirname(cfg)).isDirectory())throw new Error("Invalid Codex home link");
+  let cur=path.resolve(cfg),cfgRes=cur;
+  for(;;){
+    let st=null;try{st=fs.lstatSync(cur);}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+    if(st){
+      if(cur===cfgRes)throw new Error("Refusing symlink or non-regular Codex config");
+      if(!fs.statSync(cur).isDirectory())throw new Error("Codex config ancestor is not an accessible directory");
+      fs.readdirSync(cur);
+      break;
+    }
+    const parent=path.dirname(cur);
+    if(parent===cur)throw new Error("Codex config ancestor not found");
+    cur=parent;
+  }
   wp(path.join(out,"codex-config.absent"),"");
 }
 wp(path.join(out,"edu-home.txt"),alias+"\n");
@@ -511,12 +528,34 @@ $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.c
 $codexConfig = Join-Path $codexHome 'config.toml'
 $codexBak = Join-Path $env:EDU_BACKUP 'codex-config.toml.bak'
 $codexAbs = Join-Path $env:EDU_BACKUP 'codex-config.absent'
-if (Test-Path -LiteralPath $codexBak -PathType Leaf) {
-  & git --no-pager diff --no-index -- $codexBak $codexConfig
-  if ($LASTEXITCODE -gt 1) { throw "Diff failed (exit $LASTEXITCODE)" }
-  $global:LASTEXITCODE = 0
-} elseif (-not (Test-Path -LiteralPath $codexAbs -PathType Leaf)) {
-  throw "Backup is missing Codex config markers in $env:EDU_BACKUP"
+$hasBak = Test-Path -LiteralPath $codexBak -PathType Leaf
+$hasAbs = Test-Path -LiteralPath $codexAbs -PathType Leaf
+if ($hasBak -eq $hasAbs) { throw "Backup must contain exactly one Codex marker in $env:EDU_BACKUP" }
+if ($hasBak) {
+  @'
+const fs=require("node:fs");
+for(const p of process.argv.slice(2)){
+  const fd=fs.openSync(p,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  try{if(fs.lstatSync(p).isSymbolicLink()||!fs.fstatSync(fd).isFile())throw new Error("Not a regular file: "+p);fs.readFileSync(fd);}
+  finally{fs.closeSync(fd);}
+}
+'@ | node - $codexBak $codexConfig
+  if ($LASTEXITCODE -ne 0) { throw 'Both codex-config.toml.bak and live config.toml must be readable regular files' }
+  $hadNativePref = Test-Path Variable:PSNativeCommandUseErrorActionPreference
+  $prevNativePref = if ($hadNativePref) { $PSNativeCommandUseErrorActionPreference } else { $null }
+  try {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $diffErr = [System.IO.Path]::GetTempFileName()
+    try {
+      & git --no-pager diff --no-index -- $codexBak $codexConfig 2> $diffErr
+      $rc = $LASTEXITCODE
+      $errText = Get-Content -Raw -LiteralPath $diffErr
+      if ($rc -gt 1 -or -not [string]::IsNullOrWhiteSpace($errText)) { throw "Diff failed (exit $rc): $errText" }
+      $global:LASTEXITCODE = 0
+    } finally { Remove-Item -LiteralPath $diffErr -ErrorAction SilentlyContinue }
+  } finally {
+    if ($hadNativePref) { $PSNativeCommandUseErrorActionPreference = $prevNativePref } else { Remove-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue }
+  }
 }
 ```
 
