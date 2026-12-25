@@ -1,16 +1,17 @@
 import {
-  cliDispatch,
-  createCommandHandler,
-  selfRunner
-} from "./chunk-N3ZILHB4.js";
+  registerPluginSetup,
+  runPluginSetup,
+  shouldRunFirstSetup
+} from "./chunk-2AODCLWA.js";
 import "./chunk-RRYWWZZB.js";
 import "./chunk-QNEUTXM7.js";
-import "./chunk-EHT336FE.js";
+import "./chunk-IK4YS5DS.js";
+import "./chunk-APPITNQQ.js";
 import "./chunk-DKW6D2KK.js";
-import "./chunk-T7GCSWBT.js";
 import "./chunk-3CTHRAXC.js";
 import "./chunk-D4XEW6AN.js";
 import "./chunk-PHVJBVSJ.js";
+import "./chunk-W5SAU5KP.js";
 import "./chunk-T2BRGQ4L.js";
 import "./chunk-N3TJBRAR.js";
 import "./chunk-ME3GZFT7.js";
@@ -28,8 +29,8 @@ import "./chunk-TN77SU3F.js";
 import "./chunk-IF4OMWY6.js";
 import "./chunk-U76EFX5G.js";
 export {
-  cliDispatch,
-  createCommandHandler,
-  selfRunner
+  registerPluginSetup,
+  runPluginSetup,
+  shouldRunFirstSetup
 };
-//# sourceMappingURL=commands-PU66OTRZ.js.map
+//# sourceMappingURL=plugins-ROOTKDGH.js.map

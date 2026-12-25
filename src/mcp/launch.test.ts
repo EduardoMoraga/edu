@@ -126,5 +126,21 @@ describe('transport and policy flags', () => {
     expect(() => resolvePolicy({ readonly: true, readwrite: true }, {})).toThrow('not both');
     expect(() => resolvePolicy({ http: true, writeFolders: '2-episodic' }, {})).toThrow('--write-folders needs --readwrite');
     expect(() => resolvePolicy({ http: true, readwrite: true, writeFolders: '../x' }, {})).toThrow('".."');
+    expect(resolvePolicy({ remote: '100.65.250.3' }, {})).toEqual({ readonly: true });
+  });
+
+  it('expands --remote <host> as a fail-closed HTTP shorthand and refuses invalid combinations', () => {
+    const remote = resolveMcpLaunch({ remote: '100.65.250.3' }, base);
+    expect(remote).toMatchObject({
+      transport: 'http',
+      options: { host: '100.65.250.3', allowRemote: true, allowCheilHttp: false, policy: { readonly: true } },
+    });
+    const rw = resolveMcpLaunch({ remote: '100.65.250.3', port: '9000', readwrite: true, writeFolders: '2-episodic', profile: ['personal'] }, base);
+    expect(rw).toMatchObject({
+      transport: 'http', expectedProfile: 'personal',
+      options: { host: '100.65.250.3', port: 9000, allowRemote: true, allowCheilHttp: false, policy: { readonly: false, writeFolders: ['2-episodic'] } },
+    });
+    expect(() => resolveMcpLaunch({ remote: '   ' }, base)).toThrow('--remote needs a host address');
+    expect(() => resolveMcpLaunch({ remote: '100.65.250.3', host: '0.0.0.0' }, base)).toThrow('not both');
   });
 });

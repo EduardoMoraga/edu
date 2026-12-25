@@ -1,17 +1,12 @@
 /** `edu crew` commands for dispatch, job inspection, and the detached worker. */
 import type { Command } from 'commander';
-import { CLI_IDS, type CliId } from '../../core/contracts.js';
 import type { CrewOptions } from '../../crew/index.js';
 import { CREW_POLICY_ENV, decodeWorkerPolicy } from '../../workspace/config.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action } from '../kit.js';
 import { openWorkspace } from '../workspace.js';
 import { CREW_BRAIN_ENV, isCrewWorker } from '../../crew/worker-env.js';
-
-function parseCli(value: string): CliId {
-  if (!(CLI_IDS as readonly string[]).includes(value)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_IDS.join(', ')})`);
-  return value as CliId;
-}
+import { parseCli } from './setup.js';
 
 export function registerCrew(program: Command, ctx: CliContext): void {
   const crew = async (cwd: string, extra: CrewOptions = {}) => {
@@ -30,7 +25,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
     .action(action<{ pane?: boolean; autonomy?: string; timeout?: string; json?: boolean }>(ctx, async ({ g, opts }, cliArg, task) => {
       // Like its MCP tools, a crew worker never starts more agents.
       if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot dispatch crew jobs');
-      const cli = parseCli(cliArg!);
+      const cli = parseCli(cliArg!, { strict: true });
       const autonomy = opts.autonomy;
       if (!['readonly', 'ask', 'auto', 'full'].includes(autonomy ?? '')) throw new Error('Autonomy must be readonly, ask, auto, or full');
       const timeoutMinutes = opts.timeout === undefined ? undefined : Number(opts.timeout);
@@ -88,7 +83,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
       if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot start reviews');
       const detectClis = ctx.availableClis ? async () => ctx.availableClis! : ctx.detectClis;
       const report = await (await crew(g.cwd, { callerEnv: ctx.env, engineFactory: ctx.engineFactory, detectClis })).review({
-        base: opts.base, plan: opts.plan, reviewers: opts.reviewers === undefined ? undefined : Number(opts.reviewers), clis: opts.cli?.map(parseCli),
+        base: opts.base, plan: opts.plan, reviewers: opts.reviewers === undefined ? undefined : Number(opts.reviewers), clis: opts.cli?.map((value) => parseCli(value, { strict: true })),
       });
       print(opts.json || g.json, report, () => report.summary.split('\n'));
     }));
