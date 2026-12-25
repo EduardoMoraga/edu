@@ -121,7 +121,7 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
         const profileAt = lines.length;
         const [
           { diagnose, installProblems, quarantineProblem },
-          { formatProfileLines, inspectCopies, isolationExitCode },
+          { formatProfileLines, inspectCopies },
           { brainDir, linkPath, linkState },
           { readSyncState },
           { checkCorrections },
@@ -221,17 +221,18 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
             ...extraProjects,
           ],
         });
-        if (isolationExitCode(profileReport) === 1) ctx.setExitCode(1);
         const profileLines: DoctorLine[] = formatProfileLines(profileReport, lang).map((line: ProfileLine) => (
           line.plain ? { level: line.level, text: line.text, plain: true } : { level: line.level, text: line.text }
         ));
         const active = profileReport.profiles.find(profile => sameProfileHome(profile.home, session));
         const portable = await portableBrain(ctx, active, onPath);
+        // A valid profile file always declares its remote. The implicit personal default is only a hint.
+        const pinnedRemote = portable.remote === 'mismatch' && await exists(join(session, 'profile.json'));
         const es = lang === 'es';
         const remoteText = es ? { match: 'coincide', mismatch: 'no coincide', unknown: 'desconocido' } : { match: 'match', mismatch: 'mismatch', unknown: 'unknown' };
         lines.splice(profileAt, 0,
           { level: active ? 'ok' : 'fail', text: `${es ? 'Perfil activo' : 'Active profile'}: ${portable.profile ?? 'invalid'} · EDU_HOME (${portable.homeSource}): ${session}` },
-          { level: portable.remote === 'match' ? 'ok' : portable.remote === 'unknown' ? 'warn' : 'fail',
+          { level: portable.remote === 'match' ? 'ok' : pinnedRemote ? 'fail' : 'warn',
             text: `${es ? 'Remoto Git de la bóveda' : 'Vault Git remote'}: ${remoteText[portable.remote]} (${active?.remote ?? '-'})` },
           { level: portable.mcp.runnable ? 'ok' : 'fail',
             text: `edu mcp (stdio, ${portable.mcp.toolProfile}): ${portable.mcp.runnable ? (es ? 'disponible' : 'available') : (es ? 'no disponible' : 'unavailable')}` },
@@ -253,7 +254,7 @@ export function registerDoctor(program: Command, ctx: CliContext): void {
             lines.push(outcome.ok ? { level: 'ok', text: t(lang, 'doctor.correctionOk', vars) } : { level: 'fail', text: t(lang, 'doctor.correctionFail', vars) });
           }
         }
-        if (corrections.unreadable !== undefined || corrections.outcomes.some(outcome => !outcome.ok)) ctx.setExitCode(1);
+        if (lines.some(line => line.level === 'fail')) ctx.setExitCode(1);
 
         if (g.json || opts.json) {
           printJson(ctx, { node: process.version, clis, problems, projects: projects.projects, brains, vault, sync: sync ?? null, profileReport, portable, corrections, lines });

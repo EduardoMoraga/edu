@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "!dist/**/*.map",
+    "!dist/**/*.mcpb",
     "templates",
     "!templates/**/*.test.ts",
     "!templates/**/*.test.tsx",

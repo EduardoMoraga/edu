@@ -118,7 +118,8 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   if (openCodeTheme) add('plugins/opencode/themes/edu.json', openCodeTheme);
 
   add('plugins/agy/plugin.json', json({ name: 'edu', version: pkg.version, description: DESCRIPTION }));
-  add('plugins/agy/mcp_config.json', json({ mcpServers: { edu: agyMcpEntry({ command: 'edu', args: ['mcp'] }) } }));
+  const agy = agyMcpEntry(mcp);
+  add('plugins/agy/mcp_config.json', json({ mcpServers: { edu: { ...agy, env: { ...agy.env, ...pinnedEnv } } } }));
   // agy loads only plugin-root hooks.json (named hooks, flat SessionStart handler list) and rules with a trigger.
   add('plugins/agy/hooks.json', json({ edu: { SessionStart: [{ type: 'command', command: 'edu hook agy-session-start', timeout: 30 }] } }));
   add('plugins/agy/rules/edu.md', `---\ntrigger: always_on\n---\n\n${core}`);
@@ -407,7 +408,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       check: { type: 'boolean' }, home: { type: 'string' }, profile: { type: 'string' }, help: { type: 'boolean' },
     } });
     if (values.help) {
-      console.log('npm run build:plugins -- [--check] [--home <absolute path>] [--profile personal|cheil]\n--home sets EDU_HOME for Claude Code and Codex MCP. --profile uses v8 CLI flags. Set the same EDU_HOME for host hooks. Never publish locally pinned plugins.');
+      console.log('npm run build:plugins -- [--check] [--home <absolute path>] [--profile personal|cheil]\n--home sets EDU_HOME for Claude Code, Codex and Antigravity MCP. --profile uses v8 CLI flags. Set the same EDU_HOME for host hooks. Never publish locally pinned plugins.');
       process.exit(0);
     }
     const { check } = values;

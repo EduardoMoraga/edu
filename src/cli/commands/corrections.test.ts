@@ -1,7 +1,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { captureContext, err, out, runCli, type Captured } from '../../test-support/cli.js';
+import { captureContext, err, out, runCli, stubEduOnPath, type Captured } from '../../test-support/cli.js';
 import { nodeCommand } from '../../test-support/shell.js';
 
 const writesMarker = (marker: string) => nodeCommand(`require('fs').writeFileSync('${marker}','x')`);
@@ -9,6 +9,7 @@ const failsLoudly = nodeCommand(`process.stderr.write('boom');process.exit(3)`);
 
 async function workspaceWithLesson(title = 'Never skip the migration dry run'): Promise<{ c: Captured; note: string }> {
   const c = await captureContext({ detected: ['claude'] });
+  await stubEduOnPath(c);
   await runCli(c, ['init']);
   c.stdout.length = 0;
   await runCli(c, ['brain', 'remember', '--kind', 'lesson', title]);

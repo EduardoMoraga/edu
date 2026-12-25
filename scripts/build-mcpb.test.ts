@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
@@ -59,12 +59,23 @@ it('ships a self-contained Node MCPB that starts on stdio and rejects a mismatch
 
     const home = join(root, 'selected home');
     const env = { ...isolatedEnv(root), SystemRoot: process.env.SystemRoot, EDU_HOME: home, EDU_CEILING_DIRECTORIES: root };
-    const run = (profile: string) => spawnSync(process.execPath, manifest.server.mcp_config.args.map((arg: string) => arg.replace('${__dirname}', root)), {
+    const run = (profile: string, selected = home) => spawnSync(process.execPath, manifest.server.mcp_config.args.map((arg: string) => arg.replace('${__dirname}', root)), {
       cwd: root, encoding: 'utf8', timeout: 8000,
-      env: { ...env, EDU_BUNDLE_PROFILE: profile },
+      env: { ...env, EDU_HOME: selected, EDU_BUNDLE_PROFILE: profile },
       input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
         params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n',
     });
+    // A first launch through a symlink or junction must accept the same, still-missing physical brain.
+    const physical = join(await realpath(root), 'physical home');
+    const alias = join(root, 'linked home');
+    await mkdir(physical);
+    await symlink(physical, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(join(physical, 'profile.json'), JSON.stringify({
+      id: 'personal', home: alias, brain: join(physical, 'brain'), remote: 'EduardoMoraga/edu-vault',
+    }));
+    const first = run('personal', alias);
+    expect(first.status, first.stderr).toBe(0);
+    expect(JSON.parse(first.stdout).result.serverInfo.name).toBe('edu');
     const result = run('personal');
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).result.serverInfo).toMatchObject({ name: 'edu', version: pkg.version });
