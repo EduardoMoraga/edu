@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -58,37 +58,67 @@ function hasPwsh(): boolean {
   catch { return false; }
 }
 
+/** Cross-platform directory link: NTFS junction on Windows, directory symlink on POSIX. */
+async function linkDir(target: string, path: string): Promise<void> {
+  await symlink(target, path, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** Cross-platform stub `edu` binary (`edu.cmd` on Windows, executable `edu` on POSIX). */
+async function writeEduStub(binDir: string): Promise<string> {
+  const script = join(binDir, 'edu-stub.cjs');
+  await writeFile(script, [
+    'const fs = require("node:fs");',
+    'const args = process.argv.slice(2);',
+    'if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, eduHome: process.env.EDU_HOME, gitDir: process.env.GIT_DIR ?? null }) + "\\n");',
+    'if (args[0] === "sync" && args.includes("--status")) {',
+    '  if (process.env.STUB_SYNC_FAIL === "1") process.exit(1);',
+    '  if (process.env.STUB_SYNC_RAW !== undefined) { process.stdout.write(process.env.STUB_SYNC_RAW); process.exit(0); }',
+    '  console.log(JSON.stringify({ last: null, vault: process.env.STUB_SYNC_VAULT || null, remote: null }));',
+    '  process.exit(0);',
+    '}',
+    'process.exit(0);',
+  ].join('\n'));
+  if (process.platform === 'win32') {
+    const cmd = join(binDir, 'edu.cmd');
+    await writeFile(cmd, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    return cmd;
+  }
+  const bin = join(binDir, 'edu');
+  await writeFile(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  await chmod(bin, 0o755);
+  return bin;
+}
+
 describe('v8 migration and security documentation', () => {
-  it('documents realpathSync.native, strict TOML rollback, symlinked home alias, PowerShell parity, and private permissions', async () => {
+  it('stays concise without embedded TOML parsers and documents verbatim Codex backups, LiteralPath copies, and strict guards', async () => {
     const [mig, readme, readmeEs, arch] = await Promise.all([
       readFile(MIGRATION, 'utf8'), readFile(README, 'utf8'), readFile(README_ES, 'utf8'), readFile(ARCHITECTURE, 'utf8'),
     ]);
+    // Concise doc: no hand-rolled TOML parser embedded in Markdown
+    expect(mig).not.toContain('function parseToml');
+    expect(mig.split('\n').length).toBeLessThanOrEqual(480);
     const psBlocks = fences(mig, 'powershell');
-    expect(psBlocks.length).toBeGreaterThanOrEqual(5);
-    // BLOCKER 1: PowerShell blocks never use Bash '\'' escapes or Resolve-Path
+    expect(psBlocks.length).toBeGreaterThanOrEqual(6);
     for (const ps of psBlocks) {
       expect(ps).not.toContain("'\\''");
       expect(ps).not.toContain('Resolve-Path');
     }
-    expect(psBlocks[0]).toContain('fs.realpathSync.native');
-    // BLOCKER 2 & MEDIUM 7: full TOML parser + re-parse verification, NO global blank-line cleanup
-    expect(mig).toContain('function parseToml');
-    expect(mig).toContain('isDeepStrictEqual');
-    expect(mig).not.toContain('\\n{3,}');
-    // MEDIUM 4: Bash never masks home resolution with `export EDU_HOME="$(`
+    // Round 7 PowerShell & Bash requirements
+    expect(psBlocks[0]).toContain('GetUnresolvedProviderPathFromPSPath');
+    expect(psBlocks[0]).toContain('Copy-Item -LiteralPath');
+    expect(psBlocks[0]).toContain('$env:EDU_STATUS_JSON');
+    expect(psBlocks[0]).toContain('icacls failed');
+    expect(mig).toContain('codex-config.toml.bak');
+    expect(mig).toContain('codex-config.absent');
+    expect(mig).toContain('diff -u');
+    expect(mig).toContain('Compare-Object');
     expect(mig).not.toContain('export EDU_HOME="$(');
-    // MEDIUM 5: PowerShell update, setup, and rollback use IsPathFullyQualified
-    expect(psBlocks.filter(block => block.includes('IsPathFullyQualified')).length).toBeGreaterThanOrEqual(4);
-    // MEDIUM 6: Antigravity `edu setup` guard and `agy plugin install` are in separate fences
-    const agySection = sectionBody(mig, 'Optional: Antigravity');
-    const agyBash = fences(agySection, 'bash');
+    // Antigravity `edu setup` guard and `agy plugin install` are separate fences
+    const agyBash = fences(sectionBody(mig, 'Optional: Antigravity'), 'bash');
     expect(agyBash).toHaveLength(2);
     expect(agyBash[0]).toContain('edu setup');
     expect(agyBash[0]).not.toContain('agy plugin install');
     expect(agyBash[1]).toContain('agy plugin install');
-    // MEDIUM 8: 0700 backup dir and 0600 private files
-    expect(mig).toContain('mkdir -p -m 700');
-    expect(mig).toContain('0o600');
     // Join isolation, CORS Origin-only scope, and negative OAuth preconditions
     for (const doc of [readme, readmeEs, arch]) {
       expect(doc).toContain('EduardoMoraga/edu-vault.git');
@@ -102,14 +132,15 @@ describe('v8 migration and security documentation', () => {
     }
   });
 
-  it.skipIf(!hasPwsh())('parses every PowerShell fence cleanly with pwsh and executes PowerShell backup & rollback end-to-end', async () => {
+  it.skipIf(!hasPwsh())('parses every PowerShell fence cleanly and runs PowerShell backup/rollback with [dev]/[test] paths, Set-Location, and Windows-compatible fixtures', async () => {
     const mig = await readFile(MIGRATION, 'utf8');
     const psBlocks = fences(mig, 'powershell');
-    // 1) Syntax-check EVERY PowerShell fence in MIGRATION-7-to-8.md using PowerShell's own Language.Parser
     const tmp = await mkdtemp(join(tmpdir(), 'edu-mig-pwsh-'));
     temps.push(tmp);
     const realTmp = await realpath(tmp);
     const cleanEnv = sanitizedEnv({ HOME: join(realTmp, 'user') });
+
+    // 1) Syntax-check EVERY PowerShell fence in MIGRATION-7-to-8.md
     for (let idx = 0; idx < psBlocks.length; idx++) {
       const psFile = join(realTmp, `block-${idx}.ps1`);
       await writeFile(psFile, psBlocks[idx]!, 'utf8');
@@ -117,100 +148,89 @@ describe('v8 migration and security documentation', () => {
       execFileSync('pwsh', ['-NoProfile', '-Command', parseCmd], { env: { ...cleanEnv, PS_FILE: psFile }, stdio: 'pipe' });
     }
 
-    // 2) Execute Step 1 PowerShell backup + Step 5 PowerShell rollback against a symlinked home & symlinked brain
+    // 2) Create Windows-compatible fixtures with literal [dev] and [test] bracket characters in physical paths!
     const bin = join(realTmp, 'bin');
     const userHome = join(realTmp, 'user');
-    const realEduHome = join(realTmp, 'real-home');
-    const linkEduHome = join(realTmp, 'link-home');
+    const dirA = join(realTmp, 'dir-a');
+    const dirB = join(realTmp, 'dir-b');
+    const realEduHome = join(realTmp, 'home-[dev]');
+    const decoyHome = join(dirA, 'rel-home');
+    const linkEduHome = join(dirB, 'rel-home');
     const backupRoot = join(realTmp, 'ps-backups');
-    const vault = join(realTmp, 'edu-vault');
+    const vault = join(realTmp, 'vault-[test]');
     const codexDir = join(realTmp, 'codex');
     const codexConfig = join(codexDir, 'config.toml');
     const stubLog = join(realTmp, 'stub.log');
+
     await Promise.all([
       mkdir(bin, { recursive: true }),
       mkdir(userHome, { recursive: true }),
+      mkdir(dirA, { recursive: true }),
+      mkdir(dirB, { recursive: true }),
       mkdir(realEduHome, { recursive: true }),
+      mkdir(decoyHome, { recursive: true }),
       mkdir(join(vault, '01-CONOCIMIENTO'), { recursive: true }),
       mkdir(codexDir, { recursive: true }),
     ]);
+
+    const eduBin = await writeEduStub(bin);
     execFileSync('git', ['init', '-q'], { cwd: vault, env: cleanEnv });
     execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/EduardoMoraga/edu-vault.git'], { cwd: vault, env: cleanEnv });
-    await symlink(realEduHome, linkEduHome);
+    await linkDir(realEduHome, linkEduHome);
     const physicalBrain = join(vault, '01-CONOCIMIENTO');
-    await symlink(physicalBrain, join(realEduHome, 'brain'));
-    // profile.json stores symlink alias for home (matching v7.1.0 exact check) and physical target for brain
+    await linkDir(physicalBrain, join(realEduHome, 'brain'));
     await writeFile(join(realEduHome, 'profile.json'), JSON.stringify({
       id: 'personal', home: linkEduHome, brain: physicalBrain, remote: 'EduardoMoraga/edu-vault',
     }));
-    await writeFile(codexConfig, [
-      'developer_instructions = """',
-      'keep',
-      '',
-      '',
-      '',
-      '[mcp_servers.edu]',
-      '"""',
-      '',
-      'mcp_servers = { other = { command = "other" }, edu = { command = "edu", args = ["mcp"] } }',
-      '',
-    ].join('\n'));
-    const stub = join(bin, 'edu');
-    await writeFile(stub, [
-      '#!/usr/bin/env node',
-      'const fs = require("node:fs");',
-      'const args = process.argv.slice(2);',
-      'fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, eduHome: process.env.EDU_HOME }) + "\\n");',
-      'if (args[0] === "sync" && args.includes("--status")) { console.log(JSON.stringify({ last: null, vault: process.env.STUB_SYNC_VAULT, remote: null })); }',
-    ].join('\n'));
-    await chmod(stub, 0o755);
+    const rawCodex = '# keep comment\r\ndeveloper_instructions = """\r\n\r\n\r\n[mcp_servers.edu]\r\n"""\r\n[mcp_servers.edu]\r\ncommand = "edu"\r\nargs = ["mcp"]\r\n';
+    await writeFile(codexConfig, rawCodex, 'utf8');
 
     const psEnv = sanitizedEnv({
       HOME: userHome,
-      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      USERPROFILE: userHome,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
       CODEX_HOME: codexDir,
-      TARGET_EDU_HOME: linkEduHome,
+      TARGET_EDU_HOME: './rel-home',
       BACKUP_ROOT: backupRoot,
       STUB_LOG: stubLog,
       STUB_SYNC_VAULT: vault,
     });
+
+    // Verify Get-Command edu resolves to our fixture before running any PowerShell script
+    const resolvedEdu = execFileSync('pwsh', ['-NoProfile', '-Command', '(Get-Command edu).Source'], { env: psEnv, encoding: 'utf8' }).trim();
+    expect(await realpath(resolvedEdu)).toBe(await realpath(eduBin));
+
+    // Run Step 1 PowerShell backup AFTER Set-Location from dirA to dirB (both have ./rel-home!)
+    const backupBody = fences(sectionBody(mig, '1. Pin'), 'powershell')[0]!;
     const backupPs = join(realTmp, 'step1.ps1');
-    await writeFile(backupPs, fences(sectionBody(mig, '1. Pin'), 'powershell')[0]!, 'utf8');
-    const psOut = execFileSync('pwsh', ['-NoProfile', '-File', backupPs], { env: psEnv, encoding: 'utf8' });
+    await writeFile(backupPs, `Set-Location -LiteralPath $env:PS_DIR_B\n${backupBody}\n`, 'utf8');
+    const psOut = execFileSync('pwsh', ['-NoProfile', '-File', backupPs], { cwd: dirA, env: { ...psEnv, PS_DIR_B: dirB }, encoding: 'utf8' });
     const backupDir = /Backup written to: (.+)/.exec(psOut)?.[1]?.trim();
     expect(backupDir).toBeTruthy();
-    // Symlinked home alias is preserved in edu-home.txt and passed to edu sync!
+    // Selected dirB/rel-home (not dirA/rel-home), preserved alias, copied both [dev] and [test] dirs, verbatim 0600 Codex backup
     expect((await readFile(join(backupDir!, 'edu-home.txt'), 'utf8')).trim()).toBe(linkEduHome);
+    expect((await readFile(join(backupDir!, 'codex-config.toml.bak'), 'utf8'))).toBe(rawCodex);
+    expect((await stat(join(backupDir!, 'edu-home'))).isDirectory()).toBe(true);
+    expect((await stat(join(backupDir!, 'vault'))).isDirectory()).toBe(true);
+    if (process.platform !== 'win32') {
+      expect((await stat(backupDir!)).mode & 0o777).toBe(0o700);
+      expect((await stat(join(backupDir!, 'codex-config.toml.bak'))).mode & 0o777).toBe(0o600);
+    }
 
-    // Mutate inline mcp_servers.edu and roll back via Step 5 PowerShell fence
-    await writeFile(codexConfig, [
-      'developer_instructions = """',
-      'keep',
-      '',
-      '',
-      '',
-      '[mcp_servers.edu]',
-      '"""',
-      '',
-      'mcp_servers = { other = { command = "other" }, edu = { command = "edu", args = ["mcp", "--home", "/v8"] } }',
-      '',
-    ].join('\n'));
+    // Run Step 5 PowerShell rollback: pins linkEduHome, runs update/setup/doctor, leaves config.toml untouched byte-for-byte
+    const mutatedCodex = rawCodex + '\n# added after upgrade\n';
+    await writeFile(codexConfig, mutatedCodex, 'utf8');
     const rollbackPs = join(realTmp, 'step5.ps1');
     await writeFile(rollbackPs, fences(sectionBody(mig, '5. Rollback'), 'powershell')[0]!, 'utf8');
     await writeFile(stubLog, '');
     execFileSync('pwsh', ['-NoProfile', '-File', rollbackPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, stdio: 'pipe' });
-    const restored = await readFile(codexConfig, 'utf8');
-    // Unrelated 4-newline multiline string stays byte-for-byte intact; inline other preserved; edu restored
-    expect(restored).toContain('keep\n\n\n\n[mcp_servers.edu]\n"""');
-    expect(restored).toContain('other = { command = "other" }');
-    expect(restored).toContain('args = ["mcp"]');
-    expect(restored).not.toContain('--home');
+    expect(await readFile(codexConfig, 'utf8')).toBe(mutatedCodex);
     const calls = (await readFile(stubLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l) as { args: string[]; eduHome: string });
     expect(calls.map(c => c.args[0])).toEqual(['update', 'setup', 'doctor']);
     expect(calls.every(c => c.eduHome === linkEduHome)).toBe(true);
   });
 
-  it.skipIf(process.platform === 'win32')('executes Bash backup, section-selected setup guards, and TOML-preserving rollback across all TOML forms and failure modes', async () => {
+  it.skipIf(process.platform === 'win32')('executes Bash backup, section-selected setup guards (including zero-byte marker), and rollback safely', async () => {
     const mig = await readFile(MIGRATION, 'utf8');
     const backupSnippet = fences(sectionBody(mig, '1. Pin'), 'bash')[0]!;
     const agySetupSnippet = fences(sectionBody(mig, 'Optional: Antigravity'), 'bash')[0]!;
@@ -241,11 +261,10 @@ describe('v8 migration and security documentation', () => {
       mkdir(join(decoyVault, '01-CONOCIMIENTO'), { recursive: true }),
       mkdir(codexDir, { recursive: true }),
       mkdir(otherCwd, { recursive: true }),
-      // Local decoy brain/ in otherCwd to verify MEDIUM 4 (failed TARGET_EDU_HOME never falls back to empty EDU_HOME)
       mkdir(join(otherCwd, 'brain'), { recursive: true }),
     ]);
 
-    const cleanEnv = sanitizedEnv({ HOME: userHome, PATH: `${bin}:${process.env.PATH ?? ''}` });
+    const cleanEnv = sanitizedEnv({ HOME: userHome, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` });
     const gitInit = (cwd: string, remote: string) => {
       execFileSync('git', ['init', '-q'], { cwd, env: cleanEnv });
       execFileSync('git', ['remote', 'add', 'origin', remote], { cwd, env: cleanEnv });
@@ -255,33 +274,18 @@ describe('v8 migration and security documentation', () => {
     gitInit(decoyVault, 'https://github.com/EduardoMoraga/edu-vault.git');
 
     const stubLog = join(realTmp, 'stub.log');
-    const stub = join(bin, 'edu');
-    await writeFile(stub, [
-      '#!/usr/bin/env node',
-      'const fs = require("node:fs");',
-      'const args = process.argv.slice(2);',
-      'fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, eduHome: process.env.EDU_HOME, gitDir: process.env.GIT_DIR ?? null }) + "\\n");',
-      'if (args[0] === "sync" && args.includes("--status")) {',
-      '  if (process.env.STUB_SYNC_FAIL === "1") process.exit(1);',
-      '  if (process.env.STUB_SYNC_RAW !== undefined) { process.stdout.write(process.env.STUB_SYNC_RAW); process.exit(0); }',
-      '  console.log(JSON.stringify({ last: null, vault: process.env.STUB_SYNC_VAULT || null, remote: null }));',
-      '  process.exit(0);',
-      '}',
-      'process.exit(0);',
-    ].join('\n'));
-    await chmod(stub, 0o755);
+    await writeEduStub(bin);
 
-    // Symlinked EDU_HOME + symlinked brain (profile.json keeps home alias and physical brain target)
-    await symlink(realEduHome, linkEduHome);
+    await linkDir(realEduHome, linkEduHome);
     const physicalTarget = join(vault, '01-CONOCIMIENTO');
-    await symlink(physicalTarget, join(realEduHome, 'brain'));
+    await linkDir(physicalTarget, join(realEduHome, 'brain'));
     await writeFile(join(realEduHome, 'profile.json'), JSON.stringify({
       id: 'personal', home: linkEduHome, brain: physicalTarget, remote: 'EduardoMoraga/edu-vault',
     }));
 
     const runEnv = (extra: Record<string, string | undefined> = {}) => sanitizedEnv({
       HOME: userHome,
-      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
       CODEX_HOME: codexDir,
       EDU_HOME: '/inherited/wrong-home',
       TARGET_EDU_HOME: linkEduHome,
@@ -291,30 +295,15 @@ describe('v8 migration and security documentation', () => {
       ...extra,
     });
 
-    // 1) MEDIUM 4: Missing TARGET_EDU_HOME aborts BEFORE exporting EDU_HOME or invoking edu sync (even with local ./brain/)
+    // 1) Missing TARGET_EDU_HOME aborts BEFORE exporting EDU_HOME or invoking edu sync
     await writeFile(stubLog, '');
-    expect(() => execFileSync('bash', ['-c', backupSnippet], { cwd: otherCwd, env: runEnv({ TARGET_EDU_HOME: join(realTmp, 'does-not-exist') }), stdio: 'pipe' })).toThrow();
+    expect(() => execFileSync('bash', ['-c', backupSnippet], { cwd: otherCwd, env: runEnv({ TARGET_EDU_HOME: join(realTmp, 'missing') }), stdio: 'pipe' })).toThrow();
     expect(await readFile(stubLog, 'utf8')).toBe('');
 
-    // 2) Happy path under umask 022: symlinked relative home, polluted GIT_*, multiline developer_instructions with 4 blank lines, root dotted edu + [features]
-    await writeFile(codexConfig, [
-      'developer_instructions = """',
-      'line 1',
-      '',
-      '',
-      '',
-      '[mcp_servers.edu]',
-      '"""',
-      '',
-      'mcp_servers.edu.command = "edu"',
-      'mcp_servers.edu.args = ["mcp"]',
-      '',
-      '[features]',
-      'keep = true',
-      '',
-    ].join('\n'), { mode: 0o600 });
+    // 2) Happy path under umask 022: preserves symlink alias, 0700 backup dir, 0600 verbatim Codex backup, edu-home.txt published last
+    const rawCodex = '# user comment\n[mcp_servers.edu]\ncommand = "edu"\nargs = ["mcp"]\n';
+    await writeFile(codexConfig, rawCodex, { mode: 0o600 });
     await chmod(codexConfig, 0o600);
-
     const out = execFileSync('bash', ['-c', `umask 022\n${backupSnippet}\necho "PINNED=$EDU_HOME"`], {
       cwd: realTmp,
       env: runEnv({
@@ -326,112 +315,75 @@ describe('v8 migration and security documentation', () => {
       }),
       encoding: 'utf8',
     });
-    // MEDIUM 3: symlink alias preserved (not dereferenced to realEduHome)
     expect(out).toContain(`PINNED=${linkEduHome}`);
     const backupDir = /Backup written to: (.+)/.exec(out)?.[1]?.trim();
     expect(backupDir).toBeTruthy();
     expect((await readFile(join(backupDir!, 'edu-home.txt'), 'utf8')).trim()).toBe(linkEduHome);
-    // MEDIUM 8: backup dir is 0700 and snapshot files are 0600 even under umask 022
+    expect(await readFile(join(backupDir!, 'codex-config.toml.bak'), 'utf8')).toBe(rawCodex);
     expect((await stat(backupDir!)).mode & 0o777).toBe(0o700);
-    expect((await stat(join(backupDir!, 'codex-edu-stanza.toml'))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(backupDir!, 'codex-config.toml.bak'))).mode & 0o777).toBe(0o600);
     expect((await stat(join(backupDir!, 'edu-home.txt'))).mode & 0o777).toBe(0o600);
 
-    // 3) Rollback from root dotted key + [features]: restores explicit [mcp_servers.edu] (NOT under [features]), preserves 4 blank lines verbatim, mode 0600
-    await writeFile(codexConfig, [
-      'developer_instructions = """',
-      'line 1',
-      '',
-      '',
-      '',
-      '[mcp_servers.edu]',
-      '"""',
-      '',
-      'mcp_servers.edu.command = "edu"',
-      'mcp_servers.edu.args = ["mcp", "--home", "/v8"]',
-      '',
-      '[features]',
-      'keep = true',
-      '',
-    ].join('\n'));
+    // 3) Step 5 rollback pins linkEduHome, runs update/setup/doctor, preserves config.toml untouched, and aborts on missing/ambiguous markers
+    const editedCodex = rawCodex + '\n[features]\nnew_setting = true\n';
+    await writeFile(codexConfig, editedCodex, 'utf8');
     await writeFile(stubLog, '');
-    execFileSync('bash', ['-c', `umask 022\n${rollbackSnippet}`], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' });
-    const restored1 = await readFile(codexConfig, 'utf8');
-    expect(restored1).toContain('line 1\n\n\n\n[mcp_servers.edu]\n"""');
-    expect(restored1).toContain('[features]\nkeep = true');
-    expect(restored1).toContain('[mcp_servers.edu]\ncommand = "edu"\nargs = ["mcp"]');
-    expect(restored1).not.toContain('--home');
-    expect((await stat(codexConfig)).mode & 0o777).toBe(0o600);
+    execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' });
+    expect(await readFile(codexConfig, 'utf8')).toBe(editedCodex);
     const rbCalls = (await readFile(stubLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l) as { args: string[]; eduHome: string });
+    expect(rbCalls.map(c => c.args[0])).toEqual(['update', 'setup', 'doctor']);
     expect(rbCalls.every(c => c.eduHome === linkEduHome)).toBe(true);
 
-    // 4) [mcp_servers] + dotted edu.command: does NOT duplicate [mcp_servers] on rollback!
-    await writeFile(codexConfig, [
-      '[mcp_servers]',
-      'other = { command = "other" }',
-      'edu.command = "edu"',
-      'edu.args = ["mcp", "--home", "/v8"]',
-      '',
-    ].join('\n'));
-    execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' });
-    const restored2 = await readFile(codexConfig, 'utf8');
-    expect(restored2.match(/^\[mcp_servers\]$/gm)?.length).toBe(1);
-    expect(restored2).toContain('other = { command = "other" }');
-    expect(restored2).toContain('[mcp_servers.edu]\ncommand = "edu"\nargs = ["mcp"]');
-    expect(restored2).not.toContain('--home');
+    const brokenBackup = join(realTmp, 'backup-no-marker');
+    await mkdir(brokenBackup, { recursive: true });
+    await writeFile(join(brokenBackup, 'edu-home.txt'), `${linkEduHome}\n`);
+    await writeFile(stubLog, '');
+    expect(() => execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: brokenBackup }), stdio: 'pipe' })).toThrow();
+    expect(await readFile(stubLog, 'utf8')).toBe('');
 
-    // 5) Inline `mcp_servers = { other = ..., edu = ... }`: strips/restores ONLY edu inside inline table without TOML error
-    await writeFile(codexConfig, 'mcp_servers = { other = { command = "other" }, edu = { command = "edu", args = ["mcp", "--home", "/v8"] } }\n');
-    execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' });
-    const restored3 = await readFile(codexConfig, 'utf8');
-    expect(restored3).toContain('other = { command = "other" }');
-    expect(restored3).toContain('edu = { command = "edu", args = ["mcp"] }');
-    expect(restored3).not.toContain('--home');
-
-    // 6) Invalid TOML aborts rollback BEFORE touching config.toml or running edu update
-    for (const invalidToml of ['bad = [1, 2\n', 'a = 1\na = 2\n', 'unclosed = """\n[mcp_servers.edu]\n']) {
-      await writeFile(codexConfig, invalidToml);
-      await writeFile(stubLog, '');
-      expect(() => execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' }), invalidToml).toThrow();
-      expect(await readFile(codexConfig, 'utf8')).toBe(invalidToml);
-      expect(await readFile(stubLog, 'utf8')).toBe('');
-    }
-
-    // 7) MEDIUM 6: Both Antigravity AND Codex section-selected setup fences abort on missing/empty/relative edu-home.txt
-    const missingBackup = join(realTmp, 'backup-missing-home');
-    await mkdir(missingBackup, { recursive: true });
+    // 4) Both Antigravity AND Codex setup fences abort with ZERO CLI calls on missing, zero-byte, and relative edu-home.txt
+    const guardBackup = join(realTmp, 'backup-guard-cases');
+    await mkdir(guardBackup, { recursive: true });
     for (const snippet of [agySetupSnippet, codexSetupSnippet]) {
       await writeFile(stubLog, '');
-      expect(() => execFileSync('bash', ['-c', snippet], { env: runEnv({ EDU_BACKUP: missingBackup }), stdio: 'pipe' })).toThrow();
-      await writeFile(join(missingBackup, 'edu-home.txt'), 'relative/path\n');
-      expect(() => execFileSync('bash', ['-c', snippet], { env: runEnv({ EDU_BACKUP: missingBackup }), stdio: 'pipe' })).toThrow();
+      // missing
+      expect(() => execFileSync('bash', ['-c', snippet], { env: runEnv({ EDU_BACKUP: guardBackup }), stdio: 'pipe' })).toThrow();
+      // zero-byte
+      await writeFile(join(guardBackup, 'edu-home.txt'), '');
+      expect(() => execFileSync('bash', ['-c', snippet], { env: runEnv({ EDU_BACKUP: guardBackup }), stdio: 'pipe' })).toThrow();
+      // relative
+      await writeFile(join(guardBackup, 'edu-home.txt'), 'relative/path\n');
+      expect(() => execFileSync('bash', ['-c', snippet], { env: runEnv({ EDU_BACKUP: guardBackup }), stdio: 'pipe' })).toThrow();
       expect(await readFile(stubLog, 'utf8')).toBe('');
-      await unlink(join(missingBackup, 'edu-home.txt'));
+      await unlink(join(guardBackup, 'edu-home.txt'));
     }
 
-    // 8) Stale profile.json.brain, bad sync --status JSON, and ?token= secret redaction all abort safely
-    await writeFile(codexConfig, 'model = "gpt-5.4"\n');
+    // 5) Failed sync/origin/brain checks abort without creating edu-home.txt or leaking ?token= secrets
+    const failRoot = join(realTmp, 'fail-backups');
     await writeFile(join(realEduHome, 'profile.json'), JSON.stringify({
       id: 'personal', home: linkEduHome, brain: join(oldVault, '01-CONOCIMIENTO'), remote: 'EduardoMoraga/edu-vault',
     }));
-    expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ STUB_SYNC_VAULT: oldVault }), stdio: 'pipe' })).toThrow();
+    expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ BACKUP_ROOT: failRoot, STUB_SYNC_VAULT: oldVault }), stdio: 'pipe' })).toThrow();
     await writeFile(join(realEduHome, 'profile.json'), JSON.stringify({
       id: 'personal', home: linkEduHome, brain: physicalTarget, remote: 'EduardoMoraga/edu-vault',
     }));
     for (const bad of ['{}', '{"vault":false}', '{"vault":null}', '{"vault":""}', JSON.stringify([{ vault }])]) {
-      expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ STUB_SYNC_RAW: bad }), stdio: 'pipe' }), bad).toThrow();
+      expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ BACKUP_ROOT: failRoot, STUB_SYNC_RAW: bad }), stdio: 'pipe' }), bad).toThrow();
     }
     execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/EduardoMCheil/cheil-vault?token=querysecret123'], { cwd: vault, env: cleanEnv });
     let stderr = '';
-    try { execFileSync('bash', ['-c', backupSnippet], { env: runEnv(), stdio: 'pipe' }); }
+    try { execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ BACKUP_ROOT: failRoot }), stdio: 'pipe' }); }
     catch (error) { stderr = String((error as { stderr?: Buffer }).stderr ?? ''); }
     expect(stderr).toContain('Live vault origin mismatch:');
     expect(stderr).not.toContain('querysecret123');
     execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/EduardoMoraga/edu-vault.git'], { cwd: vault, env: cleanEnv });
 
-    // 9) Implicit personal (no profile.json) + absent Codex stanza writes codex-edu-stanza.absent
+    // 6) Absent Codex config writes codex-config.absent (mode 0600)
+    await unlink(codexConfig);
     await unlink(join(realEduHome, 'profile.json'));
-    const outImplicit = execFileSync('bash', ['-c', backupSnippet], { env: runEnv(), encoding: 'utf8' });
-    const backupImplicit = /Backup written to: (.+)/.exec(outImplicit)?.[1]?.trim();
-    expect(await readFile(join(backupImplicit!, 'codex-edu-stanza.absent'), 'utf8')).toBe('');
+    const outAbsent = execFileSync('bash', ['-c', backupSnippet], { env: runEnv(), encoding: 'utf8' });
+    const backupAbsent = /Backup written to: (.+)/.exec(outAbsent)?.[1]?.trim();
+    expect(await readFile(join(backupAbsent!, 'codex-config.absent'), 'utf8')).toBe('');
+    expect((await stat(join(backupAbsent!, 'codex-config.absent'))).mode & 0o777).toBe(0o600);
   });
 });
