@@ -1,7 +1,7 @@
 # Migration Guide: Edu 7.1.0 → 8.0.0
 
 Edu 8.0.0 ("The Portable Brain") adds a unified Streamable HTTP transport (with optional built-in
-OAuth 2.1) to `edu mcp`, a local Claude Desktop bundle builder (`npm run build:mcpb` →
+OAuth 2.1) to `edu mcp`, a local Claude Desktop bundle builder (`npm ci && npm run build:mcpb` →
 `dist/edu.mcpb`), a Gemini CLI extension starter template, and explicit `--home` / `--profile` CLI
 flags for hosts that strip environment variables.
 
@@ -15,34 +15,35 @@ Git sync all keep working unchanged. Quality hooks remain **OFF by default**.
 
 By default, Edu keeps your brain intact across upgrades and `edu uninstall` (only an explicit,
 confirmed `edu uninstall --purge-brain` deletes the global brain), but always back up your
-`EDU_HOME`, active vault repository, and Codex `[mcp_servers.edu]` stanza before upgrading.
+`EDU_HOME`, active vault repository, and Codex `mcp_servers.edu` configuration before upgrading.
 
 - **Do not trust an inherited `EDU_HOME` environment variable** (for example, a shell still pointing
-  at a Cheil profile). Save any prior value, export the explicit `EDU_HOME` for the profile you are
-  migrating, save that verified path inside the backup (`edu-home.txt`), and use it explicitly
-  across Steps 1–3 and Step 5 (rollback) — restore the prior `EDU_HOME` only after the whole
-  sequence finishes.
-- **Works on v7.1.0 and v8.0.0:** resolve the physical home brain (`$EDU_HOME/brain`) independently,
-  validate `$EDU_HOME/profile.json` against that live physical path (missing file = implicit
-  `personal`; existing file must parse and match the expected `id`, canonical `home`, physical
-  `brain`, and normalized `remote`), clear Git repository overrides (`GIT_DIR`, `GIT_WORK_TREE`,
-  `GIT_INDEX_FILE`, `GIT_COMMON_DIR`) before every `git` and `edu sync` probe, derive the live Git
-  root from that physical brain path via `git -C <brain> rev-parse --show-toplevel`, validate the
-  `edu sync --status --json` exit code and JSON object, verify canonical paths and normalized
-  `origin` agree with the expected profile binding, and abort on any mismatch before copying.
-- **Snapshot only the `[mcp_servers.edu]` section (and any nested `[mcp_servers.edu.*]` tables)**
-  from Codex's `config.toml` — or record an absence marker — so Step 5 rollback restores or removes
-  only Edu's registration without overwriting unrelated Codex settings.
+  at a Cheil profile). Save any prior value, resolve and export the explicit **absolute** `EDU_HOME`
+  for the profile you are migrating, save that verified absolute path inside the backup
+  (`edu-home.txt`), and require a verified absolute directory across Steps 1–3 and Step 5 (rollback)
+  — restore the prior `EDU_HOME` only after the whole sequence finishes.
+- **Works on v7.1.0 and v8.0.0 (including symlinks and Windows junctions):** resolve both
+  `$EDU_HOME/brain` and any `profile.json.brain` with Node's `fs.realpathSync.native` before
+  comparing or probing Git (PowerShell's `Resolve-Path.ProviderPath` retains link/junction spelling).
+  Clear Git repository overrides (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`)
+  before every `git` and `edu sync` probe, derive the live Git root from that physical brain path via
+  `git -C <brain> rev-parse --show-toplevel`, validate that `edu sync --status --json` exits `0` and
+  emits one plain JSON object whose `vault` is a nonempty string matching the physical Git root, and
+  compare normalized `owner/repo` without ever printing raw URLs or query tokens on mismatch.
+- **Parse TOML properly when snapshotting and restoring Codex `config.toml`:** extract and restore
+  only the `mcp_servers.edu` subtree (respecting multiline strings, arrays, inline tables, and quoted
+  keys like `[mcp_servers."edu"]`), validate the resulting TOML before atomic rename, and abort if
+  restoration fails.
 - Keep **personal** and **Cheil** backups in completely separate destinations.
 
-**macOS / Linux (personal profile — set `EDU_HOME`, `expected_profile`, `expected_remote`, and `backup_root` for other profiles):**
+**macOS / Linux (personal profile — set `TARGET_EDU_HOME`, `EXPECTED_PROFILE`, `EXPECTED_REMOTE`, and `BACKUP_ROOT` for other profiles):**
 
 ```bash
-# Save any inherited EDU_HOME and pin the profile home for the migration sequence
+# Save any inherited EDU_HOME and pin the verified absolute home for the migration sequence
 HAD_PREV_EDU_HOME="${EDU_HOME+1}"
 PREV_EDU_HOME="${EDU_HOME-}"
-export EDU_HOME="${TARGET_EDU_HOME:-$HOME/.edu}"
 expected_profile="${EXPECTED_PROFILE:-personal}"
+export EDU_HOME="$(TARGET="${TARGET_EDU_HOME:-$HOME/.edu}" node -e 'const fs = require("node:fs"), path = require("node:path"); process.stdout.write(fs.realpathSync.native(path.resolve(process.env.TARGET)));')"
 export EDU_BACKUP="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%Y%m%d-%H%M%S)"
 
 (
@@ -50,35 +51,36 @@ export EDU_BACKUP="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%
   expected_remote="${EXPECTED_REMOTE:-eduardomoraga/edu-vault}"
   codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
 
-  # 1) Resolve physical $EDU_HOME/brain independently and validate profile.json (v7.1.0 & v8.0.0)
+  # 1) Resolve physical $EDU_HOME/brain via fs.realpathSync.native and validate profile.json (v7.1.0 & v8.0.0)
   brain="$(
     EDU_HOME="$EDU_HOME" EXPECTED_PROFILE="$expected_profile" EXPECTED_REMOTE="$expected_remote" node -e '
       const fs = require("node:fs");
       const path = require("node:path");
-      const canon = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+      const real = p => fs.realpathSync.native(path.resolve(p));
+      const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
       const normRemote = raw => {
         const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
-        const m = /^git@github\.com:([^/\s]+\/[^/\s]+)$/i.exec(s)
-          || /^ssh:\/\/git@github\.com\/([^/\s]+\/[^/\s]+)$/i.exec(s)
-          || /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)$/i.exec(s)
-          || /^([^:\s/]+\/[^/\s]+)$/.exec(s);
-        return m ? m[1].toLowerCase() : "";
+        const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+          || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+          || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+          || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+        return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
       };
-      const home = path.resolve(process.env.EDU_HOME);
+      const home = real(process.env.EDU_HOME);
       const expected = process.env.EXPECTED_PROFILE;
       const expectedRemote = process.env.EXPECTED_REMOTE.toLowerCase();
       const homeBrain = path.join(home, "brain");
       if (!fs.existsSync(homeBrain)) throw new Error("Home brain directory not found: " + homeBrain);
-      const physicalBrain = canon(homeBrain);
+      const physicalBrain = real(homeBrain);
       const file = path.join(home, "profile.json");
       if (fs.existsSync(file)) {
         const p = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-        if (!p || typeof p !== "object" || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
-        if (canon(p.home) !== canon(home)) throw new Error("profile.json home mismatch: " + p.home + " != " + home);
+        if (!p || typeof p !== "object" || Array.isArray(p) || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
+        if (typeof p.home !== "string" || !p.home.trim() || real(p.home) !== home) throw new Error("profile.json home mismatch");
         const gotRemote = normRemote(p.remote);
         if (gotRemote !== expectedRemote) throw new Error("profile.json remote mismatch: " + (gotRemote || "<unrecognized>"));
         if (typeof p.brain !== "string" || !p.brain.trim()) throw new Error("profile.json brain is missing");
-        if (canon(p.brain) !== physicalBrain) throw new Error("profile.json brain disagrees with live home brain (" + physicalBrain + ")");
+        if (real(p.brain) !== physicalBrain) throw new Error("profile.json brain disagrees with live home brain (" + physicalBrain + ")");
       } else if (expected !== "personal") {
         throw new Error("Missing " + file + " for non-personal profile " + expected);
       }
@@ -93,27 +95,31 @@ export EDU_BACKUP="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%
   LIVE_VAULT="$live_vault" SYNC_JSON="$sync_json" ORIGIN_URL="$origin_url" EXPECTED_REMOTE="$expected_remote" node -e '
     const fs = require("node:fs");
     const path = require("node:path");
-    const canon = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+    const real = p => fs.realpathSync.native(path.resolve(p));
+    const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
     const normRemote = raw => {
       const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
-      const m = /^git@github\.com:([^/\s]+\/[^/\s]+)$/i.exec(s)
-        || /^ssh:\/\/git@github\.com\/([^/\s]+\/[^/\s]+)$/i.exec(s)
-        || /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)$/i.exec(s)
-        || /^([^:\s/]+\/[^/\s]+)$/.exec(s);
-      return m ? m[1].toLowerCase() : "";
+      const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+        || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+        || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+        || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+      return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
     };
     const status = JSON.parse(process.env.SYNC_JSON || "");
-    if (!status || typeof status !== "object" || Array.isArray(status) || !Object.prototype.hasOwnProperty.call(status, "vault")) {
+    if (!status || typeof status !== "object" || Array.isArray(status)) {
       throw new Error("Invalid JSON status object from edu sync --status --json");
     }
-    const live = canon(process.env.LIVE_VAULT);
-    const synced = typeof status.vault === "string" && status.vault ? canon(status.vault) : "";
-    if (synced && synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
+    if (typeof status.vault !== "string" || !status.vault.trim()) {
+      throw new Error("edu sync --status --json did not return a nonempty string vault path");
+    }
+    const live = real(process.env.LIVE_VAULT);
+    const synced = real(status.vault);
+    if (synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
     const gotRemote = normRemote(process.env.ORIGIN_URL);
     if (gotRemote !== process.env.EXPECTED_REMOTE.toLowerCase()) throw new Error("Live vault origin mismatch: " + (gotRemote || "<unrecognized>"));
   '
 
-  # 3) Copy EDU_HOME, live vault, verified home path, and only Codex [mcp_servers.edu] (or absence marker)
+  # 3) Copy EDU_HOME, live vault, verified absolute home path, and parsed Codex mcp_servers.edu subtree
   mkdir -p "$EDU_BACKUP"
   cp -R "$EDU_HOME" "$EDU_BACKUP/edu-home"
   cp -R "$live_vault" "$EDU_BACKUP/vault"
@@ -121,36 +127,127 @@ export EDU_BACKUP="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%
   CODEX_CONFIG="$codex_config" BACKUP_DIR="$EDU_BACKUP" node -e '
     const fs = require("node:fs");
     const path = require("node:path");
+    const keyParts = key => {
+      const parts = [];
+      let rest = key.trim();
+      while (rest) {
+        const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest) || /^'\''([^'\'']*)'\''/.exec(rest) || /^([A-Za-z0-9_-]+)/.exec(rest);
+        if (!m) return null;
+        parts.push(m[0].startsWith("\"") ? m[1].replace(/\\(.)/g, "$1") : m[1]);
+        rest = rest.slice(m[0].length).trimStart();
+        if (!rest) break;
+        if (!rest.startsWith(".")) return null;
+        rest = rest.slice(1).trimStart();
+      }
+      return parts.length ? parts : null;
+    };
+    const keyEnd = line => {
+      let q = "";
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
+        if (c === "\"" || c === "'\''") q = c;
+        else if (c === "=") return i;
+        else if (c === "#" || c === "[" || c === "{") return -1;
+      }
+      return -1;
+    };
+    const openDepth = value => {
+      let d = 0, q = "";
+      for (let i = 0; i < value.length; i++) {
+        const c = value[i];
+        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
+        if (c === "#") break;
+        if (c === "\"" || c === "'\''") q = c;
+        else if (c === "[" || c === "{") d++;
+        else if (c === "]" || c === "}") d--;
+      }
+      return d;
+    };
+    const scanToml = text => {
+      const lines = text.replace(/\r\n/g, "\n").split("\n");
+      const out = [];
+      let table = [], ml = "", depth = 0;
+      for (const raw of lines) {
+        const t = raw.trim();
+        if (ml) {
+          if (t.includes(ml)) ml = "";
+          out.push({ raw, table, cont: true });
+          continue;
+        }
+        if (depth > 0) {
+          depth = Math.max(0, depth + openDepth(t));
+          out.push({ raw, table, cont: true });
+          continue;
+        }
+        const hm = !t || t.startsWith("#") ? null : /^\[(\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(t);
+        if (hm) {
+          const p = keyParts(hm[2]);
+          if (!p) throw new Error("Invalid TOML table header: " + raw);
+          table = p;
+          out.push({ raw, table, header: p, cont: false });
+          continue;
+        }
+        const eq = !t || t.startsWith("#") ? -1 : keyEnd(t);
+        if (eq > 0) {
+          const kp = keyParts(t.slice(0, eq));
+          const val = t.slice(eq + 1).trim();
+          out.push({ raw, table, key: kp, cont: false });
+          for (const q of ["\"\"\"", "'\'''\'''\''"]) {
+            if (val.startsWith(q) && val.split(q).length === 2) ml = q;
+          }
+          if (!ml) depth = Math.max(0, openDepth(val));
+          continue;
+        }
+        out.push({ raw, table, cont: false });
+      }
+      if (ml || depth !== 0) throw new Error("Unclosed multiline string or bracket in TOML");
+      return out;
+    };
+    const isEduPath = p => Array.isArray(p) && p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
     const cfg = process.env.CODEX_CONFIG;
-    const out = process.env.BACKUP_DIR;
-    const isHeader = line => /^\s*\[/.test(line);
-    const isEduHeader = line => /^\s*\[{1,2}\s*mcp_servers\.edu(?:\.[^\]]+)?\s*\]{1,2}\s*(?:#.*)?$/.test(line);
-    let kept = [];
+    const outDir = process.env.BACKUP_DIR;
+    const kept = [];
     if (fs.existsSync(cfg)) {
-      const lines = fs.readFileSync(cfg, "utf8").replace(/\r\n/g, "\n").split("\n");
-      let inEdu = false;
-      for (const line of lines) {
-        if (isHeader(line)) inEdu = isEduHeader(line);
-        if (inEdu) kept.push(line);
+      const scanned = scanToml(fs.readFileSync(cfg, "utf8"));
+      let inEduKey = false;
+      for (const item of scanned) {
+        if (item.header) { inEduKey = false; if (isEduPath(item.header)) kept.push(item.raw); continue; }
+        if (item.cont) { if (inEduKey || isEduPath(item.table)) kept.push(item.raw); continue; }
+        if (item.key) {
+          const full = item.table.concat(item.key);
+          inEduKey = isEduPath(full);
+          if (inEduKey) {
+            if (!isEduPath(item.table) && item.table.length && !kept.includes("[" + item.table.join(".") + "]")) {
+              kept.push("[" + item.table.join(".") + "]");
+            }
+            kept.push(item.raw);
+          }
+          continue;
+        }
+        inEduKey = false;
+        if (isEduPath(item.table)) kept.push(item.raw);
       }
     }
     if (kept.length) {
-      fs.writeFileSync(path.join(out, "codex-edu-stanza.toml"), kept.join("\n").trimEnd() + "\n", "utf8");
+      fs.writeFileSync(path.join(outDir, "codex-edu-stanza.toml"), kept.join("\n").trimEnd() + "\n", "utf8");
     } else {
-      fs.writeFileSync(path.join(out, "codex-edu-stanza.absent"), "", "utf8");
+      fs.writeFileSync(path.join(outDir, "codex-edu-stanza.absent"), "", "utf8");
     }
   '
   echo "Backup written to: $EDU_BACKUP"
 )
 ```
 
-**Windows PowerShell (personal profile — set `$env:EDU_HOME`, `$expectedProfile`, `$expectedRemote`, and `$backupRoot` for other profiles):**
+**Windows PowerShell (personal profile — set `$env:TARGET_EDU_HOME`, `$env:EXPECTED_PROFILE`, `$env:EXPECTED_REMOTE`, and `$env:BACKUP_ROOT` for other profiles):**
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-# Save any inherited EDU_HOME and pin the profile home for the migration sequence
+# Save any inherited EDU_HOME and pin the verified absolute home for the migration sequence
 $prevEduHome = $env:EDU_HOME
-$env:EDU_HOME = if ($env:TARGET_EDU_HOME) { $env:TARGET_EDU_HOME } else { Join-Path $HOME '.edu' }
+$targetHome = if ($env:TARGET_EDU_HOME) { $env:TARGET_EDU_HOME } else { Join-Path $HOME '.edu' }
+$env:EDU_HOME = (& node -e 'const fs = require("node:fs"), path = require("node:path"); process.stdout.write(fs.realpathSync.native(path.resolve(process.argv[1])));' -- $targetHome).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $env:EDU_HOME) { throw "Could not resolve physical EDU_HOME: $targetHome" }
 
 $expectedProfile = if ($env:EXPECTED_PROFILE) { $env:EXPECTED_PROFILE } else { 'personal' }
 $expectedRemote = if ($env:EXPECTED_REMOTE) { $env:EXPECTED_REMOTE } else { 'eduardomoraga/edu-vault' }
@@ -158,36 +255,39 @@ $backupRoot = if ($env:BACKUP_ROOT) { $env:BACKUP_ROOT } else { Join-Path $HOME 
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
 $codexConfig = Join-Path $codexHome 'config.toml'
 
-function ConvertTo-CanonicalRemote([string]$raw) {
-  $s = ($raw.Trim() -replace '^(https?://)[^/\s@]+@', '$1') -replace '\.git$', ''
-  if ($s -match '^git@github\.com:([^/\s]+/[^/\s]+)$') { return $Matches[1].ToLowerInvariant() }
-  if ($s -match '^ssh://git@github\.com/([^/\s]+/[^/\s]+)$') { return $Matches[1].ToLowerInvariant() }
-  if ($s -match '^https://github\.com/([^/\s]+/[^/\s]+)$') { return $Matches[1].ToLowerInvariant() }
-  if ($s -match '^([^:\s/]+/[^/\s]+)$') { return $Matches[1].ToLowerInvariant() }
-  return ''
-}
-
-function Resolve-CanonicalPath([string]$p) {
-  try { return (Resolve-Path -LiteralPath $p).ProviderPath.TrimEnd('\').ToLowerInvariant() }
-  catch { return [System.IO.Path]::GetFullPath($p).TrimEnd('\').ToLowerInvariant() }
-}
-
-# 1) Resolve physical $EDU_HOME\brain independently and validate profile.json (v7.1.0 & v8.0.0)
-$homeBrain = Join-Path $env:EDU_HOME 'brain'
-if (-not (Test-Path -LiteralPath $homeBrain -PathType Container)) { throw "Home brain directory not found: $homeBrain" }
-$physicalBrain = (Resolve-Path -LiteralPath $homeBrain).ProviderPath
-$profileFile = Join-Path $env:EDU_HOME 'profile.json'
-if (Test-Path -LiteralPath $profileFile -PathType Leaf) {
-  $p = Get-Content -Raw -LiteralPath $profileFile | ConvertFrom-Json
-  if ($p.id -ne $expectedProfile) { throw "Expected profile $expectedProfile, got: $($p.id)" }
-  if ((Resolve-CanonicalPath $p.home) -ne (Resolve-CanonicalPath $env:EDU_HOME)) { throw "profile.json home mismatch: $($p.home)" }
-  $gotProfileRemote = ConvertTo-CanonicalRemote $p.remote
-  if ($gotProfileRemote -ne $expectedRemote.ToLowerInvariant()) { throw "profile.json remote mismatch: $(if ($gotProfileRemote) { $gotProfileRemote } else { '<unrecognized>' })" }
-  if (-not $p.brain) { throw 'profile.json brain is missing' }
-  if ((Resolve-CanonicalPath $p.brain) -ne (Resolve-CanonicalPath $physicalBrain)) { throw "profile.json brain disagrees with live home brain ($physicalBrain)" }
-} elseif ($expectedProfile -ne 'personal') {
-  throw "Missing $profileFile for non-personal profile $expectedProfile"
-}
+# 1) Resolve physical $EDU_HOME\brain via fs.realpathSync.native (handles symlinks & NTFS junctions) and validate profile.json
+$physicalBrain = (& node -e '
+  const fs = require("node:fs"), path = require("node:path");
+  const real = p => fs.realpathSync.native(path.resolve(p));
+  const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+  const normRemote = raw => {
+    const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
+    const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+      || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+      || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+      || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+    return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
+  };
+  const [homeRaw, expected, expectedRemote] = process.argv.slice(1);
+  const home = real(homeRaw);
+  const homeBrain = path.join(home, "brain");
+  if (!fs.existsSync(homeBrain)) throw new Error("Home brain directory not found: " + homeBrain);
+  const brain = real(homeBrain);
+  const file = path.join(home, "profile.json");
+  if (fs.existsSync(file)) {
+    const p = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    if (!p || typeof p !== "object" || Array.isArray(p) || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
+    if (typeof p.home !== "string" || !p.home.trim() || real(p.home) !== home) throw new Error("profile.json home mismatch");
+    const gotRemote = normRemote(p.remote);
+    if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("profile.json remote mismatch: " + (gotRemote || "<unrecognized>"));
+    if (typeof p.brain !== "string" || !p.brain.trim()) throw new Error("profile.json brain is missing");
+    if (real(p.brain) !== brain) throw new Error("profile.json brain disagrees with live home brain (" + brain + ")");
+  } else if (expected !== "personal") {
+    throw new Error("Missing " + file + " for non-personal profile " + expected);
+  }
+  process.stdout.write(brain);
+' -- $env:EDU_HOME $expectedProfile $expectedRemote).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $physicalBrain) { throw 'Profile and physical brain verification failed' }
 
 # 2) Clear Git overrides, derive live Git root from physical brain, and verify origin + sync --status
 $gitVars = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR')
@@ -201,16 +301,35 @@ try {
   if ($LASTEXITCODE -ne 0 -or -not $liveVault) { throw "Could not resolve live Git root for brain: $physicalBrain" }
   $originUrl = (& git -C $liveVault remote get-url origin).Trim()
   if ($LASTEXITCODE -ne 0) { throw "Could not read Git origin for vault: $liveVault" }
-  $gotOrigin = ConvertTo-CanonicalRemote $originUrl
-  if ($gotOrigin -ne $expectedRemote.ToLowerInvariant()) { throw "Live vault origin mismatch: $(if ($gotOrigin) { $gotOrigin } else { '<unrecognized>' })" }
   $syncRaw = (& edu sync --status --json | Out-String)
   if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($syncRaw)) { throw "edu sync --status --json failed (exit $LASTEXITCODE)" }
-  $syncObj = $syncRaw | ConvertFrom-Json
-  if ($null -eq $syncObj -or -not ($syncObj.PSObject.Properties.Name -contains 'vault')) { throw 'Invalid JSON status object from edu sync --status --json' }
-  $syncVault = $syncObj.vault
-  if ($syncVault -and (Resolve-CanonicalPath $syncVault) -ne (Resolve-CanonicalPath $liveVault)) {
-    throw "Cached sync vault ($syncVault) disagrees with live brain Git root ($liveVault)"
-  }
+  & node -e '
+    const fs = require("node:fs"), path = require("node:path");
+    const real = p => fs.realpathSync.native(path.resolve(p));
+    const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+    const normRemote = raw => {
+      const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
+      const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+        || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+        || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+        || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+      return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
+    };
+    const [liveRaw, syncRaw, originRaw, expectedRemote] = process.argv.slice(1);
+    const status = JSON.parse(syncRaw);
+    if (!status || typeof status !== "object" || Array.isArray(status)) {
+      throw new Error("Invalid JSON status object from edu sync --status --json");
+    }
+    if (typeof status.vault !== "string" || !status.vault.trim()) {
+      throw new Error("edu sync --status --json did not return a nonempty string vault path");
+    }
+    const live = real(liveRaw);
+    const synced = real(status.vault);
+    if (synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
+    const gotRemote = normRemote(originRaw);
+    if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("Live vault origin mismatch: " + (gotRemote || "<unrecognized>"));
+  ' -- $liveVault $syncRaw $originUrl $expectedRemote
+  if ($LASTEXITCODE -ne 0) { throw 'Live vault origin or sync --status validation failed' }
 } finally {
   foreach ($v in $gitVars) {
     if ($null -eq $savedGit[$v]) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
@@ -218,28 +337,92 @@ try {
   }
 }
 
-# 3) Copy EDU_HOME, live vault, verified home path, and only Codex [mcp_servers.edu] (or absence marker)
+# 3) Copy EDU_HOME, live vault, verified absolute home path, and parsed Codex mcp_servers.edu subtree
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $backupRoot $stamp
 New-Item -ItemType Directory -Force -Path $backup | Out-Null
 Copy-Item -Recurse -Force $env:EDU_HOME (Join-Path $backup 'edu-home')
 Copy-Item -Recurse -Force $liveVault (Join-Path $backup 'vault')
 Set-Content -LiteralPath (Join-Path $backup 'edu-home.txt') -Value $env:EDU_HOME -Encoding utf8
-$kept = [System.Collections.Generic.List[string]]::new()
-if (Test-Path -LiteralPath $codexConfig -PathType Leaf) {
-  $inEdu = $false
-  foreach ($line in Get-Content -LiteralPath $codexConfig) {
-    if ($line -match '^\s*\[') {
-      $inEdu = ($line -match '^\s*\[{1,2}\s*mcp_servers\.edu(?:\.[^\]]+)?\s*\]{1,2}\s*(?:#.*)?$')
+& node -e '
+  const fs = require("node:fs"), path = require("node:path");
+  const [cfg, outDir] = process.argv.slice(1);
+  const keyParts = key => {
+    const parts = []; let rest = key.trim();
+    while (rest) {
+      const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest) || /^'\''([^'\'']*)'\''/.exec(rest) || /^([A-Za-z0-9_-]+)/.exec(rest);
+      if (!m) return null;
+      parts.push(m[0].startsWith("\"") ? m[1].replace(/\\(.)/g, "$1") : m[1]);
+      rest = rest.slice(m[0].length).trimStart();
+      if (!rest) break;
+      if (!rest.startsWith(".")) return null;
+      rest = rest.slice(1).trimStart();
     }
-    if ($inEdu) { $kept.Add($line) }
+    return parts.length ? parts : null;
+  };
+  const keyEnd = line => {
+    let q = "";
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
+      if (c === "\"" || c === "'\''") q = c; else if (c === "=") return i; else if (c === "#" || c === "[" || c === "{") return -1;
+    }
+    return -1;
+  };
+  const openDepth = value => {
+    let d = 0, q = "";
+    for (let i = 0; i < value.length; i++) {
+      const c = value[i];
+      if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
+      if (c === "#") break;
+      if (c === "\"" || c === "'\''") q = c; else if (c === "[" || c === "{") d++; else if (c === "]" || c === "}") d--;
+    }
+    return d;
+  };
+  const scanToml = text => {
+    const out = []; let table = [], ml = "", depth = 0;
+    for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
+      const t = raw.trim();
+      if (ml) { if (t.includes(ml)) ml = ""; out.push({ raw, table, cont: true }); continue; }
+      if (depth > 0) { depth = Math.max(0, depth + openDepth(t)); out.push({ raw, table, cont: true }); continue; }
+      const hm = !t || t.startsWith("#") ? null : /^\[(\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(t);
+      if (hm) { const p = keyParts(hm[2]); if (!p) throw new Error("Invalid TOML header"); table = p; out.push({ raw, table, header: p, cont: false }); continue; }
+      const eq = !t || t.startsWith("#") ? -1 : keyEnd(t);
+      if (eq > 0) {
+        const kp = keyParts(t.slice(0, eq)), val = t.slice(eq + 1).trim();
+        out.push({ raw, table, key: kp, cont: false });
+        for (const q of ["\"\"\"", "'\'''\'''\''"]) if (val.startsWith(q) && val.split(q).length === 2) ml = q;
+        if (!ml) depth = Math.max(0, openDepth(val));
+        continue;
+      }
+      out.push({ raw, table, cont: false });
+    }
+    if (ml || depth !== 0) throw new Error("Unclosed multiline string or bracket in TOML");
+    return out;
+  };
+  const isEduPath = p => Array.isArray(p) && p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
+  const kept = [];
+  if (fs.existsSync(cfg)) {
+    let inEduKey = false;
+    for (const item of scanToml(fs.readFileSync(cfg, "utf8"))) {
+      if (item.header) { inEduKey = false; if (isEduPath(item.header)) kept.push(item.raw); continue; }
+      if (item.cont) { if (inEduKey || isEduPath(item.table)) kept.push(item.raw); continue; }
+      if (item.key) {
+        inEduKey = isEduPath(item.table.concat(item.key));
+        if (inEduKey) {
+          if (!isEduPath(item.table) && item.table.length && !kept.includes("[" + item.table.join(".") + "]")) kept.push("[" + item.table.join(".") + "]");
+          kept.push(item.raw);
+        }
+        continue;
+      }
+      inEduKey = false;
+      if (isEduPath(item.table)) kept.push(item.raw);
+    }
   }
-}
-if ($kept.Count -gt 0) {
-  Set-Content -LiteralPath (Join-Path $backup 'codex-edu-stanza.toml') -Value ($kept -join "`n") -Encoding utf8
-} else {
-  New-Item -ItemType File -Force -Path (Join-Path $backup 'codex-edu-stanza.absent') | Out-Null
-}
+  if (kept.length) fs.writeFileSync(path.join(outDir, "codex-edu-stanza.toml"), kept.join("\n").trimEnd() + "\n", "utf8");
+  else fs.writeFileSync(path.join(outDir, "codex-edu-stanza.absent"), "", "utf8");
+' -- $codexConfig $backup
+if ($LASTEXITCODE -ne 0) { throw 'Failed to snapshot Codex mcp_servers.edu configuration' }
 $env:EDU_BACKUP = $backup
 Write-Host "Backup written to: $backup"
 ```
@@ -253,32 +436,41 @@ and Cheil paths.
 
 ## 2. Upgrade Edu
 
-Read the verified `EDU_HOME` saved in `$EDU_BACKUP/edu-home.txt` (aborting if missing) so automatic
-workspace migration, `edu setup`, and `edu doctor` always operate on the exact profile you backed up.
+Read the verified **absolute** `EDU_HOME` saved in `$EDU_BACKUP/edu-home.txt` (aborting if missing,
+empty, relative, or not an existing directory) so automatic workspace migration, `edu setup`, and
+`edu doctor` always operate on the exact profile you backed up.
 
 ### Standard update (recommended — verified against `SHA256SUMS`)
 
 ```bash
-edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
-[ -n "$edu_home" ] && [ -d "$edu_home" ] || { echo "Verified EDU_HOME not found: $edu_home" >&2; exit 1; }
-EDU_HOME="$edu_home" edu update --check \
-  && EDU_HOME="$edu_home" edu update v8.0.0 \
-  && edu --version \
-  && EDU_HOME="$edu_home" edu doctor
+(
+  set -euo pipefail
+  edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
+  case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
+  [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
+  EDU_HOME="$edu_home" edu update --check \
+    && EDU_HOME="$edu_home" edu update v8.0.0 \
+    && edu --version \
+    && EDU_HOME="$edu_home" edu doctor
+)
 ```
 
 Or download, verify `SHA256SUMS`, and install the release tarball directly in one chained command so
 a failed checksum stops before install:
 
 ```bash
-edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
-[ -n "$edu_home" ] && [ -d "$edu_home" ] || { echo "Verified EDU_HOME not found: $edu_home" >&2; exit 1; }
-curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/edu-agent.tgz \
-  && curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/SHA256SUMS \
-  && (sha256sum --check --ignore-missing SHA256SUMS || shasum -a 256 --check --ignore-missing SHA256SUMS) \
-  && npm install -g ./edu-agent.tgz \
-  && EDU_HOME="$edu_home" edu setup \
-  && EDU_HOME="$edu_home" edu doctor
+(
+  set -euo pipefail
+  edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
+  case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
+  [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
+  curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/edu-agent.tgz \
+    && curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/SHA256SUMS \
+    && (sha256sum --check --ignore-missing SHA256SUMS || shasum -a 256 --check --ignore-missing SHA256SUMS) \
+    && npm install -g ./edu-agent.tgz \
+    && EDU_HOME="$edu_home" edu setup \
+    && EDU_HOME="$edu_home" edu doctor
+)
 ```
 
 Restart all running coding CLIs and MCP hosts after upgrading so they load the new binary and
@@ -299,8 +491,16 @@ install. It runs `edu mcp` over local `stdio` with no OAuth or network setup req
 
 ### Optional: Antigravity (`agy`) vs Gemini CLI
 
-- **Antigravity (`agy`):** refresh the native plugin with `EDU_HOME="$(cat "$EDU_BACKUP/edu-home.txt")" edu setup`, or install directly:
+- **Antigravity (`agy`):** refresh the native plugin using the verified absolute `EDU_HOME` (aborting if `edu-home.txt` is missing, empty, or relative):
   ```bash
+  (
+    set -euo pipefail
+    edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
+    case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
+    [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
+    EDU_HOME="$edu_home" edu setup
+  )
+  # Or install the packaged plugin directly:
   agy plugin install "$(npm root -g)/edu-agent/plugins/agy"
   ```
 - **Gemini CLI:** copy and adapt the starter extension manifest at
@@ -315,9 +515,16 @@ Codex filters environment variables when spawning MCP servers, which previously 
 to be dropped in non-default setups. v8 adds `--home <path>` and `--profile <personal|cheil>`
 directly to `edu mcp`.
 
-1. Refresh the Codex integration with `EDU_HOME="$(cat "$EDU_BACKUP/edu-home.txt")" edu setup`, then
-   confirm Step 1 saved either `$EDU_BACKUP/codex-edu-stanza.toml` or
-   `$EDU_BACKUP/codex-edu-stanza.absent` before editing `${CODEX_HOME:-$HOME/.codex}/config.toml`.
+1. Refresh the Codex integration using the verified absolute `EDU_HOME` (never run `edu setup` with an empty or unverified `EDU_HOME`), then confirm Step 1 saved either `$EDU_BACKUP/codex-edu-stanza.toml` or `$EDU_BACKUP/codex-edu-stanza.absent` before editing `${CODEX_HOME:-$HOME/.codex}/config.toml`:
+   ```bash
+   (
+     set -euo pipefail
+     edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
+     case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
+     [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
+     EDU_HOME="$edu_home" edu setup
+   )
+   ```
 2. Pin your home and profile via `args`, while **preserving `env_vars` (including `EDU_CREW_JOB`)
    and `env = { EDU_AGENT = "codex" }`** so crew worker mode and Codex agent attribution keep working:
 
@@ -460,23 +667,26 @@ Stop the local server with `Ctrl+C`.
 ## 5. Rollback
 
 Because v8 does not alter the vault format, rolling back reinstalls v7.1.0 against the **verified
-`EDU_HOME` saved in `$EDU_BACKUP/edu-home.txt`**, restores or removes **only `[mcp_servers.edu]` and
-its nested tables** in Codex's `config.toml` (preserving every unrelated setting in the shared
-config, and aborting immediately if no verified snapshot or absence marker is present), and restarts
-Codex and all other MCP hosts:
+absolute `EDU_HOME` saved in `$EDU_BACKUP/edu-home.txt`**, parses Codex's `config.toml` with a
+TOML state machine to restore or remove **only the `mcp_servers.edu` subtree** (respecting
+multiline strings, arrays, inline tables, and quoted keys like `[mcp_servers."edu"]`), validates
+the resulting TOML before atomic replacement (aborting the downgrade if restoration fails or no
+verified marker exists), and restarts Codex and all other MCP hosts:
 
 ```bash
 (
   set -euo pipefail
   backup="${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}"
   edu_home="$(cat "$backup/edu-home.txt")"
-  [ -n "$edu_home" ] && [ -d "$edu_home" ] || { echo "Verified EDU_HOME missing: $edu_home" >&2; exit 1; }
+  case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
+  [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory missing: $edu_home" >&2; exit 1; }
   codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
 
-  # Restore or remove ONLY [mcp_servers.edu] and its nested tables; abort if backup marker is missing/ambiguous
+  # Parse TOML, replace or remove ONLY the mcp_servers.edu subtree, validate, and replace atomically
   CODEX_CONFIG="$codex_config" BACKUP_DIR="$backup" node -e '
     const fs = require("node:fs");
     const path = require("node:path");
+    const crypto = require("node:crypto");
     const cfg = process.env.CODEX_CONFIG;
     const backup = process.env.BACKUP_DIR;
     const stanzaFile = path.join(backup, "codex-edu-stanza.toml");
@@ -486,27 +696,109 @@ Codex and all other MCP hosts:
     if (hasStanza === hasAbsent) {
       throw new Error("Backup must contain exactly one of codex-edu-stanza.toml or codex-edu-stanza.absent");
     }
-    const isHeader = line => /^\s*\[/.test(line);
-    const isEduHeader = line => /^\s*\[{1,2}\s*mcp_servers\.edu(?:\.[^\]]+)?\s*\]{1,2}\s*(?:#.*)?$/.test(line);
+    const keyParts = key => {
+      const parts = [];
+      let rest = key.trim();
+      while (rest) {
+        const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest) || /^'\''([^'\'']*)'\''/.exec(rest) || /^([A-Za-z0-9_-]+)/.exec(rest);
+        if (!m) return null;
+        parts.push(m[0].startsWith("\"") ? m[1].replace(/\\(.)/g, "$1") : m[1]);
+        rest = rest.slice(m[0].length).trimStart();
+        if (!rest) break;
+        if (!rest.startsWith(".")) return null;
+        rest = rest.slice(1).trimStart();
+      }
+      return parts.length ? parts : null;
+    };
+    const keyEnd = line => {
+      let q = "";
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
+        if (c === "\"" || c === "'\''") q = c;
+        else if (c === "=") return i;
+        else if (c === "#" || c === "[" || c === "{") return -1;
+      }
+      return -1;
+    };
+    const openDepth = value => {
+      let d = 0, q = "";
+      for (let i = 0; i < value.length; i++) {
+        const c = value[i];
+        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
+        if (c === "#") break;
+        if (c === "\"" || c === "'\''") q = c;
+        else if (c === "[" || c === "{") d++;
+        else if (c === "]" || c === "}") d--;
+      }
+      return d;
+    };
+    const scanToml = text => {
+      const out = [];
+      let table = [], ml = "", depth = 0;
+      for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
+        const t = raw.trim();
+        if (ml) { if (t.includes(ml)) ml = ""; out.push({ raw, table, cont: true }); continue; }
+        if (depth > 0) { depth = Math.max(0, depth + openDepth(t)); out.push({ raw, table, cont: true }); continue; }
+        const hm = !t || t.startsWith("#") ? null : /^\[(\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(t);
+        if (hm) {
+          const p = keyParts(hm[2]);
+          if (!p) throw new Error("Invalid TOML table header: " + raw);
+          table = p;
+          out.push({ raw, table, header: p, cont: false });
+          continue;
+        }
+        const eq = !t || t.startsWith("#") ? -1 : keyEnd(t);
+        if (eq > 0) {
+          const kp = keyParts(t.slice(0, eq));
+          const val = t.slice(eq + 1).trim();
+          out.push({ raw, table, key: kp, cont: false });
+          for (const q of ["\"\"\"", "'\'''\'''\''"]) {
+            if (val.startsWith(q) && val.split(q).length === 2) ml = q;
+          }
+          if (!ml) depth = Math.max(0, openDepth(val));
+          continue;
+        }
+        out.push({ raw, table, cont: false });
+      }
+      if (ml || depth !== 0) throw new Error("Unclosed multiline string or bracket in TOML");
+      return out;
+    };
+    const isEduPath = p => Array.isArray(p) && p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
     const stripEdu = text => {
       const out = [];
-      let inEdu = false;
-      for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
-        if (isHeader(line)) inEdu = isEduHeader(line);
-        if (!inEdu) out.push(line);
+      let inEduKey = false;
+      for (const item of scanToml(text)) {
+        if (item.header) { inEduKey = false; if (!isEduPath(item.header)) out.push(item.raw); continue; }
+        if (item.cont) { if (!inEduKey && !isEduPath(item.table)) out.push(item.raw); continue; }
+        if (item.key) { inEduKey = isEduPath(item.table.concat(item.key)); if (!inEduKey) out.push(item.raw); continue; }
+        inEduKey = false;
+        if (!isEduPath(item.table)) out.push(item.raw);
       }
       return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
     };
+    const atomicReplace = (target, content) => {
+      scanToml(content);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const tmp = target + "." + crypto.randomBytes(8).toString("hex") + ".tmp";
+      try {
+        fs.writeFileSync(tmp, content, "utf8");
+        fs.renameSync(tmp, target);
+      } catch (err) {
+        try { fs.unlinkSync(tmp); } catch {}
+        throw err;
+      }
+    };
     const existing = fs.existsSync(cfg) ? fs.readFileSync(cfg, "utf8") : "";
-    const cleaned = stripEdu(existing);
+    const cleaned = existing ? stripEdu(existing) : "";
     if (hasStanza) {
       const stanza = fs.readFileSync(stanzaFile, "utf8").replace(/\r\n/g, "\n").trim();
       if (!stanza) throw new Error("Saved codex-edu-stanza.toml is empty");
-      fs.mkdirSync(path.dirname(cfg), { recursive: true });
-      const next = cleaned ? `${cleaned}\n\n${stanza}\n` : `${stanza}\n`;
-      fs.writeFileSync(cfg, next, "utf8");
+      scanToml(stanza);
+      const next = cleaned ? cleaned + "\n\n" + stanza + "\n" : stanza + "\n";
+      atomicReplace(cfg, next);
     } else if (fs.existsSync(cfg)) {
-      fs.writeFileSync(cfg, cleaned ? `${cleaned}\n` : "", "utf8");
+      atomicReplace(cfg, cleaned ? cleaned + "\n" : "");
     }
   '
 
