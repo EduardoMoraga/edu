@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { reclaimStaleLock, withHostLock } from './file-lock.js';
+import { reclaimSeams, reclaimStaleLock, withHostLock } from './file-lock.js';
 
 const lockModule = new URL('./file-lock.ts', import.meta.url).href;
 
@@ -127,4 +127,60 @@ describe('stale lock reclamation', () => {
     expect(await readFile(join(dir, 'token'), 'utf8')).toBe(foreign);
     expect(warnings.join('\n')).toMatch(/no longer held/);
   });
+
+  it('never clears a marker that replaced the abandoned one between the check and the cleanup', async () => {
+    const root = await temp();
+    const dir = join(root, 'raced.lock');
+    const marker = `${dir}.reclaim`;
+    await plantStale(dir);
+    await plantStale(marker);
+    // A live reclaimer clears the abandoned marker first and takes the path with its own marker.
+    reclaimSeams.afterAbandonedCheck = async () => {
+      await rm(marker, { recursive: true, force: true });
+      await mkdir(marker);
+      await writeFile(join(marker, 'owner'), String(process.pid));
+      await writeFile(join(marker, 'token'), 'replacement');
+    };
+    try {
+      const isStale = vi.fn(async () => true);
+      expect(await reclaimStaleLock(dir, isStale)).toBe(false);
+      expect(isStale).not.toHaveBeenCalled();
+    } finally { delete reclaimSeams.afterAbandonedCheck; }
+    expect(await readFile(join(marker, 'token'), 'utf8')).toBe('replacement');
+    expect((await stat(dir)).isDirectory()).toBe(true);
+    expect((await readdir(root)).sort()).toEqual(['raced.lock', 'raced.lock.reclaim']);
+  });
+
+  it('removes neither the stale lock nor the marker once another reclaimer has taken its marker', async () => {
+    const root = await temp();
+    const dir = join(root, 'taken.lock');
+    const marker = `${dir}.reclaim`;
+    await plantStale(dir);
+    const removed = await reclaimStaleLock(dir, async () => {
+      // While this reclaimer asks, its marker is cleared and replaced by another reclaimer's.
+      await rm(marker, { recursive: true, force: true });
+      await mkdir(marker);
+      await writeFile(join(marker, 'token'), 'other');
+      return true;
+    });
+    expect(removed).toBe(false);
+    expect((await stat(dir)).isDirectory()).toBe(true);
+    expect(await readFile(join(marker, 'token'), 'utf8')).toBe('other');
+  });
+
+  it('times out, with backoff, on a stale lock it can never reclaim', async () => {
+    const root = await temp();
+    const dir = hostLockDir(root, 'test', 'stuck');
+    await plantStale(dir);
+    // A live reclaimer holds the marker for good: every reclaim attempt returns without progress.
+    await mkdir(`${dir}.reclaim`);
+    await writeFile(join(`${dir}.reclaim`, 'owner'), String(process.pid));
+    const body = vi.fn(async () => undefined);
+    const started = Date.now();
+    await expect(withHostLock(root, 'test', 'stuck', body, 200)).rejects.toThrow('timed out waiting for the test session lock');
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(body).not.toHaveBeenCalled();
+    expect((await stat(dir)).isDirectory()).toBe(true);
+  });
 });
+

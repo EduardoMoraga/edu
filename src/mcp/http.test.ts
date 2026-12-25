@@ -436,6 +436,65 @@ describe('edu mcp --http read-only shutdown', () => {
   });
 });
 
+describe('edu mcp --http idle and shutdown edges', () => {
+  it('keeps a session alive while its event stream is open, and lets it idle out once closed', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, idleMs: 40 });
+    const opened = await raw(running.url, { method: 'POST', headers: mcpHeaders, body: initialize });
+    const session = String(opened.headers['mcp-session-id']);
+    const sessionHeaders = { ...mcpHeaders, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' };
+    await raw(running.url, { method: 'POST', headers: sessionHeaders, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+    const target = new URL(running.url);
+    const stream = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers: { ...sessionHeaders, accept: 'text/event-stream' } });
+    const connected = new Promise<number>(resolve => stream.on('response', res => { res.resume(); resolve(res.statusCode ?? 0); }));
+    stream.on('error', () => undefined);
+    stream.end();
+    expect(await connected).toBe(200);
+    await new Promise(done => setTimeout(done, 200));
+    expect(running.sessionCount()).toBe(1);
+    stream.destroy();
+    const deadline = Date.now() + 2_000;
+    while (running.sessionCount() > 0 && Date.now() < deadline) await new Promise(done => setTimeout(done, 20));
+    expect(running.sessionCount()).toBe(0);
+  });
+
+  it('holds read-only cache suppression past the drain timeout until the running call returns', async () => {
+    const { home: eduHome, env, cwd } = await home();
+    const location = { scope: 'global' as const, root: eduHome };
+    const brain = openBrain([location]);
+    await brain.init(location);
+    await brain.write({ tier: 'transitive', kind: 'lesson', title: 'Cache stays cold', body: 'body' });
+    await rm(join(eduHome, '.edu-local', 'notes-cache.json'), { force: true });
+    resetNoteCache();
+    let release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    let started!: () => void;
+    const begun = new Promise<void>(done => { started = done; });
+    const store = { artifact: async () => { started(); await gate; return { content: '', nextOffset: null }; } } as unknown as CrewStore;
+    const running = await startHttpServer(await options({ env, cwd, crewOptions: { store }, drainMs: 20 }));
+    const client = new Client({ name: 'drain', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(running.url)));
+    const call = client.callTool({ name: 'edu_crew_artifact', arguments: { jobId: 'job', kind: 'output' } }).catch(() => undefined);
+    await begun;
+    let closed = false;
+    const closing = running.close().then(() => { closed = true; });
+    // Past the drain timeout: sessions and connections are gone, the call itself is still running.
+    await new Promise(done => setTimeout(done, 150));
+    expect(closed).toBe(false);
+    expect(running.sessionCount()).toBe(0);
+    await scanLocation(location);
+    expect(await readdir(join(eduHome, '.edu-local')).catch(() => [])).not.toContain('notes-cache.json');
+    release();
+    await closing;
+    // The call's connection was dropped at the drain timeout: closing the client settles its pending request.
+    await client.close().catch(() => undefined);
+    await call;
+    resetNoteCache();
+    await scanLocation(location);
+    expect(await readdir(join(eduHome, '.edu-local'))).toContain('notes-cache.json');
+  });
+});
+
 describe('edu mcp --http CORS', () => {
   it('sends no CORS headers unless --cors-origin is set', async () => {
     const { env, cwd } = await home();

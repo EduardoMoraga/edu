@@ -51,6 +51,8 @@ export interface EduMcpOptions {
   policy?: ToolPolicy;
   /** Working rules sent in the `initialize` result (MCP server instructions). */
   instructions?: string;
+  /** Wraps every tool call, start to finish (the HTTP server counts calls still running at shutdown). */
+  trackCall?: <T>(run: () => Promise<T>) => Promise<T>;
 }
 
 /** The session this server tracks: provenance for writes and the only sessions it may close. */
@@ -199,7 +201,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
     server.registerTool(name, { description, inputSchema, annotations: TOOL_ANNOTATIONS[name] }, async (args) => {
       const requested = (args as Record<string, unknown>).maxTokens;
       const maxTokens = typeof requested === 'number' && Number.isSafeInteger(requested) && requested > 0 ? requested : undefined;
-      return respond(maxTokens, async () => {
+      const run = () => respond(maxTokens, async () => {
         // A delegated worker may inspect its workspace and retrieve evidence,
         // but cannot mutate Edu memory or recursively dispatch more Edu agents.
         if (workerProcess && TOOL_ANNOTATIONS[name]?.readOnlyHint !== true) {
@@ -210,6 +212,7 @@ export function createToolContext(server: McpServer, opts: EduMcpOptions, profil
         await guard?.(name, parsed.data as Record<string, unknown>);
         return operation(parsed.data);
       }, name === 'edu_capabilities', defaultTokens);
+      return opts.trackCall ? opts.trackCall(run) : run();
     });
   };
 

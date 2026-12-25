@@ -284,7 +284,9 @@ function answerCoverage(units: QueryUnit[], docs: Doc[], floor: number): { of: (
     return idf(dfs.length ? Math.min(...dfs) : 0);
   });
   const total = unitIdf.reduce((sum, value) => sum + value, 0);
-  const cue = units.map(unit => unit.words.every(word => CUE_WORDS.has(word)));
+  // A question made only of kind words ("Theory", "decisions") names its topic with them: they count as content.
+  const kindOnly = units.every(unit => unit.words.every(word => CUE_WORDS.has(word)));
+  const cue = units.map(unit => !kindOnly && unit.words.every(word => CUE_WORDS.has(word)));
   const content = cue.filter(isCue => !isCue).length;
   const small = docs.length < SMALL_BRAIN && content > 0;
   return {

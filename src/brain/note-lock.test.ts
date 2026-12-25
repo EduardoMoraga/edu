@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { withUsageLock } from './note-lock.js';
+import { lockTiming, withUsageLock } from './note-lock.js';
 
 const roots: string[] = [];
 async function fixture() {
@@ -45,4 +45,22 @@ describe('brain usage lock reclamation and release', () => {
     expect(await readFile(join(lock, 'token'), 'utf8')).toBe(foreign);
     expect(process.emitWarning).toHaveBeenCalledWith(expect.stringMatching(/no longer held/), 'EduWarning');
   });
+
+  it('times out, with backoff, on a stale lock whose reclaim marker is held for good', async () => {
+    const { root, lock } = await fixture();
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, 'owner'), String(spawnSync(process.execPath, ['-e', '']).pid));
+    const old = new Date(Date.now() - 120_000);
+    await utimes(lock, old, old);
+    await mkdir(`${lock}.reclaim`);
+    await writeFile(join(`${lock}.reclaim`, 'owner'), String(process.pid));
+    const wait = lockTiming.waitMs;
+    lockTiming.waitMs = 200;
+    const started = Date.now();
+    try {
+      await expect(withUsageLock(root, async () => undefined)).rejects.toThrow('timed out waiting for the brain usage lock');
+    } finally { lockTiming.waitMs = wait; }
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
 });
+

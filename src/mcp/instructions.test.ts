@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -76,5 +76,17 @@ describe('MCP instructions', () => {
     expect(read).not.toContain('SENTINEL-PAST-CAP');
     expect(await loadInstructions({ fallback: join(root, 'missing.md') })).toBeUndefined();
   });
-});
 
+  it('refuses a file swapped between the check and the open (the Windows race, where O_NOFOLLOW is missing)', async () => {
+    const root = await dir();
+    const secret = join(root, 'secret.txt');
+    await writeFile(secret, 'SENTINEL-SECRET\n');
+    const eduMd = join(root, 'EDU.md');
+    await writeFile(eduMd, '# Rules\n');
+    // Replace the checked file with another regular file: a swapped-in link target looks exactly like this.
+    // The replacement exists before the original goes, so it can never reuse the original's inode.
+    const swap = async () => { await writeFile(`${eduMd}.new`, 'SENTINEL-SWAPPED\n'); await rename(`${eduMd}.new`, eduMd); };
+    await expect(readInstructionsFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap })).rejects.toBeInstanceOf(InstructionsLinkError);
+    expect(await readInstructionsFile(eduMd)).toBe('SENTINEL-SWAPPED\n');
+  });
+});

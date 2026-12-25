@@ -53,7 +53,7 @@ export class InstructionsLinkError extends Error {
  * `EDU.md` linked to a key or password file must not become server instructions. The `lstat` refuses a link;
  * `O_NOFOLLOW` (POSIX) also refuses one swapped in before the open. Undefined when missing or not a regular file.
  */
-export async function readInstructionsFile(file: string, maxBytes = INSTRUCTIONS_BYTE_CAP): Promise<string | undefined> {
+export async function readInstructionsFile(file: string, maxBytes = INSTRUCTIONS_BYTE_CAP, seams: { afterCheck?: () => Promise<void> } = {}): Promise<string | undefined> {
   let info;
   try { info = await lstat(file); }
   catch (error) {
@@ -62,11 +62,15 @@ export async function readInstructionsFile(file: string, maxBytes = INSTRUCTIONS
   }
   if (info.isSymbolicLink()) throw new InstructionsLinkError(file);
   if (!info.isFile()) return undefined;
+  await seams.afterCheck?.();
   let handle;
   try {
-    // O_NOFOLLOW is undefined on Windows; there the lstat above is the check.
+    // O_NOFOLLOW is undefined on Windows; there the lstat above is the check, and the fstat below catches a file
+    // swapped (for a link to elsewhere) between the lstat and the open: the opened file must be the one checked.
     handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const size = Math.max(0, Math.min(maxBytes, info.size));
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) throw new InstructionsLinkError(file);
+    const size = Math.max(0, Math.min(maxBytes, opened.size));
     const buffer = Buffer.alloc(size);
     const { bytesRead } = size ? await handle.read(buffer, 0, size, 0) : { bytesRead: 0 };
     return buffer.subarray(0, bytesRead).toString('utf8');

@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { appendLog, journalName } from '../brain/catalog.js';
+import { parseMarkdownLenient } from '../brain/frontmatter.js';
+import { isVerifiedLesson } from '../brain/learning.js';
 import { logLockDir } from '../brain/note-lock.js';
 import { CHEIL_REMOTE } from '../profile/profile.js';
-import { REBASE_MARKER, conflictBranches, ensureRepoFiles, feedbackOf, isAppendOnly, isEduBase, isEmptySession, isGenerated, mergeAppendOnly, mergeCounters, remoteUrl, syncBrain, trackedConflictCopies, withoutCounters } from './sync.js';
+import { REBASE_MARKER, REBASE_NONCE, conflictBranches, ensureRepoFiles, feedbackOf, isAppendOnly, isEduBase, isEmptySession, isGenerated, mergeAppendOnly, mergeCounters, remoteUrl, syncBrain, trackedConflictCopies, withoutCounters } from './sync.js';
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 'Edu', GIT_AUTHOR_EMAIL: 'edu@example.com', GIT_COMMITTER_NAME: 'Edu', GIT_COMMITTER_EMAIL: 'edu@example.com', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
@@ -255,6 +257,70 @@ describe('edu sync', () => {
     expect(merged).toContain('verifiedWins: 3');
   });
 
+  it('counts a verified event both machines recorded once', async () => {
+    const feedback = (events: string[], wins: number) => note('first').replace('  lastUsed:', `  verifiedWins: ${wins}\n  events:\n${events.map(event => `    - ${event}\n`).join('')}  lastUsed:`);
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', feedback(['v:seed'], 1));
+    await sync(a, 'a');
+    await sync(b, 'b');
+    // The same verified run reached both machines (one shared event), plus one distinct event on a.
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', feedback(['v:seed', 'v:shared'], 2));
+    await sync(a, 'a');
+    // b also used the note more often: a counter-only conflict, so the counters are merged, not copied.
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', feedback(['v:seed', 'v:shared'], 2).replace('  uses: 1', '  uses: 4'));
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('ok');
+    expect(result.merged).toContain('01-CONOCIMIENTO/1-canonical/D-x.md');
+    const merged = git(b.vault, 'show', 'origin/main:01-CONOCIMIENTO/1-canonical/D-x.md');
+    expect(merged).toContain('verifiedWins: 2');
+  });
+
+  it('keeps a person\'s own 0-index view on a conflict', async () => {
+    const view = '01-CONOCIMIENTO/0-index/My view.base';
+    write(a, view, 'views:\n  - name: seed\n');
+    await sync(a, 'a');
+    await sync(b, 'b');
+    write(a, view, 'views:\n  - name: from-a\n');
+    await sync(a, 'a');
+    write(b, view, 'views:\n  - name: from-b\n');
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('conflict');
+    expect(result.resolved ?? []).not.toContain(view);
+    expect(result.conflictCopies).toHaveLength(1);
+    expect(read(b, result.conflictCopies![0]!.local)).toContain('from-b');
+    expect(read(b, view)).toContain('from-a');
+  });
+
+  it('keeps the exact bytes of a conflicting binary file', async () => {
+    const file = '01-CONOCIMIENTO/attachments/blob.bin';
+    const bytes = (first: number) => Buffer.from(Array.from({ length: 256 }, (_, i) => (i + first) % 256));
+    mkdirSync(join(a.vault, file, '..'), { recursive: true });
+    writeFileSync(join(a.vault, file), bytes(0));
+    await sync(a, 'a');
+    await sync(b, 'b');
+    writeFileSync(join(a.vault, file), bytes(1));
+    await sync(a, 'a');
+    const mine = Buffer.concat([bytes(0), bytes(128)]);
+    writeFileSync(join(b.vault, file), mine);
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('conflict');
+    expect(readFileSync(join(b.vault, result.conflictCopies![0]!.local)).equals(mine)).toBe(true);
+    expect(readFileSync(join(b.vault, file)).equals(bytes(1))).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not report success when the rebased branch lost upstream', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-a.md', note('from a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-b.md', note('from b'));
+    // A hook that undoes the rebase: Git still reports the rebase as a success.
+    const hook = join(b.vault, '.git', 'hooks', 'post-rewrite');
+    writeFileSync(hook, '#!/bin/sh\ngit reset -q --hard ORIG_HEAD\n');
+    chmodSync(hook, 0o755);
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('error');
+    expect(result.message).toMatch(/does not contain origin\/main/);
+    expect(git(b.vault, 'rev-parse', 'origin/main')).toBe(git(a.vault, 'rev-parse', 'HEAD'));
+  });
+
   it('leaves a rebase it did not start alone and reports busy', async () => {
     write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
     await sync(a, 'a');
@@ -274,14 +340,47 @@ describe('edu sync', () => {
     write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
     git(b.vault, 'commit', '-qam', 'edit before a crash');
     git(b.vault, 'fetch', '-q', 'origin');
-    const onto = git(b.vault, 'rev-parse', 'origin/main');
-    // A sync that crashed mid-rebase leaves its marker beside the stopped rebase.
-    writeFileSync(join(b.vault, '.git', REBASE_MARKER), JSON.stringify({ onto, pid: 1, host: 'b', at: '2026-12-25T00:00:00Z' }));
+    // What a sync that crashed after its rebase stopped leaves: the full marker, and its nonce in the rebase state.
+    const identity = { onto: git(b.vault, 'rev-parse', 'origin/main'), origHead: git(b.vault, 'rev-parse', 'HEAD'), headName: git(b.vault, 'symbolic-ref', 'HEAD') };
+    writeFileSync(join(b.vault, '.git', REBASE_MARKER), JSON.stringify({ nonce: 'n-1', ...identity, pid: 1, host: 'b', at: '2026-12-25T00:00:00Z' }));
     try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stopped */ }
+    writeFileSync(join(b.vault, '.git', 'rebase-merge', REBASE_NONCE), 'n-1\n');
     const result = await sync(b, 'b');
     expect(result.state).toBe('conflict');
     expect(existsSync(join(b.vault, '.git', REBASE_MARKER))).toBe(false);
     expect(read(b, result.conflictCopies![0]!.local)).toContain('edited on b');
+  });
+
+  it('does not abort a later manual rebase that a stale marker happens to match', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'first edit');
+    git(b.vault, 'fetch', '-q', 'origin');
+    const onto = git(b.vault, 'rev-parse', 'origin/main');
+    const headName = git(b.vault, 'symbolic-ref', 'HEAD');
+    // A stale marker from an older Edu rebase onto the same commit, from a different HEAD.
+    writeFileSync(join(b.vault, '.git', REBASE_MARKER), JSON.stringify({ nonce: 'old', onto, origHead: git(b.vault, 'rev-parse', 'HEAD'), headName }));
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited again by a person'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    try { git(b.vault, 'rebase', 'origin/main'); } catch { /* the person's rebase stops */ }
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('busy');
+    expect(existsSync(join(b.vault, '.git', 'rebase-merge'))).toBe(true);
+    expect(existsSync(join(b.vault, '.git', REBASE_MARKER))).toBe(false);
+  });
+
+  it('does not abort a rebase whose identity matches but which carries no Edu nonce', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    git(b.vault, 'fetch', '-q', 'origin');
+    const identity = { onto: git(b.vault, 'rev-parse', 'origin/main'), origHead: git(b.vault, 'rev-parse', 'HEAD'), headName: git(b.vault, 'symbolic-ref', 'HEAD') };
+    writeFileSync(join(b.vault, '.git', REBASE_MARKER), JSON.stringify({ nonce: 'stale', ...identity }));
+    try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stopped: a person's rebase, no nonce file */ }
+    expect((await sync(b, 'b')).state).toBe('busy');
+    expect(existsSync(join(b.vault, '.git', 'rebase-merge'))).toBe(true);
   });
 
   it('does not treat a marker for another onto commit as its own rebase', async () => {
@@ -516,6 +615,8 @@ describe('sync helpers', () => {
     expect(isAppendOnly('01-CONOCIMIENTO/0-index/journal/omarchy-codex.md')).toBe(true);
     expect(isAppendOnly('01-CONOCIMIENTO/0-index/journal/nested/x.md')).toBe(false);
     expect(isGenerated('x/0-index/Conocimiento.base')).toBe(true);
+    expect(isGenerated('x/0-index/My view.base')).toBe(false);
+    expect(isGenerated('Views/Conocimiento.base')).toBe(false);
     expect(isEduBase('x/0-index/Conocimiento.base')).toBe(true);
     expect(isEduBase('x/0-index/Hipótesis.base')).toBe(true);
     // A view a person made is real work, wherever it lives.
@@ -558,6 +659,25 @@ describe('sync helpers', () => {
     for (const event of ['v:e0', 'v:e1', 'v:e2', 'v:e3']) expect(merged).toContain(event);
     expect(feedbackOf(at(1, ['v:e0'], 5))).toBe(feedbackOf(at(1, ['v:e0'], 9)));
     expect(feedbackOf(at(1, ['v:e0'], 5))).not.toBe(feedbackOf(at(1, ['v:e0', 'a:e9'], 5)));
+  });
+  it('counts each distinct feedback event once when both sides recorded it', () => {
+    const at = (wins: number, events: string[]) => `---\nid: D-x\nusage:\n  uses: 1\n  wins: ${wins}\n  verifiedWins: ${wins}\n  events:\n${events.map(event => `    - ${event}\n`).join('')}---\n\nSame\n`;
+    // Two distinct events since a shared base: one on both sides, one only upstream. Never three.
+    const merged = mergeCounters(at(2, ['v:e0', 'v:e1']), at(1, ['v:e0']), at(0, []));
+    expect(merged).toContain('verifiedWins: 2');
+    expect(merged).toContain('wins: 2');
+    const usage = parseMarkdownLenient(merged).meta.usage as Parameters<typeof isVerifiedLesson>[0];
+    expect(isVerifiedLesson(usage)).toBe(false);
+    // The same event on both sides, two more apart: three distinct events do promote.
+    const three = mergeCounters(at(2, ['v:e0', 'v:e1']), at(2, ['v:e0', 'v:e2']), at(0, []));
+    expect(three).toContain('verifiedWins: 3');
+    expect(isVerifiedLesson(parseMarkdownLenient(three).meta.usage as Parameters<typeof isVerifiedLesson>[0])).toBe(true);
+    // An advisory event upgraded to verified on one side is the same outcome, not a second win.
+    const upgraded = mergeCounters(at(1, ['a:e5']), at(1, ['a:e5', 'v:e5']), at(0, []));
+    expect(upgraded).toContain('wins: 1');
+    // Without events the counters fall back to arithmetic.
+    const plain = (wins: number) => `---\nid: D-x\nusage:\n  uses: 1\n  verifiedWins: ${wins}\n---\n\nSame\n`;
+    expect(mergeCounters(plain(2), plain(2), plain(1))).toContain('verifiedWins: 3');
   });
   it('spots session notes with no content', () => {
     expect(isEmptySession('---\nid: s\n---\n\nPi session x ended (exit).\n')).toBe(true);
