@@ -79,8 +79,10 @@ export function stripHiddenInstructionChars(text: string): string {
  * The first `maxBytes` of a regular file, or undefined when the path is missing or not a regular file.
  * A symbolic link throws `InstructionsLinkError` (the same object as `GuidanceLinkError`).
  * `lstat` refuses a link. `O_NOFOLLOW` is POSIX and refuses one swapped in before the open; it is absent on
- * Windows (`?? 0`). The `fstat` then requires the opened file to be the same device and inode `lstat` saw,
- * so a swap between the check and the open is refused there too.
+ * Windows (`?? 0`). `O_NONBLOCK` (POSIX, also `?? 0` on Windows) makes a FIFO or device swapped in after the
+ * lstat open at once instead of blocking startup until a writer connects; the `fstat` then refuses it.
+ * Regular-file reads ignore that flag. The `fstat` also requires the opened file to be the same device and
+ * inode `lstat` saw, so a swap between the check and the open is refused there too.
  */
 export async function readGuidanceFile(file: string, maxBytes = GUIDANCE_BYTE_CAP, seams: { afterCheck?: () => Promise<void> } = {}): Promise<string | undefined> {
   let info;
@@ -94,7 +96,8 @@ export async function readGuidanceFile(file: string, maxBytes = GUIDANCE_BYTE_CA
   await seams.afterCheck?.();
   let fh: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    fh = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    // O_NONBLOCK: a FIFO swapped in after lstat must not block startup. fstat refuses it. Regular files ignore it.
+    fh = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const opened = await fh.stat();
     if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) throw new InstructionsLinkError(file);
     const size = Math.max(0, Math.min(maxBytes, opened.size));

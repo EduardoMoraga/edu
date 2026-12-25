@@ -2,12 +2,14 @@ import { link, lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFil
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { INDEX_DIR, TRANSITIVE_PREFIX, TIER_DIRS, type BrainLocation, type Note, type NoteMeta, type TransitiveKind } from '../core/contracts.js';
 import { serializeMarkdown } from './frontmatter.js';
 import { brainPath } from './location.js';
 import { assertInsideBrain } from './safe-path.js';
 import { readNoteSource } from './note-schema.js';
 import { loadNoteCache, saveNoteCache, type CachedFile } from './note-cache.js';
+import { holdsLock, readOwnerText, reclaimStaleLock, releaseLock } from '../platform/file-lock.js';
 
 /** Longest slug (file names and ids stay far below every platform's name limit). */
 export const MAX_SLUG = 80;
@@ -81,11 +83,18 @@ export function notePath(brain: string, meta: NoteMeta, now = new Date()): strin
  * Not part of the public API.
  */
 export const atomicFs = {
-  mkdir, writeFile, rename, rm, link, readFile, stat,
+  mkdir, writeFile, rename, rm, link,
   /** Flushes a written file to disk, so a rename after it never publishes a file whose bytes are still in flight. */
   fsync: async (path: string) => { const handle = await open(path, 'r+'); try { await handle.sync(); } finally { await handle.close(); } },
   sleep: (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
+  /** Creates `path` empty and exclusively (`wx`: fails with EEXIST when anything is there); returns its identity. */
+  createEmpty: async (path: string): Promise<PlaceholderId> => {
+    const handle = await open(path, 'wx');
+    try { const { dev, ino } = await handle.stat({ bigint: true }); return { dev: String(dev), ino: String(ino) }; }
+    finally { await handle.close(); }
+  },
 };
+interface PlaceholderId { dev: string; ino: string }
 
 /** Windows reports a target held open by another process (Obsidian, antivirus, an indexer) with these codes. */
 const LOCKED = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -151,9 +160,15 @@ export async function exclusiveWrite(path: string, content: string, options: { r
   }
 }
 
-/** A claim older than this whose writer is gone was left by a crash; it no longer reserves the path. */
-const CLAIM_STALE_MS = 30_000;
+/** A claim whose owner record was never completed (a crash right after `mkdir`) reserves nothing after this. */
+const CLAIM_GRACE_MS = 30_000;
 const CLAIM_WAIT_MS = [10, 20, 40, 80, 160, 320];
+/**
+ * Tokens of every claim this process has issued (one per publish, never forgotten: a reader may judge a claim on
+ * an owner record it read just before the claim was released). A claim naming this pid with a token not in it
+ * was left by an earlier process that had the same pid.
+ */
+const issuedClaims = new Set<string>();
 
 const pathTaken = (path: string) => Object.assign(new Error(`EEXIST: file already exists, exclusive write '${path}'`), { code: 'EEXIST' });
 
@@ -161,39 +176,104 @@ function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
-/** A claim left by a writer that died (its pid is gone, or it is older than CLAIM_STALE_MS). */
-async function abandonedClaim(claim: string): Promise<boolean> {
+interface ClaimOwner { pid: number; host: string; token: string; at: string }
+
+/**
+ * Whether a claim's writer is proven gone, so the claim reserves nothing. Only proof counts: a dead pid on this
+ * host, or this pid with a token this process never issued (a reused pid). A live pid never loses its claim,
+ * however old; another host's writer cannot be checked and keeps it; an owner file that cannot be read is
+ * indeterminate. A claim with no complete owner record (a crash right after `mkdir`) is reclaimed only after
+ * CLAIM_GRACE_MS. The placeholder a dead writer recorded is handed to `seen`, for the new owner to clear.
+ */
+async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderId }): Promise<boolean> {
+  let info: Stats;
+  let text: string;
+  try { info = await stat(dir); text = await readOwnerText(dir); } catch { return false; }
+  let owner: Partial<ClaimOwner> | undefined;
+  try { owner = JSON.parse(text) as Partial<ClaimOwner>; } catch { owner = undefined; }
+  if (!owner || !Number.isInteger(owner.pid) || owner.pid! <= 0 || typeof owner.host !== 'string' || typeof owner.token !== 'string') {
+    return Date.now() - info.mtimeMs >= CLAIM_GRACE_MS;
+  }
+  if (owner.host !== hostname()) return false;
+  if (owner.pid === process.pid ? issuedClaims.has(owner.token) : alive(owner.pid!)) return false;
   try {
-    const [pid, at] = (await atomicFs.readFile(claim, 'utf8')).trim().split(' ').map(Number);
-    if (Number.isFinite(at) && Date.now() - at! > CLAIM_STALE_MS) return true;
-    return Number.isInteger(pid) && pid! > 0 && pid !== process.pid && !alive(pid!);
-  } catch { return false; }
+    const recorded = JSON.parse(await readFile(join(dir, 'placeholder'), 'utf8')) as Partial<PlaceholderId>;
+    if (typeof recorded.dev === 'string' && typeof recorded.ino === 'string') seen.placeholder = { dev: recorded.dev, ino: recorded.ino };
+  } catch { /* no placeholder was created, or it was never recorded */ }
+  return true;
 }
 
 /**
- * Exclusive publish without hard links: `<path>.claim` is created with `wx`, so one writer at a time may publish
- * `path`; that writer checks the path is still free and renames its complete, flushed temp file over it. A crash
- * leaves at worst a `.tmp` or a `.claim` beside the note, never a partial note; an abandoned claim is cleared by the
- * next writer. An existing path, or a live writer still holding the claim after a short wait, is EEXIST.
+ * Takes `<path>.claim`, a directory (`mkdir` is atomic and exclusive on every file system, FAT included) holding
+ * its owner record and token. An abandoned claim is reclaimed through `reclaimStaleLock`: one reclaimer at a time,
+ * identity-checked, so a live claim that replaced it is never removed. A live claim after a short wait is EEXIST.
  */
-async function publishWithoutLinks(temp: string, path: string): Promise<void> {
-  await atomicFs.fsync(temp);
-  const claim = `${path}.claim`;
+async function takeClaim(path: string): Promise<{ dir: string; token: string; recovered?: PlaceholderId }> {
+  const dir = `${path}.claim`;
+  let recovered: PlaceholderId | undefined;
   for (let attempt = 0; ; attempt++) {
-    try { await atomicFs.writeFile(claim, `${process.pid} ${Date.now()}`, { encoding: 'utf8', flag: 'wx' }); break; }
+    try { await mkdir(dir); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (await abandonedClaim(claim)) { await atomicFs.rm(claim, { force: true }); continue; }
+      const seen: { placeholder?: PlaceholderId } = {};
+      if (await reclaimStaleLock(dir, candidate => claimAbandoned(candidate, seen))) { recovered = seen.placeholder ?? recovered; continue; }
       const delay = CLAIM_WAIT_MS[attempt];
       if (delay === undefined) throw pathTaken(path);
       await atomicFs.sleep(delay);
+      continue;
     }
+    // Registered before the owner record exists: a concurrent writer in this process that reads the record must
+    // see a claim this process issued, never "this pid with an unknown token" (a reused pid's leftover).
+    const token = randomUUID();
+    issuedClaims.add(token);
+    try {
+      const owner: ClaimOwner = { pid: process.pid, host: hostname(), token, at: new Date().toISOString() };
+      await writeFile(join(dir, 'owner'), JSON.stringify(owner));
+      await writeFile(join(dir, 'token'), token);
+    } catch (error) { await rm(dir, { recursive: true, force: true }); throw error; }
+    if (!await holdsLock(dir, token)) continue;
+    return { dir, token, ...(recovered ? { recovered } : {}) };
   }
+}
+
+/**
+ * Removes the empty placeholder a writer that died left at `path`: only while it is still an empty file with the
+ * recorded device and inode. Renamed aside and checked again first, so nothing else is ever deleted.
+ */
+async function clearPlaceholder(path: string, placeholder: PlaceholderId): Promise<void> {
+  const same = async (file: string) => {
+    const info = await stat(file, { bigint: true }).catch(() => undefined);
+    return !!info && info.isFile() && info.size === 0n && String(info.dev) === placeholder.dev && String(info.ino) === placeholder.ino;
+  };
+  if (!await same(path)) return;
+  const aside = `${path}.${randomUUID()}.tmp`;
+  try { await rename(path, aside); } catch { return; }
+  if (await same(aside)) { await rm(aside, { force: true }); return; }
+  await rename(aside, path).catch(() => { /* the path was taken again: the file stays beside it as a .tmp */ });
+}
+
+/**
+ * Exclusive publish without hard links. Under `<path>.claim` (one Edu writer per path, crash-recoverable), the
+ * final path itself is reserved with an exclusive create of an empty placeholder, so any other create, Edu's or
+ * not, either already won (EEXIST here) or loses to it. The complete, flushed temp file then replaces that
+ * placeholder by rename: readers never see partial content, and listings skip an empty note that is still
+ * claimed. A crash leaves at worst the claim and an empty placeholder, which the next writer of the path clears
+ * once the claim is proven abandoned. The claim is released only while it still carries this writer's token.
+ */
+async function publishWithoutLinks(temp: string, path: string): Promise<void> {
+  await atomicFs.fsync(temp);
+  const claim = await takeClaim(path);
+  let placeholder: PlaceholderId | undefined;
   try {
-    if (await atomicFs.stat(path).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; })) throw pathTaken(path);
+    if (claim.recovered) await clearPlaceholder(path, claim.recovered);
+    try { placeholder = await atomicFs.createEmpty(path); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw pathTaken(path); throw error; }
+    await writeFile(join(claim.dir, 'placeholder'), JSON.stringify(placeholder));
     await atomicFs.rename(temp, path);
+    placeholder = undefined;
   } finally {
-    await atomicFs.rm(claim, { force: true }).catch(() => { /* an abandoned claim is cleared by the next writer */ });
+    if (placeholder) await clearPlaceholder(path, placeholder).catch(() => { /* left for the next writer */ });
+    await releaseLock(claim.dir, claim.token, () => rm(claim.dir, { recursive: true, force: true })).catch(() => { /* reclaimed by the next writer */ });
   }
 }
 
@@ -277,6 +357,8 @@ export async function inspectNote(path: string, disk?: ReadonlyMap<string, Cache
     const linked = await lstat(path);
     if (linked.isSymbolicLink()) return undefined;
     const info = await stat(path);
+    // An empty note that is still claimed is a publish in flight (or one a crash interrupted): not a note yet.
+    if (info.size === 0 && await stat(`${path}.claim`).then(() => true, () => false)) return undefined;
     const cached = noteCache.get(key);
     if (sameFile(cached, info)) return handOut(cached!, path);
     const stored = disk?.get(key);
@@ -363,7 +445,7 @@ export async function overlayScan(locations: BrainLocation[]): Promise<{ notes: 
     lists.push(scan.notes);
     problems.push(...scan.problems);
   }
-  return { notes: overlay(lists), problems };
+  return { notes: overlay(lists, await recordedSupersessions(locations)), problems };
 }
 
 /** Overlay as it is on disk (highest priority first, the first list winning on a shared id), with nothing settled. */
@@ -373,37 +455,60 @@ export function rawOverlay(lists: readonly Note[][]): Note[] {
   return [...byId.values()];
 }
 
-/**
- * Supersessions a crash left half done: an active decision whose successor (a decision with `supersedes` naming
- * it) was written, but the revert of the old one never was. The earliest successor (created, then id) is the one.
- */
-export function unfinishedSupersessions(notes: readonly Note[]): { old: Note; successor: Note }[] {
-  const successors = new Map<string, Note>();
-  for (const note of notes) {
-    const old = note.meta.kind === 'decision' ? note.meta.supersedes : undefined;
-    if (!old || old === note.meta.id) continue;
-    const seen = successors.get(old);
-    if (!seen || note.meta.created < seen.meta.created || (note.meta.created === seen.meta.created && note.meta.id < seen.meta.id)) successors.set(old, note);
+/** Where a supersession records its intent before its first step: machine-local, in the successor's brain. */
+const SUPERSESSIONS_DIR = ['.edu-local', 'supersessions'];
+
+/** A supersession in flight: `successor` (a new decision) replaces `old`, which is reverted by the second step. */
+export interface SupersessionIntent { old: string; successor: string; at: string }
+
+/** Records a supersession before the successor is created; returns the intent file, removed once it is done. */
+export async function recordSupersession(location: BrainLocation, intent: SupersessionIntent): Promise<string> {
+  const brain = brainPath(location);
+  const path = join(brain, ...SUPERSESSIONS_DIR, `${createHash('sha256').update(intent.successor).digest('hex').slice(0, 16)}.json`);
+  await atomicWrite(path, `${JSON.stringify(intent)}\n`, { root: brain });
+  return path;
+}
+
+/** The supersession intents recorded in these locations, with their files. A folder that is a link is not read. */
+export async function supersessionIntents(locations: readonly BrainLocation[]): Promise<(SupersessionIntent & { file: string })[]> {
+  const found: (SupersessionIntent & { file: string })[] = [];
+  for (const location of locations) {
+    const dir = join(brainPath(location), ...SUPERSESSIONS_DIR);
+    const own = await lstat(dir).catch(() => undefined);
+    if (!own?.isDirectory()) continue;
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (!name.endsWith('.json')) continue;
+      const file = join(dir, name);
+      try {
+        const value = JSON.parse(await readFile(file, 'utf8')) as Partial<SupersessionIntent>;
+        if (typeof value.old === 'string' && typeof value.successor === 'string' && value.old !== value.successor) found.push({ old: value.old, successor: value.successor, at: String(value.at ?? ''), file });
+      } catch { /* torn or foreign: not an intent Edu recorded */ }
+    }
   }
-  return notes.flatMap(old => {
-    const successor = old.meta.kind === 'decision' && old.meta.status === 'active' ? successors.get(old.meta.id) : undefined;
-    return successor ? [{ old, successor }] : [];
-  });
+  return found;
 }
 
 /**
- * Overlay of per-location note lists (highest priority first): the first list wins on a shared id. Readers never
- * see two active decisions for one supersession: until `maintain` writes the revert, the old decision reads as
- * reverted by its successor (a copy; the file and the cached note are untouched).
+ * Overlay of per-location note lists (highest priority first): the first list wins on a shared id. Only a
+ * supersession Edu itself recorded (`recorded`: old id → successor id) is settled for readers, so they never see
+ * two active decisions after a crash between its two steps: while its successor exists and supersedes it, the
+ * old decision reads as reverted (a copy; the file and the cached note are untouched) until `maintain` writes
+ * it. Decisions merely linked by `supersedes` (imported history) are shown exactly as they are.
  */
-export function overlay(lists: readonly Note[][]): Note[] {
+export function overlay(lists: readonly Note[][], recorded: ReadonlyMap<string, string> = new Map()): Note[] {
   const notes = rawOverlay(lists);
-  const pending = new Map(unfinishedSupersessions(notes).map(({ old, successor }) => [old, successor]));
-  if (!pending.size) return notes;
+  if (!recorded.size) return notes;
+  const byId = new Map(notes.map(note => [note.meta.id, note]));
   return notes.map(note => {
-    const successor = pending.get(note);
-    return successor ? { ...note, meta: { ...note.meta, status: 'reverted' as const, superseded_by: successor.meta.id } } : note;
+    const successor = byId.get(recorded.get(note.meta.id) ?? '');
+    if (!successor || note.meta.kind !== 'decision' || note.meta.status !== 'active' || successor.meta.kind !== 'decision' || successor.meta.supersedes !== note.meta.id) return note;
+    return { ...note, meta: { ...note.meta, status: 'reverted' as const, superseded_by: successor.meta.id } };
   });
+}
+
+/** Old id → successor id for every recorded supersession in these locations. */
+export async function recordedSupersessions(locations: readonly BrainLocation[]): Promise<Map<string, string>> {
+  return new Map((await supersessionIntents(locations)).map(intent => [intent.old, intent.successor]));
 }
 
 export async function overlayNotes(locations: BrainLocation[]): Promise<Note[]> {

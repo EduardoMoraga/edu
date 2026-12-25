@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -91,3 +92,21 @@ describe('MCP instructions', () => {
     expect(await readGuidanceFile(eduMd)).toBe('SENTINEL-SWAPPED\n');
   });
 });
+describe('MCP instructions opened after a swap to a FIFO', () => {
+  it.skipIf(process.platform === 'win32')('refuses at once instead of blocking until a writer connects', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edu-instructions-fifo-'));
+    roots.push(root);
+    const eduMd = join(root, 'EDU.md');
+    await writeFile(eduMd, '# Rules\n');
+    // The checked regular file is replaced by a named pipe nobody writes to.
+    const swap = async () => { await rm(eduMd); execFileSync('mkfifo', [eduMd]); };
+    const outcome = await Promise.race([
+      readGuidanceFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap }).then(() => 'read', error => error instanceof InstructionsLinkError ? 'refused' : String(error)),
+      new Promise(resolve => setTimeout(() => resolve('blocked'), 3000)),
+    ]);
+    // A blocked reader would hold a thread forever: connect a writer to release it before failing.
+    if (outcome === 'blocked') await (await open(eduMd, 'w')).close();
+    expect(outcome).toBe('refused');
+  });
+});
+

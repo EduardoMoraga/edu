@@ -3,8 +3,9 @@
  * remote host knows how to use the brain before its first tool call. They come from `--instructions <file>` or the
  * workspace's `.edu/EDU.md`, bounded to a token budget and cut at a line boundary.
  *
- * The bytes come from `readGuidanceFile`: one symlink-safe reader (lstat, POSIX `O_NOFOLLOW`, fstat device/inode,
- * regular file, 64 KiB). This module only bounds that text and surfaces a symlink as `InstructionsLinkError`.
+ * The bytes come from `readGuidanceFile`: one symlink-safe reader (lstat, POSIX `O_NOFOLLOW` and `O_NONBLOCK`,
+ * fstat device/inode, regular file, 64 KiB). This module only bounds that text and surfaces a symlink as
+ * `InstructionsLinkError`.
  */
 import { estimateTokens, truncateToTokens } from '../context/tokens.js';
 import { GUIDANCE_BYTE_CAP, isGuidanceLinkError, readGuidanceFile, stripHiddenInstructionChars } from '../context/guidance.js';

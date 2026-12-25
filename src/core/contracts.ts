@@ -76,6 +76,11 @@ export interface UsageStats {
   lastVerified?: string;
   /** Recent feedback event keys (`a:<eventId>` advisory, `v:<eventId>` verified), kept in full; makes feedback idempotent per event. */
   events?: string[];
+  /**
+   * The outcome of each recorded event, by event id: which counter it raised. A sync merging two machines' feedback
+   * uses it to count an event both recorded once, from the right counter.
+   */
+  outcomes?: Record<string, 'win' | 'loss'>;
 }
 
 /**

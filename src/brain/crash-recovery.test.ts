@@ -1,33 +1,39 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm as removeTree, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, posix, win32 } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainLocation } from '../core/contracts.js';
 import { openBrain } from './brain.js';
 import { readLedger, resetLedgerCache } from './ledger.js';
 import { brainPath } from './location.js';
 import { withUsageLock } from './note-lock.js';
+import { fromIntentPath, toIntentPath } from './move-intent.js';
 import { atomicFs, resetNoteCache } from './store.js';
 
 // A crash is the process dying between two steps: the step after the failure point never runs. `rm` is the
 // cleanup or final step in both compound changes, so failing it (and the step before it) leaves that state.
-const crash = vi.hoisted(() => ({ rm: undefined as undefined | ((path: string) => boolean) }));
+const crash = vi.hoisted(() => ({ rm: undefined as undefined | ((path: string) => boolean), read: undefined as undefined | ((path: string) => boolean) }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const rm: typeof actual.rm = async (path, options) => {
     if (crash.rm?.(String(path))) throw Object.assign(new Error('process killed'), { code: 'EINTR' });
     return actual.rm(path, options);
   };
-  return { ...actual, rm, default: { ...actual, rm } };
+  // A read that fails (EIO on a flaky disk or share) is not the same as a missing file.
+  const readFile = (async (path: Parameters<typeof actual.readFile>[0], options?: Parameters<typeof actual.readFile>[1]) => {
+    if (typeof path === 'string' && crash.read?.(path)) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+    return actual.readFile(path, options);
+  }) as typeof actual.readFile;
+  return { ...actual, rm, readFile, default: { ...actual, rm, readFile } };
 });
 
 const dirs: string[] = [];
 afterEach(async () => {
-  crash.rm = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache();
+  crash.rm = undefined; crash.read = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache();
   await Promise.all(dirs.splice(0).map(path => removeTree(path, { recursive: true, force: true })));
 });
 const exists = (path: string) => readFile(path).then(() => true, () => false);
-const restart = () => { crash.rm = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache(); };
+const restart = () => { crash.rm = undefined; crash.read = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache(); };
 
 async function setup() {
   const base = await mkdtemp(join(tmpdir(), 'edu-crash-')); dirs.push(base);
@@ -77,6 +83,21 @@ describe('a supersession interrupted between creating the new decision and rever
   });
 });
 
+describe('decisions an import links by supersedes (historical)', () => {
+  it('are shown and kept exactly as imported: only a supersession Edu recorded is completed', async () => {
+    const { brain } = await setup();
+    const old = await brain().write({ tier: 'transitive', kind: 'decision', title: 'Use Redis', body: 'Cache in Redis.', historical: true });
+    const next = await brain().write({ tier: 'transitive', kind: 'decision', title: 'Use Valkey', body: 'Cache in Valkey.', supersedes: old.meta.id, historical: true });
+    expect(next.meta.supersedes).toBe(old.meta.id);
+    expect((await brain().read(old.meta.id))?.meta.status).toBe('active');
+    const report = await brain().maintain();
+    expect(report.changed).not.toContain(old.meta.id);
+    resetNoteCache();
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: active/);
+    expect((await brain().read(old.meta.id))?.meta.status).toBe('active');
+  });
+});
+
 describe('a move interrupted after the copy, before the source was removed', () => {
   async function interrupted() {
     const env = await setup();
@@ -85,7 +106,7 @@ describe('a move interrupted after the copy, before the source was removed', () 
     crash.rm = path => path === note.path;
     await expect(env.brain().move(note.meta.id, env.global.root)).rejects.toThrow('process killed');
     restart();
-    const copy = join(brainPath(env.global), '3-transitive', note.path.split('/').at(-1)!);
+    const copy = join(brainPath(env.global), '3-transitive', basename(note.path));
     return { ...env, note, copy };
   }
 
@@ -120,6 +141,53 @@ describe('a move interrupted after the copy, before the source was removed', () 
     expect(await exists(copy)).toBe(false);
     expect(await readFile(note.path, 'utf8')).toContain('Pin Node 24 in CI.');
     expect(await intents(project)).toEqual([]);
+  });
+
+  it('keeps an independent edit of the copy and removes only the untouched source', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    // The global copy is edited on its own (another brain view, or a sync) before recovery runs.
+    await writeFile(copy, (await readFile(copy, 'utf8')).replace('Pin Node 22 in CI.', 'Pin Node 22 in CI and on the desktop.'));
+    resetNoteCache();
+    await brain().maintain();
+    expect(await readFile(copy, 'utf8')).toContain('and on the desktop');
+    expect(await exists(note.path)).toBe(false);
+    expect(await intents(project)).toEqual([]);
+    expect((await brain().read(note.meta.id))?.body).toContain('and on the desktop');
+  });
+
+  it('keeps both copies and the intent when both sides were edited, and says so', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    await writeFile(copy, (await readFile(copy, 'utf8')).replace('Pin Node 22 in CI.', 'Global edit.'));
+    await writeFile(note.path, (await readFile(note.path, 'utf8')).replace('Pin Node 22 in CI.', 'Project edit.'));
+    resetNoteCache();
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain();
+    expect(await readFile(copy, 'utf8')).toContain('Global edit.');
+    expect(await readFile(note.path, 'utf8')).toContain('Project edit.');
+    expect(await intents(project)).toHaveLength(1);
+    expect(warn.mock.calls.some(([message]) => /both .* changed since the copy/.test(String(message)))).toBe(true);
+  });
+
+  it('keeps the intent and both files when a copy cannot be read, and settles once it can', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    crash.read = path => path === copy;
+    vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain().catch(() => undefined);
+    crash.read = undefined;
+    expect(await exists(note.path)).toBe(true);
+    expect(await exists(copy)).toBe(true);
+    expect(await intents(project)).toHaveLength(1);
+    resetNoteCache();
+    await brain().maintain();
+    expect(await exists(note.path)).toBe(false);
+    expect(await intents(project)).toEqual([]);
+  });
+
+  it('records brain-relative paths, so another spelling of the same folder still settles it', async () => {
+    const { project, note } = await interrupted();
+    const [name] = await intents(project);
+    const stored = JSON.parse(await readFile(join(brainPath(project), '.edu-local', 'moves', name!), 'utf8')) as Record<string, string>;
+    expect(stored).toMatchObject({ id: note.meta.id, from: `3-transitive/${basename(note.path)}`, to: `3-transitive/${basename(note.path)}`, target: 'global' });
   });
 
   it('never removes a file an intent names outside the brain', async () => {
@@ -158,5 +226,38 @@ describe('rebuildIndex and edu sync', () => {
     expect(await readFile(index, 'utf8')).toContain('Synced lesson');
     // No nested-lock deadlock: maintain rebuilds the index itself.
     await expect(brain.maintain()).resolves.toMatchObject({ indexRebuilt: true });
+  });
+});
+
+describe('move intent paths under Windows path rules (path.win32, on any OS)', () => {
+  const brain = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\edu-crash-x\\home\\.edu\\brain';
+  const file = `${brain}\\3-transitive\\L-pin-the-node-runtime.md`;
+
+  it('stores a path relative to its brain folder, /-separated, and resolves it back under the same folder', () => {
+    expect(toIntentPath(brain, file, win32)).toBe('3-transitive/L-pin-the-node-runtime.md');
+    expect(fromIntentPath(brain, '3-transitive/L-pin-the-node-runtime.md', win32)).toBe(file);
+    // Drive letters and case differ between spellings of one folder on Windows; relative paths do not care.
+    expect(toIntentPath(brain.toLowerCase(), file, win32)).toBe('3-transitive/L-pin-the-node-runtime.md');
+    expect(fromIntentPath(brain.replace('C:', 'c:'), '3-transitive/L-pin-the-node-runtime.md', win32)?.toLowerCase()).toBe(file.toLowerCase());
+  });
+
+  it('never stores or resolves a path that leaves the brain, whatever its Windows spelling', () => {
+    // The CI failure: an absolute path joined onto the brain folder.
+    expect(win32.join(brain, '3-transitive', file)).toBe(`${brain}\\3-transitive\\${file}`);
+    expect(fromIntentPath(brain, file, win32)).toBeUndefined();
+    expect(toIntentPath(brain, 'D:\\other\\L-x.md', win32)).toBeUndefined();
+    expect(toIntentPath(brain, brain, win32)).toBeUndefined();
+    expect(toIntentPath(brain, `${brain}\\..\\EDU.md`, win32)).toBeUndefined();
+    for (const forged of ['C:\\Windows\\win.ini', 'C:Windows\\win.ini', 'c:/Windows/win.ini', '\\\\server\\share\\x.md', '/etc/passwd',
+      '3-transitive\\..\\..\\EDU.md', '3-transitive/../../EDU.md', '../brain/x.md', '3-transitive//x.md', './x.md', '', 'x\0.md']) {
+      expect(fromIntentPath(brain, forged, win32), forged).toBeUndefined();
+    }
+    expect(fromIntentPath(brain, 42, win32)).toBeUndefined();
+  });
+
+  it('agrees with POSIX rules where a backslash is an ordinary character', () => {
+    expect(toIntentPath('/b/brain', '/b/brain/3-transitive/L-x.md', posix)).toBe('3-transitive/L-x.md');
+    expect(fromIntentPath('/b/brain', '3-transitive\\..\\x.md', posix)).toBeUndefined();
+    expect(fromIntentPath('/b/brain', '3-transitive/L-x.md', posix)).toBe('/b/brain/3-transitive/L-x.md');
   });
 });
