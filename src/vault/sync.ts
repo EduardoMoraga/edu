@@ -727,20 +727,33 @@ async function stages(vault: string, env: NodeJS.ProcessEnv, file: string): Prom
   return found;
 }
 
-/** Resolves each rebase stop while preserving both sides of real conflicts. Must run under the brain lock. */
+/** Thrown inside `settle` when the rebase in progress is no longer Edu's: nothing more is written. */
+class ForeignRebase extends Error {}
+
 /**
- * Resolves Edu's stopped rebase step by step. Before each step the rebase must still be `owned`: one a person
- * swapped in (aborting Edu's and starting their own) is `foreign` and left exactly as it is.
+ * Resolves Edu's stopped rebase step by step, preserving both sides of real conflicts. Must run under the brain
+ * lock. The rebase must still be `owned` right before every working-tree write, every index change (`git add`,
+ * `checkout`, `rm`) and every `--continue` or `--skip`, after any read that awaited: one a person swapped in
+ * (aborting Edu's and starting their own) is `foreign` and left exactly as it is.
  */
 async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: string, base: Base, hooks: SyncHooks, owned: () => Promise<boolean>): Promise<'done' | 'error' | 'foreign'> {
+  try { return await settleOwned(vault, env, host, sha, base, hooks, owned); }
+  catch (error) { if (error instanceof ForeignRebase) return 'foreign'; throw error; }
+}
+
+async function settleOwned(vault: string, env: NodeJS.ProcessEnv, host: string, sha: string, base: Base, hooks: SyncHooks, owned: () => Promise<boolean>): Promise<'done' | 'error'> {
   const g = (...args: string[]) => git(vault, args, env);
+  /** Stops settling unless the rebase is still Edu's. Asked immediately before each change. */
+  const stillOwned = async () => { if (!await owned()) throw new ForeignRebase(); };
+  const write = async (target: string, text: string) => { await stillOwned(); await writeFile(target, text); };
   // A staging step that fails would leave a half-resolved rebase: stop, and the caller aborts it.
   const must = async (...args: string[]) => {
+    await stillOwned();
     const result = await g(...args);
     if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${result.err.trim()}`);
   };
   for (let step = 0; step < 500 && await rebasing(vault); step++) {
-    if (!await owned()) return 'foreign';
+    await stillOwned();
     const listed = await g('-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=U');
     if (listed.code !== 0) return 'error';
     const conflicted = lines(listed.out);
@@ -759,7 +772,7 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
         // Belt and braces: an entry that reached the working tree some other way (in neither side) is kept too.
         const extra = newEntries(await readFile(target, 'utf8').catch(() => ''), up, mine);
         if (extra) text = mergeAppendOnly(text, extra);
-        await writeFile(target, text);
+        await write(target, text);
         await must('add', '--', file);
         if (!base.merged.includes(file)) base.merged.push(file);
         continue;
@@ -772,7 +785,7 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
         const target = join(vault, file);
         await assertSafeTarget(vault, target);
         // Feedback increments since the common version come from both sides.
-        await writeFile(target, mergeCounters(upText, localText, common?.toString('utf8')));
+        await write(target, mergeCounters(upText, localText, common?.toString('utf8')));
         await must('add', '--', file);
         if (!base.merged.includes(file)) base.merged.push(file);
         continue;
@@ -789,7 +802,8 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
           (path, suffix) => `${ext ? path.slice(0, -ext.length) : path}.conflict-${suffix}${ext}`,
           suffix => parsed
             ? Buffer.from(serializeMarkdown({ ...parsed.meta, id: `${originalId}-conflict-${suffix}`, conflict_of: originalId }, parsed.body))
-            : local);
+            : local,
+          stillOwned);
         await must('add', '--', copy);
         base.conflictCopies.push({ path: file, local: copy });
       }
@@ -802,10 +816,10 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
       }
       if (isGenerated(file) && !base.resolved.includes(file)) base.resolved.push(file);
     }
-    if (!await owned()) return 'foreign';
+    await stillOwned();
     const next = await g('-c', 'core.editor=true', 'rebase', '--continue');
     if (next.code !== 0 && !await rebasing(vault)) return 'error';
-    if (next.code !== 0 && /nothing to commit|no changes/i.test(next.out + next.err)) await g('rebase', '--skip');
+    if (next.code !== 0 && /nothing to commit|no changes/i.test(next.out + next.err)) { await stillOwned(); await g('rebase', '--skip'); }
   }
   return await rebasing(vault) ? 'error' : 'done';
 }

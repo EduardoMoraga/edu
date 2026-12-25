@@ -96,13 +96,12 @@ export const atomicFs = {
 };
 interface PlaceholderId { dev: string; ino: string }
 /**
- * What a claim records about the empty placeholder at its path: its identity once it exists, or, written durably
- * before the exclusive create, the moment it is about to be created (`pendingAt`, epoch ms). A crash between the
- * create and the identity record leaves the pending record, so the placeholder is still recoverable.
+ * What a claim records about the empty placeholder at its path: written durably before the exclusive create as
+ * `{ pendingAt }` (epoch ms: it is about to be created), then replaced by its identity once it exists. Only the
+ * identity is proof: a pending record whose writer died leaves an empty file at the path that may be anyone's,
+ * so it is never removed (the next write reports EEXIST and a warning names the file).
  */
 type PlaceholderRecord = PlaceholderId | { pendingAt: number };
-/** How far a pending placeholder's mtime may sit from its record: FAT stores mtime in 2 s steps. */
-const PENDING_PLACEHOLDER_WINDOW_MS = 5_000;
 
 /** Windows reports a target held open by another process (Obsidian, antivirus, an indexer) with these codes. */
 const LOCKED = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -202,7 +201,7 @@ interface ClaimOwner { pid: number; host: string; token: string; at: string }
  * indeterminate. A claim with no complete owner record (a crash right after `mkdir`) is reclaimed only after
  * CLAIM_GRACE_MS. The placeholder a dead writer recorded is handed to `seen`, for the new owner to clear.
  */
-async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderRecord }): Promise<boolean> {
+async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderId; pending?: boolean }): Promise<boolean> {
   let info: Stats;
   let text: string;
   try { info = await stat(dir); text = await readOwnerText(dir); } catch { return false; }
@@ -213,11 +212,16 @@ async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderReco
   }
   if (owner.host !== hostname()) return false;
   if (owner.pid === process.pid ? !samePidGone(owner as ClaimOwner) : alive(owner.pid!)) return false;
-  try {
-    const recorded = JSON.parse(await readFile(join(dir, 'placeholder'), 'utf8')) as Partial<PlaceholderId & { pendingAt: unknown }>;
-    if (typeof recorded.dev === 'string' && typeof recorded.ino === 'string') seen.placeholder = { dev: recorded.dev, ino: recorded.ino };
-    else if (typeof recorded.pendingAt === 'number' && Number.isFinite(recorded.pendingAt)) seen.placeholder = { pendingAt: recorded.pendingAt };
-  } catch { /* no placeholder was ever about to be created */ }
+  // The placeholder record is what lets the next writer clear the dead writer's empty file: a record that cannot
+  // be read or understood keeps the claim (and the identity in it) for a later attempt. Only ENOENT means none.
+  let record: string;
+  try { record = await readFile(join(dir, 'placeholder'), 'utf8'); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+  let recorded: Partial<PlaceholderId & { pendingAt: unknown }>;
+  try { recorded = JSON.parse(record) as typeof recorded; } catch { return false; }
+  if (typeof recorded.dev === 'string' && typeof recorded.ino === 'string') seen.placeholder = { dev: recorded.dev, ino: recorded.ino };
+  else if (typeof recorded.pendingAt === 'number' && Number.isFinite(recorded.pendingAt)) seen.pending = true;
+  else return false;
   return true;
 }
 
@@ -238,15 +242,16 @@ function samePidGone(owner: ClaimOwner): boolean {
  * its owner record and token. An abandoned claim is reclaimed through `reclaimStaleLock`: one reclaimer at a time,
  * identity-checked, so a live claim that replaced it is never removed. A live claim after a short wait is EEXIST.
  */
-async function takeClaim(path: string): Promise<{ dir: string; token: string; recovered?: PlaceholderRecord }> {
+async function takeClaim(path: string): Promise<{ dir: string; token: string; recovered?: PlaceholderId; pending?: boolean }> {
   const dir = `${path}.claim`;
-  let recovered: PlaceholderRecord | undefined;
+  let recovered: PlaceholderId | undefined;
+  let pending = false;
   for (let attempt = 0; ; attempt++) {
     try { await mkdir(dir); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const seen: { placeholder?: PlaceholderRecord } = {};
-      if (await reclaimStaleLock(dir, candidate => claimAbandoned(candidate, seen))) { recovered = seen.placeholder ?? recovered; continue; }
+      const seen: { placeholder?: PlaceholderId; pending?: boolean } = {};
+      if (await reclaimStaleLock(dir, candidate => claimAbandoned(candidate, seen))) { recovered = seen.placeholder ?? recovered; pending ||= !!seen.pending; continue; }
       const delay = CLAIM_WAIT_MS[attempt];
       if (delay === undefined) throw pathTaken(path);
       await atomicFs.sleep(delay);
@@ -262,22 +267,19 @@ async function takeClaim(path: string): Promise<{ dir: string; token: string; re
       await writeFile(join(dir, 'token'), token);
     } catch (error) { claimTokens.set(token, 'released'); await rm(dir, { recursive: true, force: true }); throw error; }
     if (!await holdsLock(dir, token)) { claimTokens.set(token, 'released'); continue; }
-    return { dir, token, ...(recovered ? { recovered } : {}) };
+    return { dir, token, ...(recovered ? { recovered } : {}), ...(pending ? { pending } : {}) };
   }
 }
 
 /**
  * Removes the empty placeholder a writer that died left at `path`: only while it is still an empty regular file
- * with the recorded device and inode, or, when the writer died before recording them, one whose mtime is within
- * PENDING_PLACEHOLDER_WINDOW_MS of the moment it recorded it was about to create it. Renamed aside and checked
- * again first, so nothing else is ever deleted.
+ * with the recorded device and inode (no other proof counts). Renamed aside and checked again first, so nothing
+ * else is ever deleted.
  */
-async function clearPlaceholder(path: string, placeholder: PlaceholderRecord): Promise<void> {
+async function clearPlaceholder(path: string, placeholder: PlaceholderId): Promise<void> {
   const same = async (file: string) => {
     const info = await stat(file, { bigint: true }).catch(() => undefined);
-    if (!info || !info.isFile() || info.size !== 0n) return false;
-    if ('pendingAt' in placeholder) return Math.abs(Number(info.mtimeMs) - placeholder.pendingAt) <= PENDING_PLACEHOLDER_WINDOW_MS;
-    return String(info.dev) === placeholder.dev && String(info.ino) === placeholder.ino;
+    return !!info && info.isFile() && info.size === 0n && String(info.dev) === placeholder.dev && String(info.ino) === placeholder.ino;
   };
   if (!await same(path)) return;
   const aside = `${path}.${randomUUID()}.tmp`;
@@ -304,7 +306,13 @@ async function publishWithoutLinks(temp: string, path: string): Promise<void> {
     // A record that cannot be written throws here, before anything is created at `path`.
     await recordPlaceholder(claim.dir, { pendingAt: Date.now() });
     try { placeholder = await atomicFs.createEmpty(path); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw pathTaken(path); throw error; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // A writer died between recording it was about to create the placeholder and recording its identity: the
+      // empty file here may be its placeholder or anyone's, so it stays and the write is refused.
+      if (claim.pending) process.emitWarning(`${path} may be an empty placeholder a crashed Edu write left; it was not removed (delete it if it is empty and unused)`, 'EduWarning');
+      throw pathTaken(path);
+    }
     await recordPlaceholder(claim.dir, placeholder);
     await atomicFs.rename(temp, path);
     placeholder = undefined;
