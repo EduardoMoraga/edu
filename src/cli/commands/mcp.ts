@@ -12,9 +12,16 @@ import { action } from '../kit.js';
 import { assertExpectedProfile, collectProfile, resolveMcpLaunch, type McpFlags } from '../../mcp/launch.js';
 import { loadSessionProfile, pathBelongsToOtherProfile, type Profile } from '../../profile/profile.js';
 
-/** The HTTP server's path guard: a physical path that belongs to another profile (e.g. `C:\Cheil` for personal). */
-export function profilePathGuard(profile: Profile): (physicalPath: string) => boolean {
-  return physicalPath => pathBelongsToOtherProfile(profile, physicalPath);
+/**
+ * The HTTP server's path guard: a physical path that belongs to another profile (e.g. `C:\Cheil` for personal).
+ * The server checks paths as spelled and as the file system resolves them (Windows short names such as RUNNER~1,
+ * junctions, symlinks), so the profile's own home and brain are recognized in both forms too. They name the same
+ * folders, so the guard admits nothing new: a path is foreign only when it is foreign to both forms.
+ */
+export async function profilePathGuard(profile: Profile, physical?: (path: string) => Promise<string>): Promise<(physicalPath: string) => boolean> {
+  const resolvePhysical = physical ?? (await import('../../mcp/http.js')).physicalPath;
+  const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) } as Profile;
+  return physicalPath => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
 
 export function registerMcpProject(program: Command, ctx: CliContext): void {
@@ -49,7 +56,7 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
         }
         const { startHttpServer } = await import('../../mcp/http.js');
         if (!profile) throw new Error('HTTP MCP needs the session profile of the served home');
-        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: profilePathGuard(profile) });
+        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile) });
         const policy = launch.options.policy;
         const access = policy.readonly ? 'read-only' : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(', ')})` : 'read-write';
         ctx.err(`Edu MCP over HTTP: ${running.url} · ${access} · profile ${running.profile.id}`);

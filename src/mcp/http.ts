@@ -205,7 +205,7 @@ export async function physicalPath(path: string): Promise<string> {
   }
 }
 
-/** The profile id a folder declares in its own `profile.json` (an Edu home does), if any. */
+/** The profile id a folder declares in its own `profile.json` (an Edu home does), if any; 'invalid' when unparsable. */
 async function declaredProfile(root: string): Promise<string | undefined> {
   let text: string;
   try { text = await readFile(join(root, 'profile.json'), 'utf8'); }
@@ -219,21 +219,39 @@ async function declaredProfile(root: string): Promise<string | undefined> {
   } catch { return 'invalid'; }
 }
 
+/** The folder and each of its ancestors, nearest first. */
+function selfAndAncestors(path: string): string[] {
+  const out = [path];
+  for (let parent = dirname(path); parent !== out.at(-1); parent = dirname(parent)) out.push(parent);
+  return out;
+}
+
 /**
- * Throws unless every served brain belongs to the served profile: each location's `.edu` root and brain folder,
- * resolved physically, must not be another profile's path, and no location may declare another profile in its
- * own `profile.json`. Extra paths (an `--instructions` file) get the path check too.
+ * Throws unless every served brain belongs to the served profile:
+ * - each location's `.edu` root and brain folder, as spelled and resolved, must not be another profile's path;
+ * - the `.edu` root must not declare another profile (or an unreadable one) in its own `profile.json`;
+ * - no folder holding the resolved root or brain may be another profile's home: on POSIX, where profile paths carry
+ *   no Cheil root, this is what catches a `.edu/brain` linked into another home's `brain/` (whose `profile.json`
+ *   sits one level up). Only a `profile.json` naming an Edu profile counts there; other tools' files are ignored.
+ * Extra paths (an `--instructions` file) get the path check too.
  */
 export async function assertBrainsBelongToProfile(
   locations: readonly BrainLocation[], profile: ServedProfile, isForeignPath: (physicalPath: string) => boolean, extra: readonly string[] = [],
 ): Promise<void> {
   const refuse = (what: string) => new Error(`Refusing to serve ${what} over HTTP: it belongs to another profile than ${profile.id}`);
   for (const location of locations) {
-    for (const path of [location.root, brainPath(location)]) {
-      if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse(`the ${location.scope} brain`);
+    const physicalRoot = await physicalPath(location.root);
+    const physicalBrain = await physicalPath(brainPath(location));
+    for (const [spelled, physical] of [[location.root, physicalRoot], [brainPath(location), physicalBrain]] as const) {
+      if (isForeignPath(resolve(spelled)) || isForeignPath(physical)) throw refuse(`the ${location.scope} brain`);
     }
-    const declared = await declaredProfile(await physicalPath(location.root));
+    const declared = await declaredProfile(physicalRoot);
     if (declared !== undefined && declared !== profile.id) throw refuse(`the ${location.scope} brain`);
+    const holders = new Set([...selfAndAncestors(dirname(physicalRoot)), ...selfAndAncestors(dirname(physicalBrain))]);
+    for (const folder of holders) {
+      const id = await declaredProfile(folder);
+      if ((id === 'personal' || id === 'cheil') && id !== profile.id) throw refuse(`the ${location.scope} brain`);
+    }
   }
   for (const path of extra) {
     if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse('the --instructions file');

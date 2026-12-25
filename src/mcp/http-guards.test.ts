@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -62,6 +62,8 @@ async function snapshot(dir: string): Promise<Map<string, string>> {
 }
 
 const link = (target: string, path: string) => symlink(target, path, process.platform === 'win32' ? 'junction' : 'dir');
+/** Removes a link itself, never what it points to (rmdir drops a Windows junction; unlink a POSIX symlink). */
+const unlinkDir = (path: string) => process.platform === 'win32' ? rmdir(path) : unlink(path);
 
 describe('edu mcp --http keeps every served brain inside the served profile', () => {
   const refused = /Refusing to serve the (project|global) brain over HTTP: it belongs to another profile than personal/;
@@ -134,14 +136,63 @@ describe('edu mcp --http keeps every served brain inside the served profile', ()
     expect(running.profile.id).toBe('personal');
   });
 
+  it('refuses a workspace brain linked into another profile\'s home with the real CLI guard (POSIX: no Cheil root)', async () => {
+    const t = await tree();
+    const cheilHome = join(t.root, 'cheil-home');
+    await mkdir(join(cheilHome, 'brain', '3-transitive'), { recursive: true });
+    await writeFile(join(cheilHome, 'profile.json'), JSON.stringify({ id: 'cheil', home: cheilHome, brain: join(cheilHome, 'brain'), remote: 'EduardoMCheil/cheil-vault' }));
+    const guard = await profilePathGuard(await loadSessionProfile({ env: t.env }));
+    // The real personal guard only knows C:\Cheil, so on POSIX the other home's profile.json is what refuses.
+    expect(guard(cheilHome)).toBe(process.platform === 'win32' && /^c:\\cheil/i.test(cheilHome));
+    await mkdir(join(t.work, '.edu'));
+    await link(join(cheilHome, 'brain'), join(t.work, '.edu', 'brain'));
+    const before = await snapshot(t.root);
+    await expect(startHttpServer(await options({ env: t.env, cwd: t.work, isForeignPath: guard }))).rejects.toThrow(refused);
+    await expect(startHttpServer(await options({ env: t.env, cwd: t.work, isForeignPath: guard, policy: { readonly: false } }))).rejects.toThrow(refused);
+    expect(await snapshot(t.root)).toEqual(before);
+    // Linked deeper, into one tier of that brain, the home is still found among the ancestors.
+    await unlinkDir(join(t.work, '.edu', 'brain'));
+    await link(join(cheilHome, 'brain', '3-transitive'), join(t.work, '.edu', 'brain'));
+    await expect(startHttpServer(await options({ env: t.env, cwd: t.work, isForeignPath: guard }))).rejects.toThrow(refused);
+    // The global home itself linked to the other home's brain is refused too.
+    await expect(startHttpServer(await options({ env: { ...t.env, EDU_HOME: join(t.work, '.edu', 'brain') }, cwd: t.root, isForeignPath: guard }))).rejects.toThrow(refused);
+  });
+
+  it('ignores a profile.json of another tool in an enclosing folder', async () => {
+    const t = await tree();
+    await writeFile(join(t.root, 'profile.json'), JSON.stringify({ name: 'some app', theme: 'dark' }));
+    await mkdir(join(t.work, '.edu'));
+    const running = await start({ env: t.env, cwd: t.work, isForeignPath: await profilePathGuard(await loadSessionProfile({ env: t.env })) });
+    expect(running.profile.id).toBe('personal');
+  });
+
+  it('recognizes the profile home in its resolved form (Windows short names, junctions) without admitting anything else', async () => {
+    const short = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\edu-x\\edu-home';
+    const long = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\edu-x\\edu-home';
+    const cheil = { id: 'cheil' as const, home: short, brain: `${short}\\brain`, remote: 'EduardoMCheil/cheil-vault' as const };
+    const physical = async (path: string) => path.replace(short, long);
+    const guard = await profilePathGuard(cheil, physical);
+    expect(guard(`${long}\\brain`)).toBe(false);
+    expect(guard(long)).toBe(false);
+    expect(guard(`${short}\\brain`)).toBe(false);
+    expect(guard('C:\\Cheil\\_CONOCIMIENTO')).toBe(false);
+    expect(guard('C:\\Users\\runneradmin\\personal\\.edu')).toBe(true);
+    expect(guard('D:\\edu-home\\brain')).toBe(true);
+    // Without the resolved form, the long path of the profile's own home reads as another profile's: the CI failure.
+    expect((await profilePathGuard(cheil, async path => path))(`${long}\\brain`)).toBe(true);
+    // Personal stays a pure Cheil-root rule, whatever the home resolves to.
+    const personal = await profilePathGuard({ id: 'personal', home: short, brain: `${short}\\brain`, remote: 'EduardoMoraga/edu-vault' }, async () => 'C:\\Cheil\\trick');
+    expect(personal('C:\\Cheil\\trick\\brain')).toBe(true);
+  });
+
   it('builds the CLI guard from the profile rules', async () => {
     const personal = { id: 'personal' as const, home: 'D:\\Users\\edu\\.edu', brain: 'D:\\Users\\edu\\.edu\\brain', remote: 'EduardoMoraga/edu-vault' as const };
-    const guard = profilePathGuard(personal);
+    const guard = await profilePathGuard(personal, async path => path);
     expect(guard('C:\\Cheil\\_CONOCIMIENTO\\brain')).toBe(true);
     expect(guard('c:/cheil/vault')).toBe(true);
     expect(guard('D:\\Users\\edu\\.edu\\brain')).toBe(false);
     expect(guard('/Users/edu/.edu/brain')).toBe(false);
-    const cheil = profilePathGuard({ id: 'cheil', home: 'C:\\Cheil\\.edu', brain: 'C:\\Cheil\\.edu\\brain', remote: 'EduardoMCheil/cheil-vault' });
+    const cheil = await profilePathGuard({ id: 'cheil', home: 'C:\\Cheil\\.edu', brain: 'C:\\Cheil\\.edu\\brain', remote: 'EduardoMCheil/cheil-vault' }, async path => path);
     expect(cheil('C:\\Cheil\\.edu\\brain')).toBe(false);
     expect(cheil('D:\\Users\\edu\\.edu\\brain')).toBe(true);
   });

@@ -225,14 +225,26 @@ async function declaredProfile(root) {
     return "invalid";
   }
 }
+function selfAndAncestors(path) {
+  const out = [path];
+  for (let parent = dirname(path); parent !== out.at(-1); parent = dirname(parent)) out.push(parent);
+  return out;
+}
 async function assertBrainsBelongToProfile(locations, profile, isForeignPath, extra = []) {
   const refuse = (what) => new Error(`Refusing to serve ${what} over HTTP: it belongs to another profile than ${profile.id}`);
   for (const location of locations) {
-    for (const path of [location.root, brainPath(location)]) {
-      if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse(`the ${location.scope} brain`);
+    const physicalRoot = await physicalPath(location.root);
+    const physicalBrain = await physicalPath(brainPath(location));
+    for (const [spelled, physical] of [[location.root, physicalRoot], [brainPath(location), physicalBrain]]) {
+      if (isForeignPath(resolve(spelled)) || isForeignPath(physical)) throw refuse(`the ${location.scope} brain`);
     }
-    const declared = await declaredProfile(await physicalPath(location.root));
+    const declared = await declaredProfile(physicalRoot);
     if (declared !== void 0 && declared !== profile.id) throw refuse(`the ${location.scope} brain`);
+    const holders = /* @__PURE__ */ new Set([...selfAndAncestors(dirname(physicalRoot)), ...selfAndAncestors(dirname(physicalBrain))]);
+    for (const folder of holders) {
+      const id = await declaredProfile(folder);
+      if ((id === "personal" || id === "cheil") && id !== profile.id) throw refuse(`the ${location.scope} brain`);
+    }
   }
   for (const path of extra) {
     if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse("the --instructions file");
@@ -397,4 +409,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-36C5KRNU.js.map
+//# sourceMappingURL=http-NCOC3S6I.js.map

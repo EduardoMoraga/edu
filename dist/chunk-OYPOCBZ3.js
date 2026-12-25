@@ -2103,8 +2103,10 @@ function resolveMcpLaunch(flags, base) {
 }
 
 // src/cli/commands/mcp.ts
-function profilePathGuard(profile) {
-  return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath);
+async function profilePathGuard(profile, physical) {
+  const resolvePhysical = physical ?? (await import("./http-NCOC3S6I.js")).physicalPath;
+  const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) };
+  return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
 function registerMcpProject(program, ctx) {
   const mcp = program.commands.find((c) => c.name() === "mcp");
@@ -2121,9 +2123,9 @@ function registerMcpProject(program, ctx) {
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
-      const { startHttpServer } = await import("./http-36C5KRNU.js");
+      const { startHttpServer } = await import("./http-NCOC3S6I.js");
       if (!profile) throw new Error("HTTP MCP needs the session profile of the served home");
-      const running = await startHttpServer({ ...launch.options, profile, isForeignPath: profilePathGuard(profile) });
+      const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile) });
       const policy = launch.options.policy;
       const access2 = policy.readonly ? "read-only" : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(", ")})` : "read-write";
       ctx.err(`Edu MCP over HTTP: ${running.url} \xB7 ${access2} \xB7 profile ${running.profile.id}`);
@@ -2721,4 +2723,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-B25XSSTN.js.map
+//# sourceMappingURL=chunk-OYPOCBZ3.js.map

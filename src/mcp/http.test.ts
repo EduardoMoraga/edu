@@ -34,7 +34,7 @@ type StartOptions = Partial<HttpServerOptions> & { env: NodeJS.ProcessEnv; cwd: 
 /** Options as the CLI passes them: the profile comes from the served home's profile.json. */
 async function options(given: StartOptions): Promise<HttpServerOptions> {
   const profile = await loadSessionProfile({ env: given.env });
-  return { port: 0, policy: { readonly: true }, profile, isForeignPath: profilePathGuard(profile), ...given };
+  return { port: 0, policy: { readonly: true }, profile, isForeignPath: await profilePathGuard(profile), ...given };
 }
 
 async function start(given: StartOptions): Promise<RunningHttpServer> {
