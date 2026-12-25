@@ -2003,11 +2003,23 @@ function resolvePolicy(flags, env) {
   if (!http && !flags.readonly && !flags.readwrite && !writeFolders) return void 0;
   return { readonly, ...writeFolders ? { writeFolders } : {} };
 }
-function isWildcardHost(host) {
+var NOT_AN_AUTHORITY = /[@/\\?#\s\p{Cc}]/u;
+function splitScopedHost(host) {
   const bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
-  if (bare === "0.0.0.0" || bare === "::") return true;
+  const percent = bare.indexOf("%");
+  return percent >= 0 ? { addr: bare.slice(0, percent), zone: bare.slice(percent + 1) } : { addr: bare };
+}
+function isInvalidRemoteHost(host) {
+  if (NOT_AN_AUTHORITY.test(host)) return true;
+  const { addr, zone } = splitScopedHost(host);
+  if (zone !== void 0 && (!zone || isIP(addr) !== 6)) return true;
+  return false;
+}
+function isWildcardHost(host) {
+  const { addr } = splitScopedHost(host);
+  if (addr === "0.0.0.0" || addr === "::") return true;
   try {
-    const normalized = new URL(isIP(bare) === 6 ? `http://[${bare}]` : `http://${bare}`).hostname;
+    const normalized = new URL(isIP(addr) === 6 ? `http://[${addr}]` : `http://${addr}`).hostname;
     return normalized === "0.0.0.0" || normalized === "[::]" || normalized === "[::ffff:0:0]";
   } catch {
     return false;
@@ -2015,7 +2027,8 @@ function isWildcardHost(host) {
 }
 function hasEmbeddedPort(host) {
   if (/^\[[^\]]+\]:/.test(host)) return true;
-  return !host.startsWith("[") && isIP(host) !== 6 && host.includes(":");
+  const { addr } = splitScopedHost(host);
+  return !host.startsWith("[") && isIP(addr) !== 6 && host.includes(":");
 }
 function resolveMcpLaunch(flags, base) {
   const { toolProfile, sessionProfile: sessionProfile2 } = parseProfileFlags(flags.profile);
@@ -2025,6 +2038,7 @@ function resolveMcpLaunch(flags, base) {
     remoteHost = flags.remote.trim();
     if (!remoteHost) throw new Error("--remote needs a host address, e.g. your Tailscale IP");
     if (flags.host !== void 0) throw new Error("Pass --remote <host> or --host <ip>, not both");
+    if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
     if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
   }
@@ -2072,7 +2086,7 @@ async function profilePathGuard(profile, physical) {
 function registerMcpProject(program, ctx) {
   const mcp = program.commands.find((c) => c.name() === "mcp") ?? program.command("mcp");
   const group = (title, flags, description) => new Option2(flags, description).helpGroup(title);
-  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, needs EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE off loopback; refuses wildcard 0.0.0.0/::)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; needs EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
+  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, needs EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE off loopback; refuses wildcard 0.0.0.0/::)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; needs EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --http --readwrite (or over stdio): brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
     "",
     "Examples:",
     "  $ edu mcp                         local stdio (default)",
@@ -2690,4 +2704,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-NC4LBVFE.js.map
+//# sourceMappingURL=chunk-DEULCH4T.js.map

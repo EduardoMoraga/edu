@@ -40,7 +40,7 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
     .addOption(group('HTTP server:', '--allow-cheil-http', 'allow --http on a cheil profile (refused by default)'))
     .addOption(group('Access policy:', '--readonly', 'block every tool that changes memory or starts agents (default with --http)'))
     .addOption(group('Access policy:', '--readwrite', 'allow memory writes over --http'))
-    .addOption(group('Access policy:', '--write-folders <csv>', 'with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)'))
+    .addOption(group('Access policy:', '--write-folders <csv>', 'with --http --readwrite (or over stdio): brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)'))
     .addHelpText('after', [
       '',
       'Examples:',

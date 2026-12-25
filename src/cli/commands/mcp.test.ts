@@ -11,6 +11,7 @@ describe('edu mcp command wiring', () => {
     expect(help).toContain('HTTP server:');
     expect(help).toContain('Access policy:');
     expect(help).toContain('--remote <host>');
+    expect(help).toMatch(/with --http --readwrite \(or over stdio\)/);
     expect(help).toMatch(/read-only by\s+default/);
     expect(help).toMatch(/EDU_MCP_TOKEN_FILE/);
     expect(help).toMatch(/off\s+loopback/);
