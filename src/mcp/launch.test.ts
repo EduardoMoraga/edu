@@ -111,6 +111,9 @@ describe('transport and policy flags', () => {
     expect(() => resolveMcpLaunch({ host: '0.0.0.0' }, base)).toThrow('--host needs --http');
     expect(() => resolveMcpLaunch({ port: '1', allowRemote: true }, base)).toThrow('--port, --allow-remote need --http');
     expect(() => resolveMcpLaunch({ allowCheilHttp: true }, base)).toThrow('--allow-cheil-http needs --http');
+    expect(() => resolveMcpLaunch({ corsOrigin: 'https://app.example' }, base)).toThrow('--cors-origin needs --http');
+    const http = resolveMcpLaunch({ http: true, corsOrigin: 'https://app.example' }, base);
+    expect(http.transport === 'http' && http.options.corsOrigin).toBe('https://app.example');
     for (const port of ['0', '65536', '80a', '-1']) expect(() => resolveMcpLaunch({ http: true, port }, base)).toThrow('--port must be an integer');
   });
 

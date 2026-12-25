@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { appendLog, journalName } from '../brain/catalog.js';
 import { logLockDir } from '../brain/note-lock.js';
 import { CHEIL_REMOTE } from '../profile/profile.js';
-import { conflictBranches, ensureRepoFiles, isAppendOnly, isEmptySession, isGenerated, mergeAppendOnly, mergeCounters, remoteUrl, syncBrain, trackedConflictCopies, withoutCounters } from './sync.js';
+import { REBASE_MARKER, conflictBranches, ensureRepoFiles, feedbackOf, isAppendOnly, isEduBase, isEmptySession, isGenerated, mergeAppendOnly, mergeCounters, remoteUrl, syncBrain, trackedConflictCopies, withoutCounters } from './sync.js';
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 'Edu', GIT_AUTHOR_EMAIL: 'edu@example.com', GIT_COMMITTER_NAME: 'Edu', GIT_COMMITTER_EMAIL: 'edu@example.com', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
@@ -189,6 +189,110 @@ describe('edu sync', () => {
     expect(published).not.toContain('s1.md');
     expect(published).not.toContain('Conocimiento.base');
     expect(git(b.vault, 'show', 'origin/main:01-CONOCIMIENTO/1-canonical/D-x.md')).toBe(note('first').trim());
+  });
+
+  it('publishes a view a person made and keeps their edits to it in cloud mode', async () => {
+    write(a, 'Views/Reading.base', 'views:\n  - type: table\n');
+    expect((await sync(a, 'a')).state).toBe('ok');
+    expect((await sync(b, 'b')).state).toBe('ok');
+    write(b, 'Views/Reading.base', 'views:\n  - type: cards\n');
+    write(b, 'Views/New.base', 'views: []\n');
+    expect((await sync(b, 'cloud-b', true)).state).toBe('ok');
+    expect(read(b, 'Views/Reading.base')).toContain('cards');
+    expect(git(b.vault, 'show', 'origin/main:Views/Reading.base')).toContain('cards');
+    expect(git(b.vault, 'ls-tree', '-r', '--name-only', 'origin/main')).toContain('Views/New.base');
+  });
+
+  it('replaces the old catch-all *.base exclude with Edu base names only', async () => {
+    const exclude = join(b.vault, '.git', 'info', 'exclude');
+    appendFileSync(exclude, '*.base\n');
+    write(b, 'Views/Mine.base', 'views: []\n');
+    write(b, '01-CONOCIMIENTO/0-index/Lecciones.base', 'views: []\n');
+    expect((await sync(b, 'cloud-b', true)).state).toBe('ok');
+    const rules = readFileSync(exclude, 'utf8').split('\n');
+    expect(rules).not.toContain('*.base');
+    expect(rules).toContain('**/0-index/Lecciones.base');
+    const published = git(b.vault, 'ls-tree', '-r', '--name-only', 'origin/main');
+    expect(published).toContain('Views/Mine.base');
+    expect(published).not.toContain('Lecciones.base');
+  });
+
+  it('keeps both versions of a conflicting view a person made', async () => {
+    write(a, 'Views/Reading.base', 'views: [seed]\n');
+    await sync(a, 'a');
+    await sync(b, 'b');
+    write(a, 'Views/Reading.base', 'views: [from-a]\n');
+    await sync(a, 'a');
+    write(b, 'Views/Reading.base', 'views: [from-b]\n');
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('conflict');
+    expect(read(b, 'Views/Reading.base')).toContain('from-a');
+    expect(result.conflictCopies![0]!.local).toMatch(/^Views\/Reading\.conflict-b-[0-9a-f]+\.base$/);
+    expect(read(b, result.conflictCopies![0]!.local)).toContain('from-b');
+  });
+
+  it('publishes a feedback-only change in cloud mode', async () => {
+    const withFeedback = note('first').replace('  lastUsed:', '  verifiedWins: 1\n  events:\n    - v:run-1\n  lastUsed:');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', withFeedback);
+    expect((await sync(b, 'cloud-b', true)).state).toBe('ok');
+    const published = git(b.vault, 'show', 'origin/main:01-CONOCIMIENTO/1-canonical/D-x.md');
+    expect(published).toContain('v:run-1');
+    expect(published).toContain('verifiedWins: 1');
+  });
+
+  it('merges distinct verified outcomes recorded on two machines without losing an event id', async () => {
+    const feedback = (events: string[], wins: number) => note('first').replace('  lastUsed:', `  verifiedWins: ${wins}\n  events:\n${events.map(event => `    - ${event}\n`).join('')}  lastUsed:`);
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', feedback(['v:seed'], 1));
+    await sync(a, 'a');
+    await sync(b, 'b');
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', feedback(['v:seed', 'v:from-a'], 2));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', feedback(['v:seed', 'v:from-b'], 2));
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('ok');
+    const merged = git(b.vault, 'show', 'origin/main:01-CONOCIMIENTO/1-canonical/D-x.md');
+    for (const event of ['v:seed', 'v:from-a', 'v:from-b']) expect(merged).toContain(event);
+    expect(merged).toContain('verifiedWins: 3');
+  });
+
+  it('leaves a rebase it did not start alone and reports busy', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    git(b.vault, 'fetch', '-q', 'origin');
+    try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stops on the conflict: the person's rebase */ }
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('busy');
+    expect(result.message).toMatch(/did not start/);
+    expect(existsSync(join(b.vault, '.git', 'rebase-merge')) || existsSync(join(b.vault, '.git', 'rebase-apply'))).toBe(true);
+  });
+
+  it('aborts and redoes its own interrupted rebase', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'edit before a crash');
+    git(b.vault, 'fetch', '-q', 'origin');
+    const onto = git(b.vault, 'rev-parse', 'origin/main');
+    // A sync that crashed mid-rebase leaves its marker beside the stopped rebase.
+    writeFileSync(join(b.vault, '.git', REBASE_MARKER), JSON.stringify({ onto, pid: 1, host: 'b', at: '2026-12-25T00:00:00Z' }));
+    try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stopped */ }
+    const result = await sync(b, 'b');
+    expect(result.state).toBe('conflict');
+    expect(existsSync(join(b.vault, '.git', REBASE_MARKER))).toBe(false);
+    expect(read(b, result.conflictCopies![0]!.local)).toContain('edited on b');
+  });
+
+  it('does not treat a marker for another onto commit as its own rebase', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    git(b.vault, 'fetch', '-q', 'origin');
+    writeFileSync(join(b.vault, '.git', REBASE_MARKER), JSON.stringify({ onto: '0'.repeat(40) }));
+    try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stopped */ }
+    expect((await sync(b, 'b')).state).toBe('busy');
   });
 
   it('reports a missing remote as offline without losing the commit', async () => {
@@ -411,7 +515,14 @@ describe('sync helpers', () => {
     expect(isGenerated('01-CONOCIMIENTO/0-index/journal/omarchy-codex.md')).toBe(false);
     expect(isAppendOnly('01-CONOCIMIENTO/0-index/journal/omarchy-codex.md')).toBe(true);
     expect(isAppendOnly('01-CONOCIMIENTO/0-index/journal/nested/x.md')).toBe(false);
-    expect(isGenerated('x/Conocimiento.base')).toBe(true);
+    expect(isGenerated('x/0-index/Conocimiento.base')).toBe(true);
+    expect(isEduBase('x/0-index/Conocimiento.base')).toBe(true);
+    expect(isEduBase('x/0-index/Hipótesis.base')).toBe(true);
+    // A view a person made is real work, wherever it lives.
+    expect(isGenerated('x/Conocimiento.base')).toBe(false);
+    expect(isEduBase('x/Conocimiento.base')).toBe(false);
+    expect(isEduBase('x/0-index/My reading list.base')).toBe(false);
+    expect(isGenerated('Views/My reading list.base')).toBe(false);
     expect(isGenerated('01-CONOCIMIENTO/1-canonical/D-x.md')).toBe(false);
   });
   it('unions append-only logs: deduped, chronological, upstream first on ties', () => {
@@ -436,6 +547,17 @@ describe('sync helpers', () => {
     expect(merged).toContain('losses: 5');
     expect(merged).toContain('lastUsed: 2026-11-03T00:00:00Z');
     expect(merged).toContain('updated: 2026-11-02T00:00:00Z');
+  });
+  it('adds feedback increments since the common version and unions event ids', () => {
+    const at = (wins: number, events: string[], uses: number) => `---\nid: D-x\nusage:\n  uses: ${uses}\n  wins: ${wins}\n  verifiedWins: ${wins}\n  events:\n${events.map(event => `    - ${event}\n`).join('')}---\n\nSame\n`;
+    const base = at(1, ['v:e0'], 5);
+    const merged = mergeCounters(at(2, ['v:e0', 'v:e1'], 7), at(3, ['v:e0', 'v:e2', 'v:e3'], 6), base);
+    expect(merged).toContain('wins: 4');
+    expect(merged).toContain('verifiedWins: 4');
+    expect(merged).toContain('uses: 7');
+    for (const event of ['v:e0', 'v:e1', 'v:e2', 'v:e3']) expect(merged).toContain(event);
+    expect(feedbackOf(at(1, ['v:e0'], 5))).toBe(feedbackOf(at(1, ['v:e0'], 9)));
+    expect(feedbackOf(at(1, ['v:e0'], 5))).not.toBe(feedbackOf(at(1, ['v:e0', 'a:e9'], 5)));
   });
   it('spots session notes with no content', () => {
     expect(isEmptySession('---\nid: s\n---\n\nPi session x ended (exit).\n')).toBe(true);

@@ -27,47 +27,47 @@ describe('atomicWrite on a target another process holds open', () => {
       .mockRejectedValueOnce(locked('EBUSY'))
       .mockRejectedValueOnce(locked('EACCES'))
       .mockImplementation(realRename);
-    const copy = vi.spyOn(atomicFs, 'copyFile');
 
     await atomicWrite(target, 'new');
 
     expect(rename).toHaveBeenCalledTimes(4);
     expect(vi.mocked(atomicFs.sleep).mock.calls.map(([ms]) => ms)).toEqual(RENAME_BACKOFF_MS.slice(0, 3));
-    expect(copy).not.toHaveBeenCalled();
     expect(await readFile(target, 'utf8')).toBe('new');
     expect(await readdir(root)).toEqual(['H-note.md']);
   });
 
-  it('falls back to copying over the target when the rename never succeeds, leaving no temp file', async () => {
+  it('throws after the backoff instead of writing over the target in place, keeping the old file and no temp', async () => {
     const target = join(root, 'H-note.md');
     await writeFile(target, 'old');
     const rename = vi.spyOn(atomicFs, 'rename').mockRejectedValue(locked('EPERM'));
+    const writes = vi.spyOn(atomicFs, 'writeFile');
 
-    await atomicWrite(target, 'new content');
+    await expect(atomicWrite(target, 'new content')).rejects.toMatchObject({ code: 'EPERM' });
 
     expect(rename).toHaveBeenCalledTimes(RENAME_BACKOFF_MS.length + 1);
     expect(RENAME_BACKOFF_MS.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(2000);
-    expect(await readFile(target, 'utf8')).toBe('new content');
+    // The only write went to the temp file, never to the target itself.
+    expect(writes.mock.calls.map(([file]) => (typeof file === 'string' ? file : ''))).toEqual([expect.stringMatching(/H-note\.md\..+\.tmp$/)]);
+    expect(await readFile(target, 'utf8')).toBe('old');
     expect(await readdir(root)).toEqual(['H-note.md']);
   });
 
-  it('throws the lock error and cleans up when even the copy fails', async () => {
+  it('keeps the previous file when the temp write itself fails (disk full)', async () => {
     const target = join(root, 'H-note.md');
     await writeFile(target, 'old');
-    vi.spyOn(atomicFs, 'rename').mockRejectedValue(locked('EBUSY'));
-    vi.spyOn(atomicFs, 'copyFile').mockRejectedValue(locked('EBUSY'));
+    vi.spyOn(atomicFs, 'writeFile').mockRejectedValue(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+    const rename = vi.spyOn(atomicFs, 'rename');
 
-    await expect(atomicWrite(target, 'new')).rejects.toMatchObject({ code: 'EBUSY' });
+    await expect(atomicWrite(target, 'new')).rejects.toMatchObject({ code: 'ENOSPC' });
+    expect(rename).not.toHaveBeenCalled();
     expect(await readFile(target, 'utf8')).toBe('old');
     expect(await readdir(root)).toEqual(['H-note.md']);
   });
 
   it('does not retry errors that are not locks', async () => {
     vi.spyOn(atomicFs, 'rename').mockRejectedValue(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
-    const copy = vi.spyOn(atomicFs, 'copyFile');
     await expect(atomicWrite(join(root, 'x.md'), 'x')).rejects.toMatchObject({ code: 'ENOSPC' });
     expect(atomicFs.sleep).not.toHaveBeenCalled();
-    expect(copy).not.toHaveBeenCalled();
     expect(await readdir(root)).toEqual([]);
   });
 });
