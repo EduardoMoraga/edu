@@ -358,6 +358,50 @@ describe('edu sync', () => {
     expect(git(b.vault, 'rev-list', '--all', '--count')).toBe(before);
   });
 
+  it('never claims a rebase a person starts on the same branch and commits right before its own', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    let started = false;
+    const result = await syncBrain({ eduHome: b.home, host: 'b', env, hooks: { beforeRebase: async () => {
+      if (started) return;
+      started = true;
+      // After Edu checked the vault and captured onto/orig-head/head-name: the person's rebase names the same ones.
+      try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stops on the conflict */ }
+    } } });
+    expect(started).toBe(true);
+    expect(result.state).toBe('busy');
+    expect(result.message).toMatch(/did not start/);
+    const dir = join(b.vault, '.git', 'rebase-merge');
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(join(dir, REBASE_NONCE))).toBe(false);
+    expect(read(b, '01-CONOCIMIENTO/1-canonical/D-x.md')).toMatch(/<<<<<<</);
+    expect(readFileSync(join(dir, 'orig-head'), 'utf8').trim()).toBe(git(b.vault, 'rev-parse', 'main'));
+  });
+
+  it('never settles or aborts a rebase a person swaps in after its own stopped', async () => {
+    write(a, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on a'));
+    await sync(a, 'a');
+    write(b, '01-CONOCIMIENTO/1-canonical/D-x.md', note('edited on b'));
+    git(b.vault, 'commit', '-qam', 'person edit');
+    let swapped = false;
+    const result = await syncBrain({ eduHome: b.home, host: 'b', env, hooks: { afterRebase: async () => {
+      if (swapped) return;
+      swapped = true;
+      // Edu's rebase stopped and proved itself; the person aborts it and starts their own on the same commits.
+      expect(existsSync(join(b.vault, '.git', 'rebase-merge', REBASE_NONCE))).toBe(true);
+      git(b.vault, 'rebase', '--abort');
+      try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stops on the conflict */ }
+    } } });
+    expect(swapped).toBe(true);
+    expect(result.state).toBe('busy');
+    const dir = join(b.vault, '.git', 'rebase-merge');
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(join(dir, REBASE_NONCE))).toBe(false);
+    expect(read(b, '01-CONOCIMIENTO/1-canonical/D-x.md')).toMatch(/<<<<<<</);
+  });
+
   it('changes nothing when a person switches branch while sync is fetching', async () => {
     write(b, 'notes.md', 'mine\n');
     let switched = false;
@@ -714,6 +758,19 @@ describe('sync helpers', () => {
     expect(usage).toMatchObject({ wins: 2, losses: 1, verifiedWins: 2, verifiedLosses: 1 });
     expect(usage.outcomes).toEqual({ 'shared-loss': 'loss', 'win-up': 'win', 'win-mine': 'win' });
     expect([...(usage.events as string[])].sort()).toEqual(['v:shared-loss', 'v:win-mine', 'v:win-up']);
+  });
+
+  it('takes nothing back from the totals when both sides verify an advisory win the common version had', () => {
+    const text = (usage: object) => serializeMarkdown({ id: 'L-x', usage }, 'Same\n');
+    // The common version counted an advisory win; both machines later verified that same event.
+    const base = feedbackUsage({ uses: 0, wins: 0, losses: 0 }, true, new Date(), { eventId: 'e1', verified: false });
+    const up = feedbackUsage(base, true, new Date(), { eventId: 'e1', verified: true });
+    const mine = feedbackUsage(base, true, new Date(), { eventId: 'e1', verified: true });
+    expect(up).toMatchObject({ wins: 1, verifiedWins: 1 });
+    const usage = parseMarkdownLenient(mergeCounters(text(up), text(mine), text(base))).meta.usage as Record<string, unknown>;
+    // One event: one win overall (already in the base) and one verified win (added on both sides, counted once).
+    expect(usage).toMatchObject({ wins: 1, losses: 0, verifiedWins: 1 });
+    expect(usage.events).toEqual(['v:e1']);
   });
 
   it('counts each distinct feedback event once when both sides recorded it', () => {

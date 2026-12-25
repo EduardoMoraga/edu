@@ -81,9 +81,10 @@ const parse = (text: string): MoveIntent | undefined => {
 };
 
 /**
- * What is at one side of a move: nothing (`absent`, confirmed), something that is not this note (`other`: another
- * note, a link, a folder, an unreadable note), this note with its bytes' digest, or `unknown` when it could not be
- * read (EIO, EACCES, …). Only a confirmed absence counts as absent: a failed read never looks like a missing copy.
+ * What is at one side of a move: nothing (`absent`, confirmed), something confirmed not to be this note (`other`:
+ * a valid note with another id, a link, a folder), this note with its bytes' digest, or `unknown` when it could not
+ * be classified: a failed read (EIO, EACCES, …) or frontmatter that does not validate (a half-edited copy may still
+ * be this note). Only a confirmed absence counts as absent, and only a valid note counts as unrelated.
  */
 type Side = { state: 'absent' } | { state: 'other' } | { state: 'unknown' } | { state: 'note'; digest: string };
 
@@ -96,7 +97,8 @@ async function inspectSide(path: string, id: string): Promise<Side> {
     bytes = await readFile(path);
   } catch (error) { return gone(error) ? { state: 'absent' } : { state: 'unknown' }; }
   const read = readNoteSource(bytes.toString('utf8'), new Date(0).toISOString());
-  if ('problem' in read || read.meta.id !== id) return { state: 'other' };
+  if ('problem' in read) return { state: 'unknown' };
+  if (read.meta.id !== id) return { state: 'other' };
   return { state: 'note', digest: fingerprintOf(bytes) };
 }
 
@@ -135,7 +137,7 @@ export async function settleMoves(core: Pick<BrainCore, 'locations' | 'withRoots
       await core.withRoots([fromLoc.root, toLoc.root], async () => {
         const [from, to] = await Promise.all([inspectSide(fromPath, intent.id), inspectSide(toPath, intent.id)]);
         const keep = (why: string) => process.emitWarning(`interrupted move of ${intent.id} left as it is (${why}); ${file} kept for a later run`, 'EduWarning');
-        if (from.state === 'unknown' || to.state === 'unknown') return keep('a copy could not be read');
+        if (from.state === 'unknown' || to.state === 'unknown') return keep('a copy could not be read or is not a valid note');
         /** Removes an untouched duplicate: only while it still holds exactly the copied bytes. */
         const removeDuplicate = async (loc: BrainLocation, path: string) => {
           const now = await inspectSide(path, intent.id);

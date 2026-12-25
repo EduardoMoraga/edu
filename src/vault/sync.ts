@@ -8,8 +8,9 @@
  *   sides' increments since the common version, minus events both sides recorded (counted once), and feedback
  *   event ids are the union of both sides.
  * - A rebase in progress is aborted only when it is provably the one Edu started: its marker names the same
- *   `onto`, `orig-head` and `head-name`, and the rebase's own state folder carries the marker's nonce. Any other
- *   rebase makes the sync report busy and leaves the rebase alone.
+ *   `onto`, `orig-head` and `head-name`, and the rebase's own state folder carries the nonce that rebase's
+ *   sequence editor wrote when Git started it. Any other rebase makes the sync report busy and is never stamped,
+ *   settled or aborted, even one a person starts on the same branch and commits while Edu syncs.
  * - A sync reports success only when the upstream commit is an ancestor of the result.
  * - Conflicting files are copied as raw bytes (binary files stay intact); a failed Git read or staging step stops
  *   the sync instead of writing a partial result.
@@ -79,6 +80,10 @@ export interface SyncHooks {
   beforeAppendOnlyWrite?: (path: string) => Promise<void>;
   /** Runs right after each fetch, outside the brain lock: where a person can start a rebase or switch branch. */
   afterFetch?: () => Promise<void>;
+  /** Test seam: right before Edu runs `git rebase`, after the vault was checked and the rebase identity captured. */
+  beforeRebase?: () => Promise<void>;
+  /** Test seam: right after a `git rebase` that did not finish, before Edu decides whether the stopped rebase is its own. */
+  afterRebase?: () => Promise<void>;
 }
 
 /** Runs a body under the locks brain writers use, so no note or log write lands while sync rewrites the working tree. */
@@ -286,11 +291,15 @@ export function mergeCounters(upstream: string, local: string, base?: string): s
         // Events new on both sides since the common version were counted on both: count each distinct event once,
         // taken back from the counter its recorded outcome raised. Events from before outcomes were recorded fall
         // back to the counter both sides raised.
+        // Overall totals (`wins`/`losses`) count an event once, advisory or verified: an event whose id the common
+        // version already had raised them there, so verifying it later on both sides adds nothing to take back.
+        // Verified totals count `v:` keys: only a verification new on both sides was counted twice.
         const before = new Set(eventsOf(origin));
+        const baseIds = new Set([...before].map(eventId));
         const upNew = eventsOf(first).filter(key => !before.has(key));
         const mineNew = eventsOf(second).filter(key => !before.has(key));
         const upVerified = new Set(upNew.filter(key => key.startsWith('v:')));
-        const upIds = new Set(upNew.map(eventId));
+        const upIds = new Set(upNew.map(eventId).filter(id => !baseIds.has(id)));
         const sharedVerified = [...new Set(mineNew.filter(key => upVerified.has(key)).map(eventId))];
         const sharedAny = [...new Set(mineNew.map(eventId).filter(id => upIds.has(id)))];
         const takeBack = (ids: string[], pair: readonly [string, string]) => {
@@ -528,19 +537,21 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
         headName: (await g('symbolic-ref', 'HEAD')).out.trim(),
       };
       const nonce = await markRebase(vault, env, identity);
+      const foreign = 'a rebase that Edu did not start is in progress in the vault; finish it or run git rebase --abort';
+      // Proof comes from the rebase itself: the `git rebase` below writes the nonce into its own state folder before
+      // it applies anything (see `rebaseOwnedBy`). A rebase a person starts (before, during or after this one) never has it.
+      const owned = () => rebaseOwnedBy(vault, env, identity, nonce);
+      const abortOwn = async () => { if (await owned()) await g('rebase', '--abort'); };
       try {
-        if ((await g('rebase', '-q', '--autostash', upstream)).code === 0) return { ok: true };
-        // A stopped rebase is stamped, settled or aborted only when it is provably this one: none was in progress
-        // a moment ago (checked above), and its state folder names exactly the commits this invocation rebased.
-        if (!await rebaseMatches(vault, env, identity)) {
-          return await rebasing(vault) ? { busy: 'a rebase that Edu did not start is in progress in the vault; finish it or run git rebase --abort' } : { error: 'rebase failed' };
-        }
-        // The rebase stopped: its own state folder now carries the nonce, which no later rebase can have.
-        await stampRebase(vault, env, nonce);
+        await hooks.beforeRebase?.();
+        if ((await git(vault, ownedRebaseArgs(upstream), { ...env, EDU_SYNC_NONCE: nonce }, { sequenceEditor: ownedSequenceEditor() })).code === 0) return { ok: true };
+        await hooks.afterRebase?.();
+        if (!await owned()) return await rebasing(vault) ? { busy: foreign } : { error: 'rebase failed' };
         let outcome: Awaited<ReturnType<typeof settle>>;
-        try { outcome = await settle(vault, env, host, originalHead, base, hooks); }
-        catch (error) { await g('rebase', '--abort'); throw error; }
-        if (outcome === 'error') { await g('rebase', '--abort'); return { error: 'rebase failed' }; }
+        try { outcome = await settle(vault, env, host, originalHead, base, hooks, owned); }
+        catch (error) { await abortOwn(); throw error; }
+        if (outcome === 'foreign') return { busy: foreign };
+        if (outcome === 'error') { await abortOwn(); return { error: 'rebase failed' }; }
         return { ok: true };
       } finally {
         // The marker outlives only a rebase that is still stopped (a crash): the next sync may abort that one.
@@ -574,11 +585,11 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
 
 /**
  * Git-dir file naming the rebase Edu started: `{ nonce, onto, origHead, headName, pid, host, at }`. Never in the
- * working tree. The nonce is also written into the rebase's own state folder once it stops, which only that
- * rebase has: a stale marker that happens to name the same commits cannot claim a person's later rebase.
+ * working tree. The rebase's own sequence editor writes the same nonce into its state folder (`ownedSequenceEditor`),
+ * which only that rebase has: a person's rebase, or a stale marker naming the same commits, can never match.
  */
 export const REBASE_MARKER = 'edu-sync-rebase';
-/** File Edu writes inside `rebase-merge/` (or `rebase-apply/`) of a rebase it started. */
+/** File the sequence editor of Edu's own rebase writes inside its `rebase-merge/` folder. */
 export const REBASE_NONCE = 'edu-sync-nonce';
 
 interface RebaseIdentity { onto: string; origHead: string; headName: string }
@@ -604,22 +615,44 @@ async function rebaseDir(vault: string, env: NodeJS.ProcessEnv): Promise<string 
   return undefined;
 }
 
-async function stampRebase(vault: string, env: NodeJS.ProcessEnv, nonce: string): Promise<void> {
-  const dir = await rebaseDir(vault, env);
-  if (dir) await writeFile(join(dir, REBASE_NONCE), `${nonce}\n`);
-}
-
 async function clearRebaseMark(vault: string, env: NodeJS.ProcessEnv): Promise<void> {
   const file = await gitPath(vault, REBASE_MARKER, env);
   if (file) await rm(file, { force: true });
 }
 
-/** The rebase in progress names exactly these commits in its state folder (`onto`, `orig-head`, `head-name`). */
-async function rebaseMatches(vault: string, env: NodeJS.ProcessEnv, identity: RebaseIdentity): Promise<boolean> {
+/**
+ * `git rebase` run so that the rebase proves it is Edu's. It is an interactive rebase whose todo list is left as
+ * it is, so it applies exactly what `git rebase --autostash` would (`--empty=drop` and `--no-autosquash` keep the
+ * non-interactive defaults). Its sequence editor, which Git runs once inside that very rebase after creating its
+ * state folder and before applying any commit, writes the nonce there (`ownedSequenceEditor`).
+ */
+function ownedRebaseArgs(upstream: string): string[] {
+  return ['rebase', '-q', '-i', '--autostash', '--empty=drop', '--no-autosquash', upstream];
+}
+
+/**
+ * Sequence editor for `ownedRebaseArgs`, set as `GIT_SEQUENCE_EDITOR` (it wins over any configured editor). It runs
+ * this Node (`process.execPath`, forward slashes so Git's shell on Windows reads it) on the todo file Git passes and
+ * writes `EDU_SYNC_NONCE` beside it, leaving the todo list untouched. The script has no `$`, backquote or backslash,
+ * so the shell passes it through as is.
+ */
+function ownedSequenceEditor(): string {
+  const node = process.execPath.replace(/\\/g, '/');
+  const script = `const p=require('path');require('fs').writeFileSync(p.join(p.dirname(p.resolve(process.argv[1])),'${REBASE_NONCE}'),process.env.EDU_SYNC_NONCE)`;
+  return `"${node}" -e "${script}"`;
+}
+
+/**
+ * The rebase in progress is the one this invocation ran: its state folder carries the nonce its own sequence
+ * editor wrote and names exactly these commits (`onto`, `orig-head`, `head-name`). A rebase a person started,
+ * even on the same branch and commits, has no nonce or another one.
+ */
+async function rebaseOwnedBy(vault: string, env: NodeJS.ProcessEnv, identity: RebaseIdentity, nonce: string): Promise<boolean> {
   const dir = await rebaseDir(vault, env);
   if (!dir) return false;
   const state = async (name: string) => (await readFile(join(dir, name), 'utf8').catch(() => '')).trim();
-  return await state('onto') === identity.onto && await state('orig-head') === identity.origHead && await state('head-name') === identity.headName;
+  return await state(REBASE_NONCE) === nonce
+    && await state('onto') === identity.onto && await state('orig-head') === identity.origHead && await state('head-name') === identity.headName;
 }
 
 /**
@@ -695,7 +728,11 @@ async function stages(vault: string, env: NodeJS.ProcessEnv, file: string): Prom
 }
 
 /** Resolves each rebase stop while preserving both sides of real conflicts. Must run under the brain lock. */
-async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: string, base: Base, hooks: SyncHooks): Promise<'done' | 'error'> {
+/**
+ * Resolves Edu's stopped rebase step by step. Before each step the rebase must still be `owned`: one a person
+ * swapped in (aborting Edu's and starting their own) is `foreign` and left exactly as it is.
+ */
+async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: string, base: Base, hooks: SyncHooks, owned: () => Promise<boolean>): Promise<'done' | 'error' | 'foreign'> {
   const g = (...args: string[]) => git(vault, args, env);
   // A staging step that fails would leave a half-resolved rebase: stop, and the caller aborts it.
   const must = async (...args: string[]) => {
@@ -703,6 +740,7 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
     if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${result.err.trim()}`);
   };
   for (let step = 0; step < 500 && await rebasing(vault); step++) {
+    if (!await owned()) return 'foreign';
     const listed = await g('-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=U');
     if (listed.code !== 0) return 'error';
     const conflicted = lines(listed.out);
@@ -764,6 +802,7 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
       }
       if (isGenerated(file) && !base.resolved.includes(file)) base.resolved.push(file);
     }
+    if (!await owned()) return 'foreign';
     const next = await g('-c', 'core.editor=true', 'rebase', '--continue');
     if (next.code !== 0 && !await rebasing(vault)) return 'error';
     if (next.code !== 0 && /nothing to commit|no changes/i.test(next.out + next.err)) await g('rebase', '--skip');

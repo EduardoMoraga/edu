@@ -8,6 +8,26 @@ const LOCK_STALE_MS = 30_000;
 const RECLAIM_STALE_MS = 10_000;
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+/**
+ * Windows refuses to rename a directory while another handle has a file inside it open (a concurrent reclaimer
+ * reading its owner or token, an antivirus or indexer): EPERM, EBUSY or EACCES that clears in milliseconds.
+ */
+const TRANSIENT = new Set(['EPERM', 'EBUSY', 'EACCES']);
+/** Backoff for those, ~1 s in total. */
+const TRANSIENT_RETRY_MS = [10, 20, 40, 80, 160, 320, 400];
+
+/** Runs `op`, retrying it with backoff while it fails with a transient Windows sharing error. */
+async function whileBusy<T>(op: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await op(); }
+    catch (error) {
+      const delay = TRANSIENT_RETRY_MS[attempt];
+      if (!TRANSIENT.has(String((error as NodeJS.ErrnoException).code)) || delay === undefined) throw error;
+      await pause(delay);
+    }
+  }
+}
+
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
@@ -134,7 +154,8 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
     await reclaimSeams.afterStaleCheck?.(dir);
     return await removeIfSame(dir, seen, seen.token);
   } finally {
-    if (mine) await removeIfSame(marker, await identity(marker).catch(() => undefined), mine).catch(() => false);
+    // The marker always goes: a sharing error (Windows) is retried, so no `.reclaim` outlives its reclaimer.
+    if (mine) await removeIfSame(marker, await whileBusy(() => identity(marker)).catch(() => undefined), mine).catch(() => false);
   }
 }
 
@@ -172,13 +193,13 @@ async function clearAbandonedMarker(marker: string): Promise<void> {
 async function removeIfSame(path: string, seen: DirIdentity | undefined, token: string): Promise<boolean> {
   if (!seen || seen.token !== token) return false;
   const claimed = `${path}.stale-${process.pid}-${randomUUID()}`;
-  try { await rename(path, claimed); } catch { return false; }
-  const got = await identity(claimed).catch(() => undefined);
+  try { await whileBusy(() => rename(path, claimed)); } catch { return false; }
+  const got = await whileBusy(() => identity(claimed)).catch(() => undefined);
   if (!got || got.ino !== seen.ino || got.token !== token) {
-    await rename(claimed, path).catch(() => { /* the path was taken again: leave the tombstone */ });
+    await whileBusy(() => rename(claimed, path)).catch(() => { /* the path was taken again: leave the tombstone */ });
     return false;
   }
-  await rm(claimed, { recursive: true, force: true }).catch(() => { /* a leftover tombstone holds no lock */ });
+  await rm(claimed, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }).catch(() => { /* a leftover tombstone holds no lock */ });
   return true;
 }
 
