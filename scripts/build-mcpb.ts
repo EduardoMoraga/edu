@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { build } from 'esbuild';
 
@@ -10,13 +11,13 @@ const entry = 'server/edu.mjs';
 // Use the same stdio entry as `edu mcp`. Desktop's launch directory is not a workspace.
 // The configured vault profile is a guard, independent of EDU_MCP_PROFILE (tool surface).
 const runtime = `
-import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { Command } from 'commander';
 import { brainPath, withBrainDir } from './src/brain/location.ts';
 import { processContext } from './src/cli/context.ts';
 import { registerCrew } from './src/cli/commands/crew.ts';
 import { registerMcpProject } from './src/cli/commands/mcp.ts';
+import { physicalPath } from './src/mcp/http.ts';
 import { loadSessionProfile, parseProfileId, sameProfileHome } from './src/profile/profile.ts';
 
 const program = new Command('edu');
@@ -27,11 +28,7 @@ const requested = process.env.EDU_BUNDLE_PROFILE?.trim();
 if (requested && parseProfileId(requested) !== profile.id) throw new Error('Edu profile does not match the selected home');
 process.env.EDU_HOME = profile.home;
 const location = await withBrainDir({ scope: 'global', root: profile.home });
-const physical = async path => realpath(path).catch(error => {
-  if (error.code === 'ENOENT') return path;
-  throw error;
-});
-if (!sameProfileHome(await physical(brainPath(location)), await physical(profile.brain))) {
+if (!sameProfileHome(await physicalPath(brainPath(location)), await physicalPath(profile.brain))) {
   throw new Error('Configured brain does not match the selected profile');
 }
 if (process.argv[2] === 'mcp') {
@@ -128,5 +125,7 @@ export async function buildMcpb(output = join(root, 'dist')): Promise<string> {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  console.log(await buildMcpb());
+  const { values } = parseArgs({ options: { out: { type: 'string' } } });
+  if (values.out !== undefined && !values.out.trim()) throw new Error('--out requires a directory');
+  console.log(await buildMcpb(values.out === undefined ? undefined : resolve(values.out)));
 }
