@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse, relative } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, vi, describe, expect, it } from 'vitest';
 import type { CliId } from '../core/contracts.js';
 import { applySetup, planSetup, type SetupCommand, type SetupRunner } from './index.js';
 import { assertPurgeableBrain, uninstallEdu } from './uninstall.js';
@@ -11,6 +11,12 @@ const packageRoot = process.cwd();
 const templatesDir = join(packageRoot, 'templates');
 const ALL: CliId[] = ['claude', 'codex', 'pi', 'opencode', 'agy'];
 const dirs: string[] = [];
+// Exercise the defaults relative to each fixture's explicit home.
+beforeEach(() => {
+  vi.stubEnv('CODEX_HOME', undefined);
+  vi.stubEnv('PI_CODING_AGENT_DIR', undefined);
+});
+afterEach(() => vi.unstubAllEnvs());
 afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 
 /** A home with the user's own config in every file Edu may touch (no trailing newline on purpose in some). */
