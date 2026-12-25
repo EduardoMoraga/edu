@@ -18,223 +18,303 @@ confirmed `edu uninstall --purge-brain` deletes the global brain), but always ba
 `EDU_HOME`, active vault repository, and Codex `mcp_servers.edu` configuration before upgrading.
 
 - **Do not trust an inherited `EDU_HOME` environment variable** (for example, a shell still pointing
-  at a Cheil profile). Save any prior value, resolve and export the explicit **absolute** `EDU_HOME`
-  for the profile you are migrating, save that verified absolute path inside the backup
-  (`edu-home.txt`), and require a verified absolute directory across Steps 1–3 and Step 5 (rollback)
-  — restore the prior `EDU_HOME` only after the whole sequence finishes.
-- **Works on v7.1.0 and v8.0.0 (including symlinks and Windows junctions):** resolve both
-  `$EDU_HOME/brain` and any `profile.json.brain` with Node's `fs.realpathSync.native` before
-  comparing or probing Git (PowerShell's `Resolve-Path.ProviderPath` retains link/junction spelling).
-  Clear Git repository overrides (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`)
-  before every `git` and `edu sync` probe, derive the live Git root from that physical brain path via
-  `git -C <brain> rev-parse --show-toplevel`, validate that `edu sync --status --json` exits `0` and
-  emits one plain JSON object whose `vault` is a nonempty string matching the physical Git root, and
-  compare normalized `owner/repo` without ever printing raw URLs or query tokens on mismatch.
-- **Parse TOML properly when snapshotting and restoring Codex `config.toml`:** extract and restore
-  only the `mcp_servers.edu` subtree (respecting multiline strings, arrays, inline tables, and quoted
-  keys like `[mcp_servers."edu"]`), validate the resulting TOML before atomic rename, and abort if
-  restoration fails.
-- Keep **personal** and **Cheil** backups in completely separate destinations.
+  at a Cheil profile). Save any prior value, resolve the target `EDU_HOME` to its **absolute alias**
+  (keeping any symlink spelling so v7.1.0's exact `profile.home` check keeps matching), verify the
+  directory exists **before** exporting `EDU_HOME`, save that absolute alias in `edu-home.txt`, and
+  use `fs.realpathSync.native` separately only for physical path comparisons and copying.
+- **Works on v7.1.0 and v8.0.0 (including symlinks and Windows junctions):** resolve physical paths
+  with Node's `fs.realpathSync.native` before comparing `$EDU_HOME/brain` against `profile.json.brain`
+  or probing Git. Clear Git repository overrides (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+  `GIT_COMMON_DIR`) before every `git` and `edu sync` probe, validate that `edu sync --status --json`
+  exits `0` and emits one plain JSON object whose `vault` is a nonempty string matching the physical
+  Git root, and compare normalized `owner/repo` without ever printing raw URLs or query tokens on
+  mismatch.
+- **Parse TOML strictly when snapshotting and restoring Codex `config.toml`:** validate the full
+  TOML document, extract only the `mcp_servers.edu` subtree (handling `[mcp_servers.edu]`,
+  `[mcp_servers."edu"]`, dotted keys, and inline `mcp_servers = { edu = ... }`), preserve every byte
+  outside Edu's source ranges verbatim (including blank lines in multiline strings such as
+  `developer_instructions`), re-parse and verify the result before atomic `0600` replacement, and
+  abort rollback before downgrading if parsing or restoration fails.
+- **Keep backup permissions private:** create the backup directory owner-only (`0700` on POSIX;
+  owner-only ACLs on Windows) and write Codex snapshots and replacement files exclusively with mode
+  `0600`. Keep **personal** and **Cheil** backups in completely separate destinations.
 
 **macOS / Linux (personal profile — set `TARGET_EDU_HOME`, `EXPECTED_PROFILE`, `EXPECTED_REMOTE`, and `BACKUP_ROOT` for other profiles):**
 
 ```bash
-# Save any inherited EDU_HOME and pin the verified absolute home for the migration sequence
+# Save any inherited EDU_HOME, validate the absolute alias BEFORE exporting, and pin it for Steps 1–3
 HAD_PREV_EDU_HOME="${EDU_HOME+1}"
 PREV_EDU_HOME="${EDU_HOME-}"
 expected_profile="${EXPECTED_PROFILE:-personal}"
-export EDU_HOME="$(TARGET="${TARGET_EDU_HOME:-$HOME/.edu}" node -e 'const fs = require("node:fs"), path = require("node:path"); process.stdout.write(fs.realpathSync.native(path.resolve(process.env.TARGET)));')"
-export EDU_BACKUP="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%Y%m%d-%H%M%S)"
+resolved_home="$(
+  TARGET="${TARGET_EDU_HOME:-$HOME/.edu}" node -e '
+    const fs = require("node:fs"), path = require("node:path");
+    const alias = path.resolve(process.env.TARGET);
+    if (!fs.existsSync(alias) || !fs.statSync(alias).isDirectory()) process.exit(1);
+    process.stdout.write(alias);
+  '
+)"
+[ -n "$resolved_home" ] && [ -d "$resolved_home" ] || { echo "Verified EDU_HOME directory not found" >&2; exit 1; }
+export EDU_HOME="$resolved_home"
+backup_target="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%Y%m%d-%H%M%S)"
+export EDU_BACKUP="$backup_target"
 
 (
   set -euo pipefail
+  umask 077
   expected_remote="${EXPECTED_REMOTE:-eduardomoraga/edu-vault}"
   codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
 
-  # 1) Resolve physical $EDU_HOME/brain via fs.realpathSync.native and validate profile.json (v7.1.0 & v8.0.0)
-  brain="$(
-    EDU_HOME="$EDU_HOME" EXPECTED_PROFILE="$expected_profile" EXPECTED_REMOTE="$expected_remote" node -e '
-      const fs = require("node:fs");
-      const path = require("node:path");
-      const real = p => fs.realpathSync.native(path.resolve(p));
-      const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-      const normRemote = raw => {
-        const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
-        const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
-          || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
-          || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
-          || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
-        return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
-      };
-      const home = real(process.env.EDU_HOME);
-      const expected = process.env.EXPECTED_PROFILE;
-      const expectedRemote = process.env.EXPECTED_REMOTE.toLowerCase();
-      const homeBrain = path.join(home, "brain");
-      if (!fs.existsSync(homeBrain)) throw new Error("Home brain directory not found: " + homeBrain);
-      const physicalBrain = real(homeBrain);
-      const file = path.join(home, "profile.json");
-      if (fs.existsSync(file)) {
-        const p = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-        if (!p || typeof p !== "object" || Array.isArray(p) || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
-        if (typeof p.home !== "string" || !p.home.trim() || real(p.home) !== home) throw new Error("profile.json home mismatch");
-        const gotRemote = normRemote(p.remote);
-        if (gotRemote !== expectedRemote) throw new Error("profile.json remote mismatch: " + (gotRemote || "<unrecognized>"));
-        if (typeof p.brain !== "string" || !p.brain.trim()) throw new Error("profile.json brain is missing");
-        if (real(p.brain) !== physicalBrain) throw new Error("profile.json brain disagrees with live home brain (" + physicalBrain + ")");
-      } else if (expected !== "personal") {
-        throw new Error("Missing " + file + " for non-personal profile " + expected);
-      }
-      process.stdout.write(physicalBrain);
-    '
+  # 1) Keep absolute alias for CLI calls; resolve physical paths via fs.realpathSync.native for comparison & copying
+  resolved_pair="$(
+    node - "$EDU_HOME" "$expected_profile" "$expected_remote" <<'EOF'
+const fs = require("node:fs");
+const path = require("node:path");
+const real = p => fs.realpathSync.native(path.resolve(p));
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const normRemote = raw => {
+  const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
+  const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+    || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+  return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
+};
+const [homeAliasRaw, expected, expectedRemote] = process.argv.slice(2);
+const homeAlias = path.resolve(homeAliasRaw);
+const physicalHome = real(homeAlias);
+const homeBrain = path.join(homeAlias, "brain");
+if (!fs.existsSync(homeBrain)) throw new Error("Home brain directory not found: " + homeBrain);
+const physicalBrain = real(homeBrain);
+const file = path.join(homeAlias, "profile.json");
+if (fs.existsSync(file)) {
+  const p = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  if (!p || typeof p !== "object" || Array.isArray(p) || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
+  if (typeof p.home !== "string" || !p.home.trim() || real(p.home) !== physicalHome) throw new Error("profile.json home mismatch");
+  const gotRemote = normRemote(p.remote);
+  if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("profile.json remote mismatch: " + (gotRemote || "<unrecognized>"));
+  if (typeof p.brain !== "string" || !p.brain.trim()) throw new Error("profile.json brain is missing");
+  if (real(p.brain) !== physicalBrain) throw new Error("profile.json brain disagrees with live home brain (" + physicalBrain + ")");
+} else if (expected !== "personal") {
+  throw new Error("Missing " + file + " for non-personal profile " + expected);
+}
+process.stdout.write(physicalHome + "\n" + physicalBrain);
+EOF
   )"
+  physical_home="$(printf '%s\n' "$resolved_pair" | sed -n '1p')"
+  brain="$(printf '%s\n' "$resolved_pair" | sed -n '2p')"
 
   # 2) Clear Git overrides, derive live Git root from physical brain, and verify origin + sync --status
   live_vault="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -C "$brain" rev-parse --show-toplevel)"
   origin_url="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -C "$live_vault" remote get-url origin)"
   sync_json="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR EDU_HOME="$EDU_HOME" edu sync --status --json)"
-  LIVE_VAULT="$live_vault" SYNC_JSON="$sync_json" ORIGIN_URL="$origin_url" EXPECTED_REMOTE="$expected_remote" node -e '
-    const fs = require("node:fs");
-    const path = require("node:path");
-    const real = p => fs.realpathSync.native(path.resolve(p));
-    const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-    const normRemote = raw => {
-      const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
-      const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
-        || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
-        || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
-        || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
-      return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
-    };
-    const status = JSON.parse(process.env.SYNC_JSON || "");
-    if (!status || typeof status !== "object" || Array.isArray(status)) {
-      throw new Error("Invalid JSON status object from edu sync --status --json");
-    }
-    if (typeof status.vault !== "string" || !status.vault.trim()) {
-      throw new Error("edu sync --status --json did not return a nonempty string vault path");
-    }
-    const live = real(process.env.LIVE_VAULT);
-    const synced = real(status.vault);
-    if (synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
-    const gotRemote = normRemote(process.env.ORIGIN_URL);
-    if (gotRemote !== process.env.EXPECTED_REMOTE.toLowerCase()) throw new Error("Live vault origin mismatch: " + (gotRemote || "<unrecognized>"));
-  '
+  node - "$live_vault" "$sync_json" "$origin_url" "$expected_remote" <<'EOF'
+const fs = require("node:fs");
+const path = require("node:path");
+const real = p => fs.realpathSync.native(path.resolve(p));
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const normRemote = raw => {
+  const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
+  const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+    || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+  return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
+};
+const [liveRaw, syncRaw, originRaw, expectedRemote] = process.argv.slice(2);
+const status = JSON.parse(syncRaw);
+if (!status || typeof status !== "object" || Array.isArray(status)) {
+  throw new Error("Invalid JSON status object from edu sync --status --json");
+}
+if (typeof status.vault !== "string" || !status.vault.trim()) {
+  throw new Error("edu sync --status --json did not return a nonempty string vault path");
+}
+const live = real(liveRaw);
+const synced = real(status.vault);
+if (synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
+const gotRemote = normRemote(originRaw);
+if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("Live vault origin mismatch: " + (gotRemote || "<unrecognized>"));
+EOF
 
-  # 3) Copy EDU_HOME, live vault, verified absolute home path, and parsed Codex mcp_servers.edu subtree
-  mkdir -p "$EDU_BACKUP"
-  cp -R "$EDU_HOME" "$EDU_BACKUP/edu-home"
+  # 3) Create 0700 backup dir, copy physical home & live vault, save absolute alias, and snapshot parsed mcp_servers.edu (0600)
+  mkdir -p -m 700 "$EDU_BACKUP"
+  chmod 700 "$EDU_BACKUP"
+  cp -R "$physical_home" "$EDU_BACKUP/edu-home"
   cp -R "$live_vault" "$EDU_BACKUP/vault"
-  printf '%s\n' "$EDU_HOME" > "$EDU_BACKUP/edu-home.txt"
-  CODEX_CONFIG="$codex_config" BACKUP_DIR="$EDU_BACKUP" node -e '
-    const fs = require("node:fs");
-    const path = require("node:path");
-    const keyParts = key => {
-      const parts = [];
-      let rest = key.trim();
-      while (rest) {
-        const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest) || /^'\''([^'\'']*)'\''/.exec(rest) || /^([A-Za-z0-9_-]+)/.exec(rest);
-        if (!m) return null;
-        parts.push(m[0].startsWith("\"") ? m[1].replace(/\\(.)/g, "$1") : m[1]);
-        rest = rest.slice(m[0].length).trimStart();
-        if (!rest) break;
-        if (!rest.startsWith(".")) return null;
-        rest = rest.slice(1).trimStart();
-      }
-      return parts.length ? parts : null;
-    };
-    const keyEnd = line => {
-      let q = "";
-      for (let i = 0; i < line.length; i++) {
-        const c = line[i];
-        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
-        if (c === "\"" || c === "'\''") q = c;
-        else if (c === "=") return i;
-        else if (c === "#" || c === "[" || c === "{") return -1;
-      }
-      return -1;
-    };
-    const openDepth = value => {
-      let d = 0, q = "";
-      for (let i = 0; i < value.length; i++) {
-        const c = value[i];
-        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
-        if (c === "#") break;
-        if (c === "\"" || c === "'\''") q = c;
-        else if (c === "[" || c === "{") d++;
-        else if (c === "]" || c === "}") d--;
-      }
-      return d;
-    };
-    const scanToml = text => {
-      const lines = text.replace(/\r\n/g, "\n").split("\n");
-      const out = [];
-      let table = [], ml = "", depth = 0;
-      for (const raw of lines) {
-        const t = raw.trim();
-        if (ml) {
-          if (t.includes(ml)) ml = "";
-          out.push({ raw, table, cont: true });
-          continue;
-        }
-        if (depth > 0) {
-          depth = Math.max(0, depth + openDepth(t));
-          out.push({ raw, table, cont: true });
-          continue;
-        }
-        const hm = !t || t.startsWith("#") ? null : /^\[(\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(t);
-        if (hm) {
-          const p = keyParts(hm[2]);
-          if (!p) throw new Error("Invalid TOML table header: " + raw);
-          table = p;
-          out.push({ raw, table, header: p, cont: false });
-          continue;
-        }
-        const eq = !t || t.startsWith("#") ? -1 : keyEnd(t);
-        if (eq > 0) {
-          const kp = keyParts(t.slice(0, eq));
-          const val = t.slice(eq + 1).trim();
-          out.push({ raw, table, key: kp, cont: false });
-          for (const q of ["\"\"\"", "'\'''\'''\''"]) {
-            if (val.startsWith(q) && val.split(q).length === 2) ml = q;
-          }
-          if (!ml) depth = Math.max(0, openDepth(val));
-          continue;
-        }
-        out.push({ raw, table, cont: false });
-      }
-      if (ml || depth !== 0) throw new Error("Unclosed multiline string or bracket in TOML");
-      return out;
-    };
-    const isEduPath = p => Array.isArray(p) && p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
-    const cfg = process.env.CODEX_CONFIG;
-    const outDir = process.env.BACKUP_DIR;
-    const kept = [];
-    if (fs.existsSync(cfg)) {
-      const scanned = scanToml(fs.readFileSync(cfg, "utf8"));
-      let inEduKey = false;
-      for (const item of scanned) {
-        if (item.header) { inEduKey = false; if (isEduPath(item.header)) kept.push(item.raw); continue; }
-        if (item.cont) { if (inEduKey || isEduPath(item.table)) kept.push(item.raw); continue; }
-        if (item.key) {
-          const full = item.table.concat(item.key);
-          inEduKey = isEduPath(full);
-          if (inEduKey) {
-            if (!isEduPath(item.table) && item.table.length && !kept.includes("[" + item.table.join(".") + "]")) {
-              kept.push("[" + item.table.join(".") + "]");
-            }
-            kept.push(item.raw);
-          }
-          continue;
-        }
-        inEduKey = false;
-        if (isEduPath(item.table)) kept.push(item.raw);
+  node - "$EDU_HOME" "$codex_config" "$EDU_BACKUP" <<'EOF'
+const fs = require("node:fs");
+const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
+
+function parseToml(src) {
+  const s = src.replace(/\r\n/g, "\n");
+  let i = 0, n = s.length;
+  const fail = msg => { throw new Error("TOML parse error at offset " + i + ": " + msg); };
+  const skipWs = () => { while (i < n && (s[i] === " " || s[i] === "\t")) i++; };
+  const skipWsNl = () => { while (i < n) { if (s[i] === " " || s[i] === "\t" || s[i] === "\n") i++; else if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; } else break; } };
+  const skipToNl = () => { skipWs(); if (i < n && s[i] === "#") while (i < n && s[i] !== "\n") i++; if (i < n) { if (s[i] !== "\n") fail("unexpected trailing token"); i++; } };
+  const readHex = len => { const h = s.slice(i, i + len); if (!/^[0-9A-Fa-f]+$/.test(h) || h.length !== len) fail("bad unicode escape"); i += len; const cp = parseInt(h, 16); if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail("bad unicode scalar"); return String.fromCodePoint(cp); };
+  const readEsc = () => { if (i >= n) fail("unterminated escape"); const c = s[i++]; return c === "b" ? "\b" : c === "t" ? "\t" : c === "n" ? "\n" : c === "f" ? "\f" : c === "r" ? "\r" : c === "\"" ? "\"" : c === "\\" ? "\\" : c === "u" ? readHex(4) : c === "U" ? readHex(8) : fail("invalid escape"); };
+  const readBasic = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("\"\"\"", i)) { let q = 0; while (s[i + q] === "\"") q++; if (q > 5) fail("too many quotes"); out += "\"".repeat(q - 3); i += q; return out; }
+        if (s[i] === "\\") { let j = i + 1; while (j < n && (s[j] === " " || s[j] === "\t")) j++; if (s[j] === "\n") { i = j + 1; while (i < n && (s[i] === " " || s[i] === "\t" || s[i] === "\n")) i++; continue; } i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "\"") { i++; return out; } if (c === "\n") fail("unterminated string"); if (c === "\\") { i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
       }
     }
-    if (kept.length) {
-      fs.writeFileSync(path.join(outDir, "codex-edu-stanza.toml"), kept.join("\n").trimEnd() + "\n", "utf8");
-    } else {
-      fs.writeFileSync(path.join(outDir, "codex-edu-stanza.absent"), "", "utf8");
+    fail("unterminated string");
+  };
+  const readLit = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("'''", i)) { let q = 0; while (s[i + q] === "'") q++; if (q > 5) fail("too many quotes"); out += "'".repeat(q - 3); i += q; return out; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "'") { i++; return out; } if (c === "\n") fail("unterminated literal");
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
+      }
     }
-  '
+    fail("unterminated literal");
+  };
+  const readKeyPart = () => { skipWs(); if (s[i] === "\"") return readBasic(false); if (s[i] === "'") return readLit(false); const st = i; while (i < n && /[A-Za-z0-9_-]/.test(s[i])) i++; if (i === st) fail("expected key"); return s.slice(st, i); };
+  const readKeyPath = () => { const p = [readKeyPart()]; while (true) { skipWs(); if (s[i] !== ".") break; i++; p.push(readKeyPart()); } return p; };
+  const readScalar = () => {
+    const st = i; while (i < n && !/[ \t\n#,\[\]{}]/.test(s[i])) i++; const tok = s.slice(st, i); if (!tok) fail("expected value");
+    if (tok === "true") return true; if (tok === "false") return false;
+    if (/^[+-]?(?:inf|nan)$/.test(tok) || /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$/.test(tok) || /^\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(tok)) return { __tomlRaw: tok };
+    if (/^0x[0-9a-fA-F](?:_?[0-9a-fA-F])*$/.test(tok)) return parseInt(tok.replace(/_/g, ""), 16);
+    if (/^0o[0-7](?:_?[0-7])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 8);
+    if (/^0b[01](?:_?[01])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 2);
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)$/.test(tok)) return Number(tok.replace(/_/g, ""));
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(tok) && (tok.includes(".") || /[eE]/.test(tok))) return Number(tok.replace(/_/g, ""));
+    fail("invalid token " + tok);
+  };
+  const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+  const staticObjs = new WeakSet(), definedTables = new WeakSet();
+  const assignKey = (target, kp, val, inInline) => {
+    let cur = target;
+    for (let k = 0; k < kp.length - 1; k++) {
+      const part = kp[k];
+      if (!(part in cur)) { cur[part] = {}; if (inInline) staticObjs.add(cur[part]); }
+      else if (!isPlain(cur[part]) || (!inInline && staticObjs.has(cur[part]))) fail("cannot extend " + part);
+      cur = cur[part];
+    }
+    const leaf = kp[kp.length - 1];
+    if (Object.prototype.hasOwnProperty.call(cur, leaf)) fail("duplicate key " + leaf);
+    cur[leaf] = val;
+  };
+  const readInline = () => {
+    i++; const obj = {}; staticObjs.add(obj); definedTables.add(obj); skipWs();
+    if (s[i] !== "}") {
+      while (true) {
+        skipWs(); const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+        assignKey(obj, kp, readVal(), true); skipWs();
+        if (s[i] === ",") { i++; skipWs(); if (s[i] === "}") fail("trailing comma"); continue; }
+        if (s[i] === "}") break; fail("expected , or }");
+      }
+    }
+    i++; return obj;
+  };
+  const readArr = () => {
+    i++; const arr = []; staticObjs.add(arr); skipWsNl();
+    while (i < n && s[i] !== "]") { arr.push(readVal()); skipWsNl(); if (s[i] === ",") { i++; skipWsNl(); continue; } if (s[i] === "]") break; fail("expected , or ]"); }
+    if (s[i] !== "]") fail("unterminated array"); i++; return arr;
+  };
+  const readVal = () => {
+    skipWs();
+    if (s.startsWith("\"\"\"", i)) return readBasic(true); if (s[i] === "\"") return readBasic(false);
+    if (s.startsWith("'''", i)) return readLit(true); if (s[i] === "'") return readLit(false);
+    if (s[i] === "[") return readArr(); if (s[i] === "{") return readInline();
+    return readScalar();
+  };
+  const root = {}; let curTable = root;
+  while (i < n) {
+    skipWs(); if (i >= n) break;
+    if (s[i] === "\n") { i++; continue; }
+    if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; if (i < n) i++; continue; }
+    if (s[i] === "[") {
+      const isArr = s[i + 1] === "["; i += isArr ? 2 : 1; const kp = readKeyPath(); skipWs();
+      if (isArr) { if (!s.startsWith("]]", i)) fail("expected ]]"); i += 2; } else { if (s[i] !== "]") fail("expected ]"); i++; }
+      skipToNl();
+      let cur = root;
+      for (let k = 0; k < kp.length - 1; k++) {
+        const part = kp[k]; if (!(part in cur)) cur[part] = {};
+        let next = cur[part]; if (Array.isArray(next)) next = next[next.length - 1];
+        if (!isPlain(next) || staticObjs.has(next)) fail("cannot reopen " + part); cur = next;
+      }
+      const leaf = kp[kp.length - 1];
+      if (isArr) {
+        if (!(leaf in cur)) cur[leaf] = []; if (!Array.isArray(cur[leaf]) || staticObjs.has(cur[leaf])) fail("expected table array");
+        const el = {}; definedTables.add(el); cur[leaf].push(el); curTable = el;
+      } else {
+        if (!(leaf in cur)) cur[leaf] = {}; if (!isPlain(cur[leaf]) || definedTables.has(cur[leaf]) || staticObjs.has(cur[leaf])) fail("duplicate table");
+        definedTables.add(cur[leaf]); curTable = cur[leaf];
+      }
+      continue;
+    }
+    const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+    assignKey(curTable, kp, readVal(), false); skipToNl();
+  }
+  return root;
+}
+
+const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+const fmtKey = k => /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+const fmtVal = v => {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "boolean" || typeof v === "number") return String(v);
+  if (v && typeof v === "object" && "__tomlRaw" in v) return v.__tomlRaw;
+  if (Array.isArray(v)) return "[" + v.map(fmtVal).join(", ") + "]";
+  if (isPlain(v)) return "{ " + Object.entries(v).map(([k, x]) => fmtKey(k) + " = " + fmtVal(x)).join(", ") + " }";
+  throw new Error("Unsupported TOML value");
+};
+const serializeSubtree = (prefix, obj) => {
+  const lines = ["[" + prefix.map(fmtKey).join(".") + "]"];
+  const subs = [], arrs = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (isPlain(v)) subs.push([k, v]);
+    else if (Array.isArray(v) && v.length && v.every(isPlain)) arrs.push([k, v]);
+    else lines.push(fmtKey(k) + " = " + fmtVal(v));
+  }
+  let out = lines.join("\n") + "\n";
+  for (const [k, v] of subs) out += "\n" + serializeSubtree(prefix.concat(k), v);
+  for (const [k, list] of arrs) {
+    for (const item of list) {
+      const body = serializeSubtree(prefix.concat(k), item).replace(/^\[/, "[[").replace(/\]\n/, "]]\n");
+      out += "\n" + body;
+    }
+  }
+  return out;
+};
+const writePrivate = (file, data) => {
+  const fd = fs.openSync(file, "wx", 0o600);
+  try { fs.writeFileSync(fd, data, "utf8"); } finally { fs.closeSync(fd); }
+  if (process.platform !== "win32") fs.chmodSync(file, 0o600);
+};
+
+const [eduHomeAlias, cfg, outDir] = process.argv.slice(2);
+writePrivate(path.join(outDir, "edu-home.txt"), eduHomeAlias + "\n");
+let eduVal;
+if (fs.existsSync(cfg)) {
+  const parsed = parseToml(fs.readFileSync(cfg, "utf8"));
+  eduVal = parsed && isPlain(parsed.mcp_servers) ? parsed.mcp_servers.edu : undefined;
+}
+if (eduVal !== undefined) {
+  if (!isPlain(eduVal)) throw new Error("mcp_servers.edu must be a TOML table");
+  const stanza = serializeSubtree(["mcp_servers", "edu"], eduVal);
+  const check = parseToml(stanza);
+  if (!isDeepStrictEqual(check.mcp_servers && check.mcp_servers.edu, eduVal)) throw new Error("Snapshot verification failed");
+  writePrivate(path.join(outDir, "codex-edu-stanza.toml"), stanza);
+} else {
+  writePrivate(path.join(outDir, "codex-edu-stanza.absent"), "");
+}
+EOF
   echo "Backup written to: $EDU_BACKUP"
 )
 ```
@@ -243,11 +323,12 @@ export EDU_BACKUP="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-# Save any inherited EDU_HOME and pin the verified absolute home for the migration sequence
+# Save any inherited EDU_HOME, validate the absolute alias BEFORE setting EDU_HOME, and pin it for Steps 1–3
 $prevEduHome = $env:EDU_HOME
 $targetHome = if ($env:TARGET_EDU_HOME) { $env:TARGET_EDU_HOME } else { Join-Path $HOME '.edu' }
-$env:EDU_HOME = (& node -e 'const fs = require("node:fs"), path = require("node:path"); process.stdout.write(fs.realpathSync.native(path.resolve(process.argv[1])));' -- $targetHome).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $env:EDU_HOME) { throw "Could not resolve physical EDU_HOME: $targetHome" }
+$homeAlias = [System.IO.Path]::GetFullPath($targetHome)
+if (-not (Test-Path -LiteralPath $homeAlias -PathType Container)) { throw "Verified EDU_HOME directory not found: $homeAlias" }
+$env:EDU_HOME = $homeAlias
 
 $expectedProfile = if ($env:EXPECTED_PROFILE) { $env:EXPECTED_PROFILE } else { 'personal' }
 $expectedRemote = if ($env:EXPECTED_REMOTE) { $env:EXPECTED_REMOTE } else { 'eduardomoraga/edu-vault' }
@@ -255,39 +336,43 @@ $backupRoot = if ($env:BACKUP_ROOT) { $env:BACKUP_ROOT } else { Join-Path $HOME 
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
 $codexConfig = Join-Path $codexHome 'config.toml'
 
-# 1) Resolve physical $EDU_HOME\brain via fs.realpathSync.native (handles symlinks & NTFS junctions) and validate profile.json
-$physicalBrain = (& node -e '
-  const fs = require("node:fs"), path = require("node:path");
-  const real = p => fs.realpathSync.native(path.resolve(p));
-  const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-  const normRemote = raw => {
-    const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
-    const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
-      || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
-      || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
-      || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
-    return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
-  };
-  const [homeRaw, expected, expectedRemote] = process.argv.slice(1);
-  const home = real(homeRaw);
-  const homeBrain = path.join(home, "brain");
-  if (!fs.existsSync(homeBrain)) throw new Error("Home brain directory not found: " + homeBrain);
-  const brain = real(homeBrain);
-  const file = path.join(home, "profile.json");
-  if (fs.existsSync(file)) {
-    const p = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-    if (!p || typeof p !== "object" || Array.isArray(p) || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
-    if (typeof p.home !== "string" || !p.home.trim() || real(p.home) !== home) throw new Error("profile.json home mismatch");
-    const gotRemote = normRemote(p.remote);
-    if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("profile.json remote mismatch: " + (gotRemote || "<unrecognized>"));
-    if (typeof p.brain !== "string" || !p.brain.trim()) throw new Error("profile.json brain is missing");
-    if (real(p.brain) !== brain) throw new Error("profile.json brain disagrees with live home brain (" + brain + ")");
-  } else if (expected !== "personal") {
-    throw new Error("Missing " + file + " for non-personal profile " + expected);
-  }
-  process.stdout.write(brain);
-' -- $env:EDU_HOME $expectedProfile $expectedRemote).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $physicalBrain) { throw 'Profile and physical brain verification failed' }
+# 1) Keep absolute alias for CLI calls; resolve physical paths via fs.realpathSync.native (handles symlinks & NTFS junctions)
+$resolvedPair = (@'
+const fs = require("node:fs");
+const path = require("node:path");
+const real = p => fs.realpathSync.native(path.resolve(p));
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const normRemote = raw => {
+  const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
+  const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+    || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+  return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
+};
+const [homeAliasRaw, expected, expectedRemote] = process.argv.slice(2);
+const homeAlias = path.resolve(homeAliasRaw);
+const physicalHome = real(homeAlias);
+const homeBrain = path.join(homeAlias, "brain");
+if (!fs.existsSync(homeBrain)) throw new Error("Home brain directory not found: " + homeBrain);
+const physicalBrain = real(homeBrain);
+const file = path.join(homeAlias, "profile.json");
+if (fs.existsSync(file)) {
+  const p = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  if (!p || typeof p !== "object" || Array.isArray(p) || p.id !== expected) throw new Error("Expected profile " + expected + ", got " + (p && p.id));
+  if (typeof p.home !== "string" || !p.home.trim() || real(p.home) !== physicalHome) throw new Error("profile.json home mismatch");
+  const gotRemote = normRemote(p.remote);
+  if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("profile.json remote mismatch: " + (gotRemote || "<unrecognized>"));
+  if (typeof p.brain !== "string" || !p.brain.trim()) throw new Error("profile.json brain is missing");
+  if (real(p.brain) !== physicalBrain) throw new Error("profile.json brain disagrees with live home brain (" + physicalBrain + ")");
+} else if (expected !== "personal") {
+  throw new Error("Missing " + file + " for non-personal profile " + expected);
+}
+process.stdout.write(physicalHome + "\n" + physicalBrain);
+'@ | node - $homeAlias $expectedProfile $expectedRemote)
+if ($LASTEXITCODE -ne 0 -or $resolvedPair.Count -lt 2) { throw 'Profile and physical brain verification failed' }
+$physicalHome = $resolvedPair[0].Trim()
+$physicalBrain = $resolvedPair[1].Trim()
 
 # 2) Clear Git overrides, derive live Git root from physical brain, and verify origin + sync --status
 $gitVars = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR')
@@ -303,32 +388,33 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Could not read Git origin for vault: $liveVault" }
   $syncRaw = (& edu sync --status --json | Out-String)
   if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($syncRaw)) { throw "edu sync --status --json failed (exit $LASTEXITCODE)" }
-  & node -e '
-    const fs = require("node:fs"), path = require("node:path");
-    const real = p => fs.realpathSync.native(path.resolve(p));
-    const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-    const normRemote = raw => {
-      const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
-      const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
-        || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
-        || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
-        || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
-      return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
-    };
-    const [liveRaw, syncRaw, originRaw, expectedRemote] = process.argv.slice(1);
-    const status = JSON.parse(syncRaw);
-    if (!status || typeof status !== "object" || Array.isArray(status)) {
-      throw new Error("Invalid JSON status object from edu sync --status --json");
-    }
-    if (typeof status.vault !== "string" || !status.vault.trim()) {
-      throw new Error("edu sync --status --json did not return a nonempty string vault path");
-    }
-    const live = real(liveRaw);
-    const synced = real(status.vault);
-    if (synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
-    const gotRemote = normRemote(originRaw);
-    if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("Live vault origin mismatch: " + (gotRemote || "<unrecognized>"));
-  ' -- $liveVault $syncRaw $originUrl $expectedRemote
+  @'
+const fs = require("node:fs");
+const path = require("node:path");
+const real = p => fs.realpathSync.native(path.resolve(p));
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const normRemote = raw => {
+  const s = String(raw || "").trim().replace(/^(https?:\/\/)[^/\s@]+@/i, "$1").replace(/\.git$/i, "");
+  const m = /^git@github\.com:([^\s?#]+)$/i.exec(s)
+    || /^ssh:\/\/git@github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^https:\/\/github\.com\/([^\s?#]+)$/i.exec(s)
+    || /^([^\s:?#]+\/[^\s:?#]+)$/.exec(s);
+  return m && OWNER_REPO.test(m[1]) ? m[1].toLowerCase() : "";
+};
+const [liveRaw, syncRaw, originRaw, expectedRemote] = process.argv.slice(2);
+const status = JSON.parse(syncRaw);
+if (!status || typeof status !== "object" || Array.isArray(status)) {
+  throw new Error("Invalid JSON status object from edu sync --status --json");
+}
+if (typeof status.vault !== "string" || !status.vault.trim()) {
+  throw new Error("edu sync --status --json did not return a nonempty string vault path");
+}
+const live = real(liveRaw);
+const synced = real(status.vault);
+if (synced !== live) throw new Error("Cached sync vault (" + synced + ") disagrees with live brain Git root (" + live + ")");
+const gotRemote = normRemote(originRaw);
+if (gotRemote !== expectedRemote.toLowerCase()) throw new Error("Live vault origin mismatch: " + (gotRemote || "<unrecognized>"));
+'@ | node - $liveVault $syncRaw $originUrl $expectedRemote
   if ($LASTEXITCODE -ne 0) { throw 'Live vault origin or sync --status validation failed' }
 } finally {
   foreach ($v in $gitVars) {
@@ -337,91 +423,190 @@ try {
   }
 }
 
-# 3) Copy EDU_HOME, live vault, verified absolute home path, and parsed Codex mcp_servers.edu subtree
+# 3) Copy physical home & live vault, save absolute alias, and snapshot parsed mcp_servers.edu
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $backupRoot $stamp
 New-Item -ItemType Directory -Force -Path $backup | Out-Null
-Copy-Item -Recurse -Force $env:EDU_HOME (Join-Path $backup 'edu-home')
+# On Windows, ensure the backup directory is accessible only to you, SYSTEM, and Administrators
+if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+  & icacls $backup /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+}
+Copy-Item -Recurse -Force $physicalHome (Join-Path $backup 'edu-home')
 Copy-Item -Recurse -Force $liveVault (Join-Path $backup 'vault')
-Set-Content -LiteralPath (Join-Path $backup 'edu-home.txt') -Value $env:EDU_HOME -Encoding utf8
-& node -e '
-  const fs = require("node:fs"), path = require("node:path");
-  const [cfg, outDir] = process.argv.slice(1);
-  const keyParts = key => {
-    const parts = []; let rest = key.trim();
-    while (rest) {
-      const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest) || /^'\''([^'\'']*)'\''/.exec(rest) || /^([A-Za-z0-9_-]+)/.exec(rest);
-      if (!m) return null;
-      parts.push(m[0].startsWith("\"") ? m[1].replace(/\\(.)/g, "$1") : m[1]);
-      rest = rest.slice(m[0].length).trimStart();
-      if (!rest) break;
-      if (!rest.startsWith(".")) return null;
-      rest = rest.slice(1).trimStart();
-    }
-    return parts.length ? parts : null;
-  };
-  const keyEnd = line => {
-    let q = "";
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
-      if (c === "\"" || c === "'\''") q = c; else if (c === "=") return i; else if (c === "#" || c === "[" || c === "{") return -1;
-    }
-    return -1;
-  };
-  const openDepth = value => {
-    let d = 0, q = "";
-    for (let i = 0; i < value.length; i++) {
-      const c = value[i];
-      if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
-      if (c === "#") break;
-      if (c === "\"" || c === "'\''") q = c; else if (c === "[" || c === "{") d++; else if (c === "]" || c === "}") d--;
-    }
-    return d;
-  };
-  const scanToml = text => {
-    const out = []; let table = [], ml = "", depth = 0;
-    for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
-      const t = raw.trim();
-      if (ml) { if (t.includes(ml)) ml = ""; out.push({ raw, table, cont: true }); continue; }
-      if (depth > 0) { depth = Math.max(0, depth + openDepth(t)); out.push({ raw, table, cont: true }); continue; }
-      const hm = !t || t.startsWith("#") ? null : /^\[(\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(t);
-      if (hm) { const p = keyParts(hm[2]); if (!p) throw new Error("Invalid TOML header"); table = p; out.push({ raw, table, header: p, cont: false }); continue; }
-      const eq = !t || t.startsWith("#") ? -1 : keyEnd(t);
-      if (eq > 0) {
-        const kp = keyParts(t.slice(0, eq)), val = t.slice(eq + 1).trim();
-        out.push({ raw, table, key: kp, cont: false });
-        for (const q of ["\"\"\"", "'\'''\'''\''"]) if (val.startsWith(q) && val.split(q).length === 2) ml = q;
-        if (!ml) depth = Math.max(0, openDepth(val));
-        continue;
+@'
+const fs = require("node:fs");
+const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
+
+function parseToml(src) {
+  const s = src.replace(/\r\n/g, "\n");
+  let i = 0, n = s.length;
+  const fail = msg => { throw new Error("TOML parse error at offset " + i + ": " + msg); };
+  const skipWs = () => { while (i < n && (s[i] === " " || s[i] === "\t")) i++; };
+  const skipWsNl = () => { while (i < n) { if (s[i] === " " || s[i] === "\t" || s[i] === "\n") i++; else if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; } else break; } };
+  const skipToNl = () => { skipWs(); if (i < n && s[i] === "#") while (i < n && s[i] !== "\n") i++; if (i < n) { if (s[i] !== "\n") fail("unexpected trailing token"); i++; } };
+  const readHex = len => { const h = s.slice(i, i + len); if (!/^[0-9A-Fa-f]+$/.test(h) || h.length !== len) fail("bad unicode escape"); i += len; const cp = parseInt(h, 16); if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail("bad unicode scalar"); return String.fromCodePoint(cp); };
+  const readEsc = () => { if (i >= n) fail("unterminated escape"); const c = s[i++]; return c === "b" ? "\b" : c === "t" ? "\t" : c === "n" ? "\n" : c === "f" ? "\f" : c === "r" ? "\r" : c === "\"" ? "\"" : c === "\\" ? "\\" : c === "u" ? readHex(4) : c === "U" ? readHex(8) : fail("invalid escape"); };
+  const readBasic = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("\"\"\"", i)) { let q = 0; while (s[i + q] === "\"") q++; if (q > 5) fail("too many quotes"); out += "\"".repeat(q - 3); i += q; return out; }
+        if (s[i] === "\\") { let j = i + 1; while (j < n && (s[j] === " " || s[j] === "\t")) j++; if (s[j] === "\n") { i = j + 1; while (i < n && (s[i] === " " || s[i] === "\t" || s[i] === "\n")) i++; continue; } i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "\"") { i++; return out; } if (c === "\n") fail("unterminated string"); if (c === "\\") { i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
       }
-      out.push({ raw, table, cont: false });
     }
-    if (ml || depth !== 0) throw new Error("Unclosed multiline string or bracket in TOML");
-    return out;
+    fail("unterminated string");
   };
-  const isEduPath = p => Array.isArray(p) && p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
-  const kept = [];
-  if (fs.existsSync(cfg)) {
-    let inEduKey = false;
-    for (const item of scanToml(fs.readFileSync(cfg, "utf8"))) {
-      if (item.header) { inEduKey = false; if (isEduPath(item.header)) kept.push(item.raw); continue; }
-      if (item.cont) { if (inEduKey || isEduPath(item.table)) kept.push(item.raw); continue; }
-      if (item.key) {
-        inEduKey = isEduPath(item.table.concat(item.key));
-        if (inEduKey) {
-          if (!isEduPath(item.table) && item.table.length && !kept.includes("[" + item.table.join(".") + "]")) kept.push("[" + item.table.join(".") + "]");
-          kept.push(item.raw);
-        }
-        continue;
+  const readLit = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("'''", i)) { let q = 0; while (s[i + q] === "'") q++; if (q > 5) fail("too many quotes"); out += "'".repeat(q - 3); i += q; return out; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "'") { i++; return out; } if (c === "\n") fail("unterminated literal");
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
       }
-      inEduKey = false;
-      if (isEduPath(item.table)) kept.push(item.raw);
+    }
+    fail("unterminated literal");
+  };
+  const readKeyPart = () => { skipWs(); if (s[i] === "\"") return readBasic(false); if (s[i] === "'") return readLit(false); const st = i; while (i < n && /[A-Za-z0-9_-]/.test(s[i])) i++; if (i === st) fail("expected key"); return s.slice(st, i); };
+  const readKeyPath = () => { const p = [readKeyPart()]; while (true) { skipWs(); if (s[i] !== ".") break; i++; p.push(readKeyPart()); } return p; };
+  const readScalar = () => {
+    const st = i; while (i < n && !/[ \t\n#,\[\]{}]/.test(s[i])) i++; const tok = s.slice(st, i); if (!tok) fail("expected value");
+    if (tok === "true") return true; if (tok === "false") return false;
+    if (/^[+-]?(?:inf|nan)$/.test(tok) || /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$/.test(tok) || /^\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(tok)) return { __tomlRaw: tok };
+    if (/^0x[0-9a-fA-F](?:_?[0-9a-fA-F])*$/.test(tok)) return parseInt(tok.replace(/_/g, ""), 16);
+    if (/^0o[0-7](?:_?[0-7])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 8);
+    if (/^0b[01](?:_?[01])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 2);
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)$/.test(tok)) return Number(tok.replace(/_/g, ""));
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(tok) && (tok.includes(".") || /[eE]/.test(tok))) return Number(tok.replace(/_/g, ""));
+    fail("invalid token " + tok);
+  };
+  const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+  const staticObjs = new WeakSet(), definedTables = new WeakSet();
+  const assignKey = (target, kp, val, inInline) => {
+    let cur = target;
+    for (let k = 0; k < kp.length - 1; k++) {
+      const part = kp[k];
+      if (!(part in cur)) { cur[part] = {}; if (inInline) staticObjs.add(cur[part]); }
+      else if (!isPlain(cur[part]) || (!inInline && staticObjs.has(cur[part]))) fail("cannot extend " + part);
+      cur = cur[part];
+    }
+    const leaf = kp[kp.length - 1];
+    if (Object.prototype.hasOwnProperty.call(cur, leaf)) fail("duplicate key " + leaf);
+    cur[leaf] = val;
+  };
+  const readInline = () => {
+    i++; const obj = {}; staticObjs.add(obj); definedTables.add(obj); skipWs();
+    if (s[i] !== "}") {
+      while (true) {
+        skipWs(); const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+        assignKey(obj, kp, readVal(), true); skipWs();
+        if (s[i] === ",") { i++; skipWs(); if (s[i] === "}") fail("trailing comma"); continue; }
+        if (s[i] === "}") break; fail("expected , or }");
+      }
+    }
+    i++; return obj;
+  };
+  const readArr = () => {
+    i++; const arr = []; staticObjs.add(arr); skipWsNl();
+    while (i < n && s[i] !== "]") { arr.push(readVal()); skipWsNl(); if (s[i] === ",") { i++; skipWsNl(); continue; } if (s[i] === "]") break; fail("expected , or ]"); }
+    if (s[i] !== "]") fail("unterminated array"); i++; return arr;
+  };
+  const readVal = () => {
+    skipWs();
+    if (s.startsWith("\"\"\"", i)) return readBasic(true); if (s[i] === "\"") return readBasic(false);
+    if (s.startsWith("'''", i)) return readLit(true); if (s[i] === "'") return readLit(false);
+    if (s[i] === "[") return readArr(); if (s[i] === "{") return readInline();
+    return readScalar();
+  };
+  const root = {}; let curTable = root;
+  while (i < n) {
+    skipWs(); if (i >= n) break;
+    if (s[i] === "\n") { i++; continue; }
+    if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; if (i < n) i++; continue; }
+    if (s[i] === "[") {
+      const isArr = s[i + 1] === "["; i += isArr ? 2 : 1; const kp = readKeyPath(); skipWs();
+      if (isArr) { if (!s.startsWith("]]", i)) fail("expected ]]"); i += 2; } else { if (s[i] !== "]") fail("expected ]"); i++; }
+      skipToNl();
+      let cur = root;
+      for (let k = 0; k < kp.length - 1; k++) {
+        const part = kp[k]; if (!(part in cur)) cur[part] = {};
+        let next = cur[part]; if (Array.isArray(next)) next = next[next.length - 1];
+        if (!isPlain(next) || staticObjs.has(next)) fail("cannot reopen " + part); cur = next;
+      }
+      const leaf = kp[kp.length - 1];
+      if (isArr) {
+        if (!(leaf in cur)) cur[leaf] = []; if (!Array.isArray(cur[leaf]) || staticObjs.has(cur[leaf])) fail("expected table array");
+        const el = {}; definedTables.add(el); cur[leaf].push(el); curTable = el;
+      } else {
+        if (!(leaf in cur)) cur[leaf] = {}; if (!isPlain(cur[leaf]) || definedTables.has(cur[leaf]) || staticObjs.has(cur[leaf])) fail("duplicate table");
+        definedTables.add(cur[leaf]); curTable = cur[leaf];
+      }
+      continue;
+    }
+    const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+    assignKey(curTable, kp, readVal(), false); skipToNl();
+  }
+  return root;
+}
+
+const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+const fmtKey = k => /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+const fmtVal = v => {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "boolean" || typeof v === "number") return String(v);
+  if (v && typeof v === "object" && "__tomlRaw" in v) return v.__tomlRaw;
+  if (Array.isArray(v)) return "[" + v.map(fmtVal).join(", ") + "]";
+  if (isPlain(v)) return "{ " + Object.entries(v).map(([k, x]) => fmtKey(k) + " = " + fmtVal(x)).join(", ") + " }";
+  throw new Error("Unsupported TOML value");
+};
+const serializeSubtree = (prefix, obj) => {
+  const lines = ["[" + prefix.map(fmtKey).join(".") + "]"];
+  const subs = [], arrs = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (isPlain(v)) subs.push([k, v]);
+    else if (Array.isArray(v) && v.length && v.every(isPlain)) arrs.push([k, v]);
+    else lines.push(fmtKey(k) + " = " + fmtVal(v));
+  }
+  let out = lines.join("\n") + "\n";
+  for (const [k, v] of subs) out += "\n" + serializeSubtree(prefix.concat(k), v);
+  for (const [k, list] of arrs) {
+    for (const item of list) {
+      const body = serializeSubtree(prefix.concat(k), item).replace(/^\[/, "[[").replace(/\]\n/, "]]\n");
+      out += "\n" + body;
     }
   }
-  if (kept.length) fs.writeFileSync(path.join(outDir, "codex-edu-stanza.toml"), kept.join("\n").trimEnd() + "\n", "utf8");
-  else fs.writeFileSync(path.join(outDir, "codex-edu-stanza.absent"), "", "utf8");
-' -- $codexConfig $backup
+  return out;
+};
+const writePrivate = (file, data) => {
+  const fd = fs.openSync(file, "wx", 0o600);
+  try { fs.writeFileSync(fd, data, "utf8"); } finally { fs.closeSync(fd); }
+  if (process.platform !== "win32") fs.chmodSync(file, 0o600);
+};
+
+const [eduHomeAlias, cfg, outDir] = process.argv.slice(2);
+writePrivate(path.join(outDir, "edu-home.txt"), eduHomeAlias + "\n");
+let eduVal;
+if (fs.existsSync(cfg)) {
+  const parsed = parseToml(fs.readFileSync(cfg, "utf8"));
+  eduVal = parsed && isPlain(parsed.mcp_servers) ? parsed.mcp_servers.edu : undefined;
+}
+if (eduVal !== undefined) {
+  if (!isPlain(eduVal)) throw new Error("mcp_servers.edu must be a TOML table");
+  const stanza = serializeSubtree(["mcp_servers", "edu"], eduVal);
+  const check = parseToml(stanza);
+  if (!isDeepStrictEqual(check.mcp_servers && check.mcp_servers.edu, eduVal)) throw new Error("Snapshot verification failed");
+  writePrivate(path.join(outDir, "codex-edu-stanza.toml"), stanza);
+} else {
+  writePrivate(path.join(outDir, "codex-edu-stanza.absent"), "");
+}
+'@ | node - $homeAlias $codexConfig $backup
 if ($LASTEXITCODE -ne 0) { throw 'Failed to snapshot Codex mcp_servers.edu configuration' }
 $env:EDU_BACKUP = $backup
 Write-Host "Backup written to: $backup"
@@ -442,6 +627,8 @@ empty, relative, or not an existing directory) so automatic workspace migration,
 
 ### Standard update (recommended — verified against `SHA256SUMS`)
 
+**macOS / Linux:**
+
 ```bash
 (
   set -euo pipefail
@@ -453,6 +640,27 @@ empty, relative, or not an existing directory) so automatic workspace migration,
     && edu --version \
     && EDU_HOME="$edu_home" edu doctor
 )
+```
+
+**Windows PowerShell:**
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (-not $env:EDU_BACKUP) { throw 'Set EDU_BACKUP to the Step 1 backup directory' }
+$eduHome = (Get-Content -Raw -LiteralPath (Join-Path $env:EDU_BACKUP 'edu-home.txt')).Trim()
+if (-not $eduHome -or -not [System.IO.Path]::IsPathFullyQualified($eduHome) -or -not (Test-Path -LiteralPath $eduHome -PathType Container)) {
+  throw "Verified absolute EDU_HOME directory not found: $eduHome"
+}
+$prev = $env:EDU_HOME
+try {
+  $env:EDU_HOME = $eduHome
+  edu update --check; if ($LASTEXITCODE -ne 0) { throw 'edu update --check failed' }
+  edu update v8.0.0; if ($LASTEXITCODE -ne 0) { throw 'edu update v8.0.0 failed' }
+  edu --version; if ($LASTEXITCODE -ne 0) { throw 'edu --version failed' }
+  edu doctor; if ($LASTEXITCODE -ne 0) { throw 'edu doctor failed' }
+} finally {
+  if ($null -eq $prev) { Remove-Item Env:EDU_HOME -ErrorAction SilentlyContinue } else { $env:EDU_HOME = $prev }
+}
 ```
 
 Or download, verify `SHA256SUMS`, and install the release tarball directly in one chained command so
@@ -491,7 +699,9 @@ install. It runs `edu mcp` over local `stdio` with no OAuth or network setup req
 
 ### Optional: Antigravity (`agy`) vs Gemini CLI
 
-- **Antigravity (`agy`):** refresh the native plugin using the verified absolute `EDU_HOME` (aborting if `edu-home.txt` is missing, empty, or relative):
+- **Antigravity (`agy`) — refresh via `edu setup`:** verify `edu-home.txt` is a nonempty absolute
+  directory before invoking `edu setup`:
+
   ```bash
   (
     set -euo pipefail
@@ -500,9 +710,26 @@ install. It runs `edu mcp` over local `stdio` with no OAuth or network setup req
     [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
     EDU_HOME="$edu_home" edu setup
   )
-  # Or install the packaged plugin directly:
+  ```
+
+  ```powershell
+  $ErrorActionPreference = 'Stop'
+  if (-not $env:EDU_BACKUP) { throw 'Set EDU_BACKUP to the Step 1 backup directory' }
+  $eduHome = (Get-Content -Raw -LiteralPath (Join-Path $env:EDU_BACKUP 'edu-home.txt')).Trim()
+  if (-not $eduHome -or -not [System.IO.Path]::IsPathFullyQualified($eduHome) -or -not (Test-Path -LiteralPath $eduHome -PathType Container)) {
+    throw "Verified absolute EDU_HOME directory not found: $eduHome"
+  }
+  $prev = $env:EDU_HOME
+  try { $env:EDU_HOME = $eduHome; edu setup; if ($LASTEXITCODE -ne 0) { throw 'edu setup failed' } }
+  finally { if ($null -eq $prev) { Remove-Item Env:EDU_HOME -ErrorAction SilentlyContinue } else { $env:EDU_HOME = $prev } }
+  ```
+
+  Or install the packaged Antigravity plugin directly (standalone, independent of `edu-home.txt`):
+
+  ```bash
   agy plugin install "$(npm root -g)/edu-agent/plugins/agy"
   ```
+
 - **Gemini CLI:** copy and adapt the starter extension manifest at
   `templates/gemini-extension.json` (which references `EDU.md`, `edu mcp` over `stdio` without
   forcing `EDU_AGENT=agy`, and the bundled `skills/` directory).
@@ -516,6 +743,7 @@ to be dropped in non-default setups. v8 adds `--home <path>` and `--profile <per
 directly to `edu mcp`.
 
 1. Refresh the Codex integration using the verified absolute `EDU_HOME` (never run `edu setup` with an empty or unverified `EDU_HOME`), then confirm Step 1 saved either `$EDU_BACKUP/codex-edu-stanza.toml` or `$EDU_BACKUP/codex-edu-stanza.absent` before editing `${CODEX_HOME:-$HOME/.codex}/config.toml`:
+
    ```bash
    (
      set -euo pipefail
@@ -525,6 +753,19 @@ directly to `edu mcp`.
      EDU_HOME="$edu_home" edu setup
    )
    ```
+
+   ```powershell
+   $ErrorActionPreference = 'Stop'
+   if (-not $env:EDU_BACKUP) { throw 'Set EDU_BACKUP to the Step 1 backup directory' }
+   $eduHome = (Get-Content -Raw -LiteralPath (Join-Path $env:EDU_BACKUP 'edu-home.txt')).Trim()
+   if (-not $eduHome -or -not [System.IO.Path]::IsPathFullyQualified($eduHome) -or -not (Test-Path -LiteralPath $eduHome -PathType Container)) {
+     throw "Verified absolute EDU_HOME directory not found: $eduHome"
+   }
+   $prev = $env:EDU_HOME
+   try { $env:EDU_HOME = $eduHome; edu setup; if ($LASTEXITCODE -ne 0) { throw 'edu setup failed' } }
+   finally { if ($null -eq $prev) { Remove-Item Env:EDU_HOME -ErrorAction SilentlyContinue } else { $env:EDU_HOME = $prev } }
+   ```
+
 2. Pin your home and profile via `args`, while **preserving `env_vars` (including `EDU_CREW_JOB`)
    and `env = { EDU_AGENT = "codex" }`** so crew worker mode and Codex agent attribution keep working:
 
@@ -667,145 +908,524 @@ Stop the local server with `Ctrl+C`.
 ## 5. Rollback
 
 Because v8 does not alter the vault format, rolling back reinstalls v7.1.0 against the **verified
-absolute `EDU_HOME` saved in `$EDU_BACKUP/edu-home.txt`**, parses Codex's `config.toml` with a
-TOML state machine to restore or remove **only the `mcp_servers.edu` subtree** (respecting
-multiline strings, arrays, inline tables, and quoted keys like `[mcp_servers."edu"]`), validates
-the resulting TOML before atomic replacement (aborting the downgrade if restoration fails or no
-verified marker exists), and restarts Codex and all other MCP hosts:
+absolute `EDU_HOME` saved in `$EDU_BACKUP/edu-home.txt`**, parses Codex's `config.toml` strictly
+with source ranges to replace or remove **only the `mcp_servers.edu` subtree** (preserving every
+unrelated byte, comment, and blank line verbatim), re-parses and deep-verifies the resulting TOML
+before atomic `0600` replacement (aborting the downgrade if parsing or restoration fails), and
+restarts Codex and all other MCP hosts:
+
+**macOS / Linux:**
 
 ```bash
 (
   set -euo pipefail
+  umask 077
   backup="${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}"
   edu_home="$(cat "$backup/edu-home.txt")"
   case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
   [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory missing: $edu_home" >&2; exit 1; }
   codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
 
-  # Parse TOML, replace or remove ONLY the mcp_servers.edu subtree, validate, and replace atomically
-  CODEX_CONFIG="$codex_config" BACKUP_DIR="$backup" node -e '
-    const fs = require("node:fs");
-    const path = require("node:path");
-    const crypto = require("node:crypto");
-    const cfg = process.env.CODEX_CONFIG;
-    const backup = process.env.BACKUP_DIR;
-    const stanzaFile = path.join(backup, "codex-edu-stanza.toml");
-    const absentFile = path.join(backup, "codex-edu-stanza.absent");
-    const hasStanza = fs.existsSync(stanzaFile);
-    const hasAbsent = fs.existsSync(absentFile);
-    if (hasStanza === hasAbsent) {
-      throw new Error("Backup must contain exactly one of codex-edu-stanza.toml or codex-edu-stanza.absent");
+  # Parse TOML with exact source spans, replace/remove ONLY mcp_servers.edu, re-parse & verify, atomic 0600 replace
+  node - "$codex_config" "$backup" <<'EOF'
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
+
+function parseToml(src) {
+  const s = src.replace(/\r\n/g, "\n");
+  let i = 0, n = s.length;
+  const fail = msg => { throw new Error("TOML parse error at offset " + i + ": " + msg); };
+  const skipWs = () => { while (i < n && (s[i] === " " || s[i] === "\t")) i++; };
+  const skipWsNl = () => { while (i < n) { if (s[i] === " " || s[i] === "\t" || s[i] === "\n") i++; else if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; } else break; } };
+  const skipToNl = () => { skipWs(); if (i < n && s[i] === "#") while (i < n && s[i] !== "\n") i++; if (i < n) { if (s[i] !== "\n") fail("unexpected trailing token"); i++; } };
+  const readHex = len => { const h = s.slice(i, i + len); if (!/^[0-9A-Fa-f]+$/.test(h) || h.length !== len) fail("bad unicode escape"); i += len; const cp = parseInt(h, 16); if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail("bad unicode scalar"); return String.fromCodePoint(cp); };
+  const readEsc = () => { if (i >= n) fail("unterminated escape"); const c = s[i++]; return c === "b" ? "\b" : c === "t" ? "\t" : c === "n" ? "\n" : c === "f" ? "\f" : c === "r" ? "\r" : c === "\"" ? "\"" : c === "\\" ? "\\" : c === "u" ? readHex(4) : c === "U" ? readHex(8) : fail("invalid escape"); };
+  const readBasic = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("\"\"\"", i)) { let q = 0; while (s[i + q] === "\"") q++; if (q > 5) fail("too many quotes"); out += "\"".repeat(q - 3); i += q; return out; }
+        if (s[i] === "\\") { let j = i + 1; while (j < n && (s[j] === " " || s[j] === "\t")) j++; if (s[j] === "\n") { i = j + 1; while (i < n && (s[i] === " " || s[i] === "\t" || s[i] === "\n")) i++; continue; } i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "\"") { i++; return out; } if (c === "\n") fail("unterminated string"); if (c === "\\") { i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
+      }
     }
-    const keyParts = key => {
-      const parts = [];
-      let rest = key.trim();
-      while (rest) {
-        const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest) || /^'\''([^'\'']*)'\''/.exec(rest) || /^([A-Za-z0-9_-]+)/.exec(rest);
-        if (!m) return null;
-        parts.push(m[0].startsWith("\"") ? m[1].replace(/\\(.)/g, "$1") : m[1]);
-        rest = rest.slice(m[0].length).trimStart();
-        if (!rest) break;
-        if (!rest.startsWith(".")) return null;
-        rest = rest.slice(1).trimStart();
+    fail("unterminated string");
+  };
+  const readLit = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("'''", i)) { let q = 0; while (s[i + q] === "'") q++; if (q > 5) fail("too many quotes"); out += "'".repeat(q - 3); i += q; return out; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "'") { i++; return out; } if (c === "\n") fail("unterminated literal");
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
       }
-      return parts.length ? parts : null;
-    };
-    const keyEnd = line => {
-      let q = "";
-      for (let i = 0; i < line.length; i++) {
-        const c = line[i];
-        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
-        if (c === "\"" || c === "'\''") q = c;
-        else if (c === "=") return i;
-        else if (c === "#" || c === "[" || c === "{") return -1;
-      }
-      return -1;
-    };
-    const openDepth = value => {
-      let d = 0, q = "";
-      for (let i = 0; i < value.length; i++) {
-        const c = value[i];
-        if (q) { if (c === "\\" && q === "\"") i++; else if (c === q) q = ""; continue; }
-        if (c === "#") break;
-        if (c === "\"" || c === "'\''") q = c;
-        else if (c === "[" || c === "{") d++;
-        else if (c === "]" || c === "}") d--;
-      }
-      return d;
-    };
-    const scanToml = text => {
-      const out = [];
-      let table = [], ml = "", depth = 0;
-      for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
-        const t = raw.trim();
-        if (ml) { if (t.includes(ml)) ml = ""; out.push({ raw, table, cont: true }); continue; }
-        if (depth > 0) { depth = Math.max(0, depth + openDepth(t)); out.push({ raw, table, cont: true }); continue; }
-        const hm = !t || t.startsWith("#") ? null : /^\[(\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(t);
-        if (hm) {
-          const p = keyParts(hm[2]);
-          if (!p) throw new Error("Invalid TOML table header: " + raw);
-          table = p;
-          out.push({ raw, table, header: p, cont: false });
-          continue;
-        }
-        const eq = !t || t.startsWith("#") ? -1 : keyEnd(t);
-        if (eq > 0) {
-          const kp = keyParts(t.slice(0, eq));
-          const val = t.slice(eq + 1).trim();
-          out.push({ raw, table, key: kp, cont: false });
-          for (const q of ["\"\"\"", "'\'''\'''\''"]) {
-            if (val.startsWith(q) && val.split(q).length === 2) ml = q;
-          }
-          if (!ml) depth = Math.max(0, openDepth(val));
-          continue;
-        }
-        out.push({ raw, table, cont: false });
-      }
-      if (ml || depth !== 0) throw new Error("Unclosed multiline string or bracket in TOML");
-      return out;
-    };
-    const isEduPath = p => Array.isArray(p) && p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
-    const stripEdu = text => {
-      const out = [];
-      let inEduKey = false;
-      for (const item of scanToml(text)) {
-        if (item.header) { inEduKey = false; if (!isEduPath(item.header)) out.push(item.raw); continue; }
-        if (item.cont) { if (!inEduKey && !isEduPath(item.table)) out.push(item.raw); continue; }
-        if (item.key) { inEduKey = isEduPath(item.table.concat(item.key)); if (!inEduKey) out.push(item.raw); continue; }
-        inEduKey = false;
-        if (!isEduPath(item.table)) out.push(item.raw);
-      }
-      return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
-    };
-    const atomicReplace = (target, content) => {
-      scanToml(content);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const tmp = target + "." + crypto.randomBytes(8).toString("hex") + ".tmp";
-      try {
-        fs.writeFileSync(tmp, content, "utf8");
-        fs.renameSync(tmp, target);
-      } catch (err) {
-        try { fs.unlinkSync(tmp); } catch {}
-        throw err;
-      }
-    };
-    const existing = fs.existsSync(cfg) ? fs.readFileSync(cfg, "utf8") : "";
-    const cleaned = existing ? stripEdu(existing) : "";
-    if (hasStanza) {
-      const stanza = fs.readFileSync(stanzaFile, "utf8").replace(/\r\n/g, "\n").trim();
-      if (!stanza) throw new Error("Saved codex-edu-stanza.toml is empty");
-      scanToml(stanza);
-      const next = cleaned ? cleaned + "\n\n" + stanza + "\n" : stanza + "\n";
-      atomicReplace(cfg, next);
-    } else if (fs.existsSync(cfg)) {
-      atomicReplace(cfg, cleaned ? cleaned + "\n" : "");
     }
-  '
+    fail("unterminated literal");
+  };
+  const readKeyPart = () => { skipWs(); if (s[i] === "\"") return readBasic(false); if (s[i] === "'") return readLit(false); const st = i; while (i < n && /[A-Za-z0-9_-]/.test(s[i])) i++; if (i === st) fail("expected key"); return s.slice(st, i); };
+  const readKeyPath = () => { const p = [readKeyPart()]; while (true) { skipWs(); if (s[i] !== ".") break; i++; p.push(readKeyPart()); } return p; };
+  const readScalar = () => {
+    const st = i; while (i < n && !/[ \t\n#,\[\]{}]/.test(s[i])) i++; const tok = s.slice(st, i); if (!tok) fail("expected value");
+    if (tok === "true") return true; if (tok === "false") return false;
+    if (/^[+-]?(?:inf|nan)$/.test(tok) || /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$/.test(tok) || /^\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(tok)) return { __tomlRaw: tok };
+    if (/^0x[0-9a-fA-F](?:_?[0-9a-fA-F])*$/.test(tok)) return parseInt(tok.replace(/_/g, ""), 16);
+    if (/^0o[0-7](?:_?[0-7])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 8);
+    if (/^0b[01](?:_?[01])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 2);
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)$/.test(tok)) return Number(tok.replace(/_/g, ""));
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(tok) && (tok.includes(".") || /[eE]/.test(tok))) return Number(tok.replace(/_/g, ""));
+    fail("invalid token " + tok);
+  };
+  const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+  const inlineMeta = new WeakMap(), staticObjs = new WeakSet(), definedTables = new WeakSet();
+  const assignKey = (target, kp, val, inInline) => {
+    let cur = target;
+    for (let k = 0; k < kp.length - 1; k++) {
+      const part = kp[k];
+      if (!(part in cur)) { cur[part] = {}; if (inInline) staticObjs.add(cur[part]); }
+      else if (!isPlain(cur[part]) || (!inInline && staticObjs.has(cur[part]))) fail("cannot extend " + part);
+      cur = cur[part];
+    }
+    const leaf = kp[kp.length - 1];
+    if (Object.prototype.hasOwnProperty.call(cur, leaf)) fail("duplicate key " + leaf);
+    cur[leaf] = val;
+  };
+  const readInline = () => {
+    const openPos = i; i++; const obj = {}; staticObjs.add(obj); definedTables.add(obj); const entries = []; skipWs();
+    if (s[i] !== "}") {
+      while (true) {
+        skipWs(); const entryStart = i; const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+        const val = readVal(); const entryEnd = i; assignKey(obj, kp, val, true); entries.push({ path: kp, start: entryStart, end: entryEnd }); skipWs();
+        if (s[i] === ",") { i++; skipWs(); if (s[i] === "}") fail("trailing comma"); continue; }
+        if (s[i] === "}") break; fail("expected , or }");
+      }
+    }
+    const closePos = i; i++; inlineMeta.set(obj, { openPos, closePos, entries }); return obj;
+  };
+  const readArr = () => {
+    i++; const arr = []; staticObjs.add(arr); skipWsNl();
+    while (i < n && s[i] !== "]") { arr.push(readVal()); skipWsNl(); if (s[i] === ",") { i++; skipWsNl(); continue; } if (s[i] === "]") break; fail("expected , or ]"); }
+    if (s[i] !== "]") fail("unterminated array"); i++; return arr;
+  };
+  const readVal = () => {
+    skipWs();
+    if (s.startsWith("\"\"\"", i)) return readBasic(true); if (s[i] === "\"") return readBasic(false);
+    if (s.startsWith("'''", i)) return readLit(true); if (s[i] === "'") return readLit(false);
+    if (s[i] === "[") return readArr(); if (s[i] === "{") return readInline();
+    return readScalar();
+  };
+  const root = {}, eduSpans = []; let curTable = root, curPath = [], activeEduStart = null, inlineMcp = null;
+  const isEdu = p => p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
+  while (i < n) {
+    const lineStart = i; skipWs(); if (i >= n) break;
+    if (s[i] === "\n") { i++; continue; }
+    if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; if (i < n) i++; continue; }
+    if (s[i] === "[") {
+      if (activeEduStart !== null) { eduSpans.push({ start: activeEduStart, end: lineStart }); activeEduStart = null; }
+      const isArr = s[i + 1] === "["; i += isArr ? 2 : 1; const kp = readKeyPath(); skipWs();
+      if (isArr) { if (!s.startsWith("]]", i)) fail("expected ]]"); i += 2; } else { if (s[i] !== "]") fail("expected ]"); i++; }
+      skipToNl();
+      let cur = root;
+      for (let k = 0; k < kp.length - 1; k++) {
+        const part = kp[k]; if (!(part in cur)) cur[part] = {};
+        let next = cur[part]; if (Array.isArray(next)) next = next[next.length - 1];
+        if (!isPlain(next) || staticObjs.has(next)) fail("cannot reopen " + part); cur = next;
+      }
+      const leaf = kp[kp.length - 1];
+      if (isArr) {
+        if (!(leaf in cur)) cur[leaf] = []; if (!Array.isArray(cur[leaf]) || staticObjs.has(cur[leaf])) fail("expected table array");
+        const el = {}; definedTables.add(el); cur[leaf].push(el); curTable = el;
+      } else {
+        if (!(leaf in cur)) cur[leaf] = {}; if (!isPlain(cur[leaf]) || definedTables.has(cur[leaf]) || staticObjs.has(cur[leaf])) fail("duplicate table");
+        definedTables.add(cur[leaf]); curTable = cur[leaf];
+      }
+      curPath = kp; if (isEdu(kp)) activeEduStart = lineStart; continue;
+    }
+    const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+    const val = readVal(); skipToNl(); const stmtEnd = i;
+    assignKey(curTable, kp, val, false);
+    const full = curPath.concat(kp);
+    if (activeEduStart === null && isEdu(full)) eduSpans.push({ start: lineStart, end: stmtEnd });
+    if (full.length === 1 && full[0] === "mcp_servers" && inlineMeta.has(val)) inlineMcp = { start: lineStart, end: stmtEnd, meta: inlineMeta.get(val) };
+  }
+  if (activeEduStart !== null) eduSpans.push({ start: activeEduStart, end: n });
+  return { root, eduSpans, inlineMcp, text: s };
+}
+
+const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+const fmtKey = k => /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+const fmtVal = v => {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "boolean" || typeof v === "number") return String(v);
+  if (v && typeof v === "object" && "__tomlRaw" in v) return v.__tomlRaw;
+  if (Array.isArray(v)) return "[" + v.map(fmtVal).join(", ") + "]";
+  if (isPlain(v)) return "{ " + Object.entries(v).map(([k, x]) => fmtKey(k) + " = " + fmtVal(x)).join(", ") + " }";
+  throw new Error("Unsupported TOML value");
+};
+const serializeSubtree = (prefix, obj) => {
+  const lines = ["[" + prefix.map(fmtKey).join(".") + "]"];
+  const subs = [], arrs = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (isPlain(v)) subs.push([k, v]);
+    else if (Array.isArray(v) && v.length && v.every(isPlain)) arrs.push([k, v]);
+    else lines.push(fmtKey(k) + " = " + fmtVal(v));
+  }
+  let out = lines.join("\n") + "\n";
+  for (const [k, v] of subs) out += "\n" + serializeSubtree(prefix.concat(k), v);
+  for (const [k, list] of arrs) {
+    for (const item of list) {
+      const body = serializeSubtree(prefix.concat(k), item).replace(/^\[/, "[[").replace(/\]\n/, "]]\n");
+      out += "\n" + body;
+    }
+  }
+  return out;
+};
+const withoutEdu = obj => {
+  const clone = structuredClone(obj);
+  if (clone && isPlain(clone.mcp_servers)) {
+    delete clone.mcp_servers.edu;
+    if (!Object.keys(clone.mcp_servers).length) delete clone.mcp_servers;
+  }
+  return clone;
+};
+
+const [cfg, backup] = process.argv.slice(2);
+const stanzaFile = path.join(backup, "codex-edu-stanza.toml");
+const absentFile = path.join(backup, "codex-edu-stanza.absent");
+const hasStanza = fs.existsSync(stanzaFile);
+const hasAbsent = fs.existsSync(absentFile);
+if (hasStanza === hasAbsent) throw new Error("Backup must contain exactly one of codex-edu-stanza.toml or codex-edu-stanza.absent");
+
+let savedEdu;
+if (hasStanza) {
+  const stanzaText = fs.readFileSync(stanzaFile, "utf8");
+  const parsedStanza = parseToml(stanzaText);
+  savedEdu = parsedStanza.root && isPlain(parsedStanza.root.mcp_servers) ? parsedStanza.root.mcp_servers.edu : undefined;
+  if (!isPlain(savedEdu)) throw new Error("Saved codex-edu-stanza.toml does not define a valid mcp_servers.edu table");
+}
+
+const existingExists = fs.existsSync(cfg);
+if (!existingExists && !hasStanza) process.exit(0);
+const origText = existingExists ? fs.readFileSync(cfg, "utf8") : "";
+const parsed = parseToml(origText);
+let nextText;
+if (parsed.inlineMcp) {
+  const { start, end, meta } = parsed.inlineMcp;
+  const kept = meta.entries.filter(e => e.path[0] !== "edu").map(e => parsed.text.slice(e.start, e.end));
+  if (savedEdu !== undefined) {
+    kept.push("edu = " + fmtVal(savedEdu));
+    nextText = parsed.text.slice(0, meta.openPos) + "{ " + kept.join(", ") + " }" + parsed.text.slice(meta.closePos + 1);
+  } else if (kept.length) {
+    nextText = parsed.text.slice(0, meta.openPos) + "{ " + kept.join(", ") + " }" + parsed.text.slice(meta.closePos + 1);
+  } else {
+    nextText = parsed.text.slice(0, start) + parsed.text.slice(end);
+  }
+} else {
+  let spliced = parsed.text;
+  for (const span of parsed.eduSpans.slice().sort((a, b) => b.start - a.start)) {
+    spliced = spliced.slice(0, span.start) + spliced.slice(span.end);
+  }
+  if (savedEdu !== undefined) {
+    const sep = spliced.length === 0 ? "" : spliced.endsWith("\n\n") ? "" : spliced.endsWith("\n") ? "\n" : "\n\n";
+    nextText = spliced + sep + serializeSubtree(["mcp_servers", "edu"], savedEdu);
+  } else {
+    nextText = spliced;
+  }
+}
+
+// Re-parse and verify full TOML before atomic 0600 replacement
+const reparsed = parseToml(nextText);
+if (!isDeepStrictEqual(withoutEdu(reparsed.root), withoutEdu(parsed.root))) {
+  throw new Error("Rollback verification failed: unrelated TOML keys changed");
+}
+const gotEdu = reparsed.root && isPlain(reparsed.root.mcp_servers) ? reparsed.root.mcp_servers.edu : undefined;
+if (savedEdu !== undefined ? !isDeepStrictEqual(gotEdu, savedEdu) : gotEdu !== undefined) {
+  throw new Error("Rollback verification failed: mcp_servers.edu mismatch");
+}
+fs.mkdirSync(path.dirname(cfg), { recursive: true, mode: 0o700 });
+const tmp = cfg + "." + crypto.randomBytes(8).toString("hex") + ".tmp";
+const fd = fs.openSync(tmp, "wx", 0o600);
+try {
+  fs.writeFileSync(fd, nextText, "utf8");
+  fs.closeSync(fd);
+  if (process.platform !== "win32") fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, cfg);
+} catch (err) {
+  try { fs.unlinkSync(tmp); } catch {}
+  throw err;
+}
+EOF
 
   EDU_HOME="$edu_home" edu update v7.1.0 \
     && EDU_HOME="$edu_home" edu setup \
     && EDU_HOME="$edu_home" edu doctor
 )
+```
+
+**Windows PowerShell:**
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (-not $env:EDU_BACKUP) { throw 'Set EDU_BACKUP to the Step 1 backup directory' }
+$backup = $env:EDU_BACKUP
+$eduHome = (Get-Content -Raw -LiteralPath (Join-Path $backup 'edu-home.txt')).Trim()
+if (-not $eduHome -or -not [System.IO.Path]::IsPathFullyQualified($eduHome) -or -not (Test-Path -LiteralPath $eduHome -PathType Container)) {
+  throw "Verified absolute EDU_HOME directory not found: $eduHome"
+}
+$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$codexConfig = Join-Path $codexHome 'config.toml'
+
+# Parse TOML with exact source spans, replace/remove ONLY mcp_servers.edu, re-parse & verify, atomic replace
+@'
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
+
+function parseToml(src) {
+  const s = src.replace(/\r\n/g, "\n");
+  let i = 0, n = s.length;
+  const fail = msg => { throw new Error("TOML parse error at offset " + i + ": " + msg); };
+  const skipWs = () => { while (i < n && (s[i] === " " || s[i] === "\t")) i++; };
+  const skipWsNl = () => { while (i < n) { if (s[i] === " " || s[i] === "\t" || s[i] === "\n") i++; else if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; } else break; } };
+  const skipToNl = () => { skipWs(); if (i < n && s[i] === "#") while (i < n && s[i] !== "\n") i++; if (i < n) { if (s[i] !== "\n") fail("unexpected trailing token"); i++; } };
+  const readHex = len => { const h = s.slice(i, i + len); if (!/^[0-9A-Fa-f]+$/.test(h) || h.length !== len) fail("bad unicode escape"); i += len; const cp = parseInt(h, 16); if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail("bad unicode scalar"); return String.fromCodePoint(cp); };
+  const readEsc = () => { if (i >= n) fail("unterminated escape"); const c = s[i++]; return c === "b" ? "\b" : c === "t" ? "\t" : c === "n" ? "\n" : c === "f" ? "\f" : c === "r" ? "\r" : c === "\"" ? "\"" : c === "\\" ? "\\" : c === "u" ? readHex(4) : c === "U" ? readHex(8) : fail("invalid escape"); };
+  const readBasic = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("\"\"\"", i)) { let q = 0; while (s[i + q] === "\"") q++; if (q > 5) fail("too many quotes"); out += "\"".repeat(q - 3); i += q; return out; }
+        if (s[i] === "\\") { let j = i + 1; while (j < n && (s[j] === " " || s[j] === "\t")) j++; if (s[j] === "\n") { i = j + 1; while (i < n && (s[i] === " " || s[i] === "\t" || s[i] === "\n")) i++; continue; } i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "\"") { i++; return out; } if (c === "\n") fail("unterminated string"); if (c === "\\") { i++; out += readEsc(); continue; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
+      }
+    }
+    fail("unterminated string");
+  };
+  const readLit = multi => {
+    i += multi ? 3 : 1; if (multi && s[i] === "\n") i++; let out = "";
+    while (i < n) {
+      if (multi) {
+        if (s.startsWith("'''", i)) { let q = 0; while (s[i + q] === "'") q++; if (q > 5) fail("too many quotes"); out += "'".repeat(q - 3); i += q; return out; }
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) fail("control char"); out += s[i++];
+      } else {
+        const c = s[i]; if (c === "'") { i++; return out; } if (c === "\n") fail("unterminated literal");
+        const code = s.charCodeAt(i); if ((code < 0x20 && code !== 0x09) || code === 0x7f) fail("control char"); out += s[i++];
+      }
+    }
+    fail("unterminated literal");
+  };
+  const readKeyPart = () => { skipWs(); if (s[i] === "\"") return readBasic(false); if (s[i] === "'") return readLit(false); const st = i; while (i < n && /[A-Za-z0-9_-]/.test(s[i])) i++; if (i === st) fail("expected key"); return s.slice(st, i); };
+  const readKeyPath = () => { const p = [readKeyPart()]; while (true) { skipWs(); if (s[i] !== ".") break; i++; p.push(readKeyPart()); } return p; };
+  const readScalar = () => {
+    const st = i; while (i < n && !/[ \t\n#,\[\]{}]/.test(s[i])) i++; const tok = s.slice(st, i); if (!tok) fail("expected value");
+    if (tok === "true") return true; if (tok === "false") return false;
+    if (/^[+-]?(?:inf|nan)$/.test(tok) || /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$/.test(tok) || /^\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(tok)) return { __tomlRaw: tok };
+    if (/^0x[0-9a-fA-F](?:_?[0-9a-fA-F])*$/.test(tok)) return parseInt(tok.replace(/_/g, ""), 16);
+    if (/^0o[0-7](?:_?[0-7])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 8);
+    if (/^0b[01](?:_?[01])*$/.test(tok)) return parseInt(tok.slice(2).replace(/_/g, ""), 2);
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)$/.test(tok)) return Number(tok.replace(/_/g, ""));
+    if (/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(tok) && (tok.includes(".") || /[eE]/.test(tok))) return Number(tok.replace(/_/g, ""));
+    fail("invalid token " + tok);
+  };
+  const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+  const inlineMeta = new WeakMap(), staticObjs = new WeakSet(), definedTables = new WeakSet();
+  const assignKey = (target, kp, val, inInline) => {
+    let cur = target;
+    for (let k = 0; k < kp.length - 1; k++) {
+      const part = kp[k];
+      if (!(part in cur)) { cur[part] = {}; if (inInline) staticObjs.add(cur[part]); }
+      else if (!isPlain(cur[part]) || (!inInline && staticObjs.has(cur[part]))) fail("cannot extend " + part);
+      cur = cur[part];
+    }
+    const leaf = kp[kp.length - 1];
+    if (Object.prototype.hasOwnProperty.call(cur, leaf)) fail("duplicate key " + leaf);
+    cur[leaf] = val;
+  };
+  const readInline = () => {
+    const openPos = i; i++; const obj = {}; staticObjs.add(obj); definedTables.add(obj); const entries = []; skipWs();
+    if (s[i] !== "}") {
+      while (true) {
+        skipWs(); const entryStart = i; const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+        const val = readVal(); const entryEnd = i; assignKey(obj, kp, val, true); entries.push({ path: kp, start: entryStart, end: entryEnd }); skipWs();
+        if (s[i] === ",") { i++; skipWs(); if (s[i] === "}") fail("trailing comma"); continue; }
+        if (s[i] === "}") break; fail("expected , or }");
+      }
+    }
+    const closePos = i; i++; inlineMeta.set(obj, { openPos, closePos, entries }); return obj;
+  };
+  const readArr = () => {
+    i++; const arr = []; staticObjs.add(arr); skipWsNl();
+    while (i < n && s[i] !== "]") { arr.push(readVal()); skipWsNl(); if (s[i] === ",") { i++; skipWsNl(); continue; } if (s[i] === "]") break; fail("expected , or ]"); }
+    if (s[i] !== "]") fail("unterminated array"); i++; return arr;
+  };
+  const readVal = () => {
+    skipWs();
+    if (s.startsWith("\"\"\"", i)) return readBasic(true); if (s[i] === "\"") return readBasic(false);
+    if (s.startsWith("'''", i)) return readLit(true); if (s[i] === "'") return readLit(false);
+    if (s[i] === "[") return readArr(); if (s[i] === "{") return readInline();
+    return readScalar();
+  };
+  const root = {}, eduSpans = []; let curTable = root, curPath = [], activeEduStart = null, inlineMcp = null;
+  const isEdu = p => p.length >= 2 && p[0] === "mcp_servers" && p[1] === "edu";
+  while (i < n) {
+    const lineStart = i; skipWs(); if (i >= n) break;
+    if (s[i] === "\n") { i++; continue; }
+    if (s[i] === "#") { while (i < n && s[i] !== "\n") i++; if (i < n) i++; continue; }
+    if (s[i] === "[") {
+      if (activeEduStart !== null) { eduSpans.push({ start: activeEduStart, end: lineStart }); activeEduStart = null; }
+      const isArr = s[i + 1] === "["; i += isArr ? 2 : 1; const kp = readKeyPath(); skipWs();
+      if (isArr) { if (!s.startsWith("]]", i)) fail("expected ]]"); i += 2; } else { if (s[i] !== "]") fail("expected ]"); i++; }
+      skipToNl();
+      let cur = root;
+      for (let k = 0; k < kp.length - 1; k++) {
+        const part = kp[k]; if (!(part in cur)) cur[part] = {};
+        let next = cur[part]; if (Array.isArray(next)) next = next[next.length - 1];
+        if (!isPlain(next) || staticObjs.has(next)) fail("cannot reopen " + part); cur = next;
+      }
+      const leaf = kp[kp.length - 1];
+      if (isArr) {
+        if (!(leaf in cur)) cur[leaf] = []; if (!Array.isArray(cur[leaf]) || staticObjs.has(cur[leaf])) fail("expected table array");
+        const el = {}; definedTables.add(el); cur[leaf].push(el); curTable = el;
+      } else {
+        if (!(leaf in cur)) cur[leaf] = {}; if (!isPlain(cur[leaf]) || definedTables.has(cur[leaf]) || staticObjs.has(cur[leaf])) fail("duplicate table");
+        definedTables.add(cur[leaf]); curTable = cur[leaf];
+      }
+      curPath = kp; if (isEdu(kp)) activeEduStart = lineStart; continue;
+    }
+    const kp = readKeyPath(); skipWs(); if (s[i] !== "=") fail("expected ="); i++; skipWs();
+    const val = readVal(); skipToNl(); const stmtEnd = i;
+    assignKey(curTable, kp, val, false);
+    const full = curPath.concat(kp);
+    if (activeEduStart === null && isEdu(full)) eduSpans.push({ start: lineStart, end: stmtEnd });
+    if (full.length === 1 && full[0] === "mcp_servers" && inlineMeta.has(val)) inlineMcp = { start: lineStart, end: stmtEnd, meta: inlineMeta.get(val) };
+  }
+  if (activeEduStart !== null) eduSpans.push({ start: activeEduStart, end: n });
+  return { root, eduSpans, inlineMcp, text: s };
+}
+
+const isPlain = v => v !== null && typeof v === "object" && !Array.isArray(v) && !("__tomlRaw" in v);
+const fmtKey = k => /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+const fmtVal = v => {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "boolean" || typeof v === "number") return String(v);
+  if (v && typeof v === "object" && "__tomlRaw" in v) return v.__tomlRaw;
+  if (Array.isArray(v)) return "[" + v.map(fmtVal).join(", ") + "]";
+  if (isPlain(v)) return "{ " + Object.entries(v).map(([k, x]) => fmtKey(k) + " = " + fmtVal(x)).join(", ") + " }";
+  throw new Error("Unsupported TOML value");
+};
+const serializeSubtree = (prefix, obj) => {
+  const lines = ["[" + prefix.map(fmtKey).join(".") + "]"];
+  const subs = [], arrs = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (isPlain(v)) subs.push([k, v]);
+    else if (Array.isArray(v) && v.length && v.every(isPlain)) arrs.push([k, v]);
+    else lines.push(fmtKey(k) + " = " + fmtVal(v));
+  }
+  let out = lines.join("\n") + "\n";
+  for (const [k, v] of subs) out += "\n" + serializeSubtree(prefix.concat(k), v);
+  for (const [k, list] of arrs) {
+    for (const item of list) {
+      const body = serializeSubtree(prefix.concat(k), item).replace(/^\[/, "[[").replace(/\]\n/, "]]\n");
+      out += "\n" + body;
+    }
+  }
+  return out;
+};
+const withoutEdu = obj => {
+  const clone = structuredClone(obj);
+  if (clone && isPlain(clone.mcp_servers)) {
+    delete clone.mcp_servers.edu;
+    if (!Object.keys(clone.mcp_servers).length) delete clone.mcp_servers;
+  }
+  return clone;
+};
+
+const [cfg, backup] = process.argv.slice(2);
+const stanzaFile = path.join(backup, "codex-edu-stanza.toml");
+const absentFile = path.join(backup, "codex-edu-stanza.absent");
+const hasStanza = fs.existsSync(stanzaFile);
+const hasAbsent = fs.existsSync(absentFile);
+if (hasStanza === hasAbsent) throw new Error("Backup must contain exactly one of codex-edu-stanza.toml or codex-edu-stanza.absent");
+
+let savedEdu;
+if (hasStanza) {
+  const stanzaText = fs.readFileSync(stanzaFile, "utf8");
+  const parsedStanza = parseToml(stanzaText);
+  savedEdu = parsedStanza.root && isPlain(parsedStanza.root.mcp_servers) ? parsedStanza.root.mcp_servers.edu : undefined;
+  if (!isPlain(savedEdu)) throw new Error("Saved codex-edu-stanza.toml does not define a valid mcp_servers.edu table");
+}
+
+const existingExists = fs.existsSync(cfg);
+if (!existingExists && !hasStanza) process.exit(0);
+const origText = existingExists ? fs.readFileSync(cfg, "utf8") : "";
+const parsed = parseToml(origText);
+let nextText;
+if (parsed.inlineMcp) {
+  const { start, end, meta } = parsed.inlineMcp;
+  const kept = meta.entries.filter(e => e.path[0] !== "edu").map(e => parsed.text.slice(e.start, e.end));
+  if (savedEdu !== undefined) {
+    kept.push("edu = " + fmtVal(savedEdu));
+    nextText = parsed.text.slice(0, meta.openPos) + "{ " + kept.join(", ") + " }" + parsed.text.slice(meta.closePos + 1);
+  } else if (kept.length) {
+    nextText = parsed.text.slice(0, meta.openPos) + "{ " + kept.join(", ") + " }" + parsed.text.slice(meta.closePos + 1);
+  } else {
+    nextText = parsed.text.slice(0, start) + parsed.text.slice(end);
+  }
+} else {
+  let spliced = parsed.text;
+  for (const span of parsed.eduSpans.slice().sort((a, b) => b.start - a.start)) {
+    spliced = spliced.slice(0, span.start) + spliced.slice(span.end);
+  }
+  if (savedEdu !== undefined) {
+    const sep = spliced.length === 0 ? "" : spliced.endsWith("\n\n") ? "" : spliced.endsWith("\n") ? "\n" : "\n\n";
+    nextText = spliced + sep + serializeSubtree(["mcp_servers", "edu"], savedEdu);
+  } else {
+    nextText = spliced;
+  }
+}
+
+const reparsed = parseToml(nextText);
+if (!isDeepStrictEqual(withoutEdu(reparsed.root), withoutEdu(parsed.root))) {
+  throw new Error("Rollback verification failed: unrelated TOML keys changed");
+}
+const gotEdu = reparsed.root && isPlain(reparsed.root.mcp_servers) ? reparsed.root.mcp_servers.edu : undefined;
+if (savedEdu !== undefined ? !isDeepStrictEqual(gotEdu, savedEdu) : gotEdu !== undefined) {
+  throw new Error("Rollback verification failed: mcp_servers.edu mismatch");
+}
+fs.mkdirSync(path.dirname(cfg), { recursive: true, mode: 0o700 });
+const tmp = cfg + "." + crypto.randomBytes(8).toString("hex") + ".tmp";
+const fd = fs.openSync(tmp, "wx", 0o600);
+try {
+  fs.writeFileSync(fd, nextText, "utf8");
+  fs.closeSync(fd);
+  if (process.platform !== "win32") fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, cfg);
+} catch (err) {
+  try { fs.unlinkSync(tmp); } catch {}
+  throw err;
+}
+'@ | node - $codexConfig $backup
+if ($LASTEXITCODE -ne 0) { throw 'Codex TOML restoration failed; aborting downgrade' }
+
+$prev = $env:EDU_HOME
+try {
+  $env:EDU_HOME = $eduHome
+  edu update v7.1.0; if ($LASTEXITCODE -ne 0) { throw 'edu update v7.1.0 failed' }
+  edu setup; if ($LASTEXITCODE -ne 0) { throw 'edu setup failed' }
+  edu doctor; if ($LASTEXITCODE -ne 0) { throw 'edu doctor failed' }
+} finally {
+  if ($null -eq $prev) { Remove-Item Env:EDU_HOME -ErrorAction SilentlyContinue } else { $env:EDU_HOME = $prev }
+}
 ```
 
 Restart Codex and all running MCP hosts afterward so they reload the v7.1.0 binary and restored
