@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import type { Command } from 'commander';
 import { exists } from '../workspace.js';
-import type { CliId, InstallScope } from '../../core/contracts.js';
+import { CLI_IDS, type CliId, type InstallScope } from '../../core/contracts.js';
 import { loadSessionProfile } from '../../profile/profile.js';
 import { globalHome, type CliContext } from '../context.js';
 import { t } from '../i18n.js';
@@ -11,19 +11,19 @@ import { packageTemplatesDir } from '../../platform/package.js';
 import { initBrain } from '../../workspace/init.js';
 import { registerProject } from '../../brain/registry.js';
 
-export const CLI_CHOICES: CliId[] = ['claude', 'codex', 'pi', 'opencode', 'agy'];
+export const CLI_CHOICES: CliId[] = [...CLI_IDS];
 
-export function parseCli(value: string): CliId {
-  const id = value.trim().toLowerCase();
+export function parseCli(value: string, options: { strict?: boolean } = {}): CliId {
+  const id = options.strict ? value : value.trim().toLowerCase();
   if (!(CLI_CHOICES as string[]).includes(id)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_CHOICES.join(', ')})`);
   return id as CliId;
 }
 
 export function parseCliList(value: string): CliId[] | 'all' {
   if (value.trim().toLowerCase() === 'all') return 'all';
-  const list = value.split(',').map((v) => v.trim()).filter(Boolean).map(parseCli);
-  if (!list.length) throw new Error('--cli needs at least one CLI');
-  return [...new Set(list)];
+  const parts = value.split(',').map((v) => v.trim());
+  if (!parts.length || parts.some((v) => !v)) throw new Error('--cli needs at least one CLI');
+  return [...new Set(parts.map((v) => parseCli(v)))];
 }
 
 function parseScope(value: string | undefined): InstallScope {
@@ -77,7 +77,7 @@ export function registerSetup(program: Command, ctx: CliContext): void {
       action<InstallOpts>(ctx, async ({ g, opts }) => {
         const scope = parseScope(opts.scope);
         let clis: CliId[] | 'all';
-        if (opts.cli) clis = parseCliList(opts.cli);
+        if (opts.cli !== undefined) clis = parseCliList(opts.cli);
         else {
           clis = await ctx.detectClis();
           if (!clis.length) throw new Error(t(g.lang, 'install.noCli'));

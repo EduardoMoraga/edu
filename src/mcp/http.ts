@@ -70,6 +70,8 @@ export interface HttpServerOptions {
   /** 0 picks a free port (tests). */
   port?: number;
   allowRemote?: boolean;
+  /** The CLI flag that opted into remote binding, for accurate error messages. */
+  remoteFlag?: '--allow-remote' | '--remote';
   allowCheilHttp?: boolean;
   /** Required: HTTP never runs without an explicit policy. */
   policy: ToolPolicy;
@@ -154,10 +156,18 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /** Throws unless this bind is allowed: loopback, or `allowRemote` with a token or OAuth configured. */
-export function assertBindAllowed(host: string, allowRemote: boolean, token: string | undefined, oauth = false): void {
+export function assertBindAllowed(
+  host: string,
+  allowRemote: boolean,
+  token: string | undefined,
+  oauthOrFlag: boolean | '--allow-remote' | '--remote' = false,
+  remoteFlagArg: '--allow-remote' | '--remote' = '--allow-remote',
+): void {
+  const oauth = typeof oauthOrFlag === 'boolean' ? oauthOrFlag : false;
+  const remoteFlag = typeof oauthOrFlag === 'string' ? oauthOrFlag : remoteFlagArg;
   if (isLoopbackHost(host)) return;
-  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote and set EDU_MCP_TOKEN (or EDU_MCP_TOKEN_FILE) to serve the brain beyond this machine.`);
-  if (!token && !oauth) throw new Error(`Refusing to bind ${host}: --allow-remote needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth.`);
+  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote (or --remote <host>) and set EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE to serve the brain beyond this machine.`);
+  if (!token && !oauth) throw new Error(`Refusing to bind ${host}: ${remoteFlag} needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth.`);
 }
 
 /** Throws when the session profile may not be served over HTTP. */
@@ -417,14 +427,16 @@ interface Session {
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
 export async function startHttpServer(opts: HttpServerOptions): Promise<RunningHttpServer> {
   const env = opts.env ?? process.env;
-  const host = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const rawHost = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const bareHost = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  const host = rawHost !== bareHost && isIP(bareHost) === 6 ? bareHost : rawHost;
   const port = opts.port ?? DEFAULT_HTTP_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error('HTTP MCP needs an explicit tool policy');
   const token = await loadToken(env, opts.tokenSource);
   const oauthOptions = opts.oauth;
   if (oauthOptions && env.EDU_OAUTH_ISSUER?.trim()) throw new Error('EDU_OAUTH_ISSUER points clients at an external authorization server; unset it to use --oauth');
-  assertBindAllowed(host, Boolean(opts.allowRemote), token, Boolean(oauthOptions));
+  assertBindAllowed(host, Boolean(opts.allowRemote), token, Boolean(oauthOptions), opts.remoteFlag);
   const loopback = isLoopbackHost(host);
   const fixedIssuer = oauthOptions?.issuer ? builtInIssuer(oauthOptions.issuer) : undefined;
   if (oauthOptions && !loopback && !fixedIssuer) throw new Error(`--oauth on ${host} needs --oauth-issuer: the https origin clients reach this server at`);

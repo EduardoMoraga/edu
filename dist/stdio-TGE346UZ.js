@@ -15,10 +15,10 @@ import "./chunk-7AI2L26H.js";
 import {
   getCapabilities
 } from "./chunk-VM2K73ZW.js";
+import "./chunk-B44GPNM5.js";
 import {
   startHeartbeat
 } from "./chunk-4IQPXQLE.js";
-import "./chunk-B44GPNM5.js";
 import "./chunk-D4XEW6AN.js";
 import {
   identifyAgent
@@ -147,4 +147,4 @@ export {
   resolveReboundLocations,
   runStdioServer
 };
-//# sourceMappingURL=stdio-LC5LNSR5.js.map
+//# sourceMappingURL=stdio-TGE346UZ.js.map

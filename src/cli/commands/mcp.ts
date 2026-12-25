@@ -1,8 +1,7 @@
 /**
- * `edu mcp` options: serve one workspace's brain over stdio (default) or Streamable HTTP (`--http`).
+ * `edu mcp`: serve one workspace's brain over stdio (default) or Streamable HTTP (`--http` / `--remote`).
  *
- * The `mcp` command itself is declared with the other integrations; this module adds its options and takes over
- * its action. `--project` pins a workspace for hosts outside any project (Hermes on Telegram, launchd services);
+ * `--project` pins a workspace for hosts outside any project (Hermes on Telegram, launchd services);
  * `--home` and `--profile personal|cheil` pin the Edu home and profile for hosts that strip the environment
  * (Codex). EDU_PROJECT, EDU_HOME and EDU_MCP_PROFILE do the same for hosts that pass environment.
  *
@@ -13,7 +12,7 @@
  * Off loopback it needs `--allow-remote` and `--oauth-issuer` (the public https origin, usually a TLS proxy).
  * `--cors-origin` lets one browser origin call the endpoint cross-origin (browser-based MCP clients).
  */
-import type { Command } from 'commander';
+import { Option, type Command } from 'commander';
 import type { CliContext } from '../context.js';
 import { action } from '../kit.js';
 import { assertExpectedProfile, collectProfile, resolveMcpLaunch, type McpFlags } from '../../mcp/launch.js';
@@ -47,25 +46,33 @@ export function resolveOAuthFlags(flags: OAuthFlags & { http?: boolean }): HttpO
 }
 
 export function registerMcpProject(program: Command, ctx: CliContext): void {
-  const mcp = program.commands.find((c) => c.name() === 'mcp');
-  if (!mcp) throw new Error('The mcp command must be registered before its --project option');
+  const mcp = program.commands.find((c) => c.name() === 'mcp') ?? program.command('mcp');
+  const group = (title: string, flags: string, description: string) => new Option(flags, description).helpGroup(title);
   mcp
     .description('serve the brain over MCP: stdio (default) or Streamable HTTP (--http)')
-    .option('--project <name|path>', 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')
-    .option('--profile <value>', 'repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home', collectProfile)
-    .option('--home <path>', 'Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)')
-    .option('--http', 'serve Streamable HTTP instead of stdio (read-only by default)')
-    .option('--host <ip>', 'HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote plus a token, or --oauth with --oauth-issuer)')
-    .option('--port <n>', 'HTTP port (default 8787)')
-    .option('--allow-remote', 'allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, or --oauth with --oauth-issuer')
-    .option('--readonly', 'block every tool that changes memory or starts agents (default with --http)')
-    .option('--readwrite', 'allow memory writes over --http')
-    .option('--write-folders <csv>', 'with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)')
-    .option('--allow-cheil-http', 'allow --http on a cheil profile (refused by default)')
-    .option('--cors-origin <origin>', 'with --http: let one browser origin call the server, e.g. https://app.example (never *)')
-    .option('--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)')
-    .option('--oauth', 'with --http: run the built-in OAuth 2.1 authorization server (owner consent with an approval secret from EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE, else generated and printed); on a non-loopback --host also pass --allow-remote and --oauth-issuer')
-    .option('--oauth-issuer <url>', 'with --http: public https origin clients reach this server at, e.g. https://edu.example.ts.net (implies --oauth; required with --allow-remote)')
+    .addOption(group('Workspace & profile:', '--project <name|path>', 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)'))
+    .addOption(group('Workspace & profile:', '--profile <value>', 'repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home').argParser(collectProfile))
+    .addOption(group('Workspace & profile:', '--home <path>', 'Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)'))
+    .addOption(group('Workspace & profile:', '--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)'))
+    .addOption(group('HTTP server:', '--http', 'serve Streamable HTTP instead of stdio (loopback, read-only by default)'))
+    .addOption(group('HTTP server:', '--remote <host>', 'serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, needs EDU_MCP_TOKEN, EDU_MCP_TOKEN_FILE, or --oauth off loopback; refuses wildcard 0.0.0.0/::)'))
+    .addOption(group('HTTP server:', '--host <ip>', 'HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote plus a token, or --oauth with --oauth-issuer)'))
+    .addOption(group('HTTP server:', '--port <n>', 'HTTP port (default 8787)'))
+    .addOption(group('HTTP server:', '--allow-remote', 'allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, or --oauth with --oauth-issuer'))
+    .addOption(group('HTTP server:', '--allow-cheil-http', 'allow --http on a cheil profile (refused by default)'))
+    .addOption(group('HTTP server:', '--cors-origin <origin>', 'with --http: let one browser origin call the server, e.g. https://app.example (never *)'))
+    .addOption(group('HTTP server:', '--oauth', 'with --http: run the built-in OAuth 2.1 authorization server (owner consent with an approval secret from EDU_OAUTH_APPROVAL_SECRET or EDU_OAUTH_APPROVAL_SECRET_FILE, else generated and printed); on a non-loopback --host also pass --allow-remote and --oauth-issuer'))
+    .addOption(group('HTTP server:', '--oauth-issuer <url>', 'with --http: public https origin clients reach this server at, e.g. https://edu.example.ts.net (implies --oauth; required with --allow-remote)'))
+    .addOption(group('Access policy:', '--readonly', 'block every tool that changes memory or starts agents (default with --http)'))
+    .addOption(group('Access policy:', '--readwrite', 'allow memory writes over --http'))
+    .addOption(group('Access policy:', '--write-folders <csv>', 'with --http --readwrite (or over stdio): brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)'))
+    .addHelpText('after', [
+      '',
+      'Examples:',
+      '  $ edu mcp                         local stdio (default)',
+      '  $ edu mcp --http                  loopback HTTP, read-only (127.0.0.1:8787)',
+      '  $ edu mcp --remote <tailscale-ip> remote HTTP, read-only (needs EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE)',
+    ].join('\n'))
     .action(
       action<McpFlags & OAuthFlags>(ctx, async ({ g, opts }) => {
         const { oauth: _oauth, oauthIssuer: _issuer, ...mcpFlags } = opts;
