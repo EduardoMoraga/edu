@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isolatedEnv } from '../src/test-support/isolation.js';
 
 // The Edu Deck's engine tests (templates/claude-mod/tests) need Claude Code's plugin test kit, so they
 // run here only where the claude CLI is on PATH (CI has none: there this test is reported as skipped).
@@ -14,7 +15,7 @@ describe('Edu Deck engine tests (claude plugin test)', () => {
   it.skipIf(!claude)('pass against the plugin generated from the current templates', () => {
     const home = mkdtempSync(join(tmpdir(), 'edu-deck-home-'));
     try {
-      const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), EDU_HOME: join(home, '.edu') };
+      const env = { ...process.env, ...isolatedEnv(home) };
       const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', resolve('scripts/test-claude-mod.mjs')], { env, encoding: 'utf8', timeout: 170_000 });
       const output = `${run.stdout}\n${run.stderr}`;
       expect(run.status, output).toBe(0);

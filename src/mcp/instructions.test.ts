@@ -37,6 +37,19 @@ describe('MCP instructions', () => {
     await expect(loadInstructions({ explicit: join(root, 'missing.md') })).rejects.toThrow('--instructions file cannot be read');
   });
 
+  it.skipIf(process.platform === 'win32')('reads only a regular file: a directory or a FIFO is refused without blocking', async () => {
+    const root = await dir();
+    await mkdir(join(root, 'folder.md'));
+    await expect(loadInstructions({ explicit: join(root, 'folder.md') })).rejects.toThrow('--instructions file cannot be read');
+    // A FIFO would block a plain read forever; it is refused before (and, if swapped in, at) the open.
+    execFileSync('mkfifo', [join(root, 'pipe.md')]);
+    await expect(loadInstructions({ explicit: join(root, 'pipe.md') })).rejects.toThrow('--instructions file cannot be read');
+    expect(await loadInstructions({ fallback: join(root, 'pipe.md') })).toBeUndefined();
+    await writeFile(join(root, 'real.md'), 'Real rules');
+    const swapped = readInstructionsFile(join(root, 'real.md'), undefined, { afterCheck: async () => { await rm(join(root, 'real.md')); await rename(join(root, 'pipe.md'), join(root, 'real.md')); } });
+    await expect(swapped).rejects.toBeInstanceOf(InstructionsLinkError);
+  });
+
   it('sends instructions on initialize only when given', async () => {
     const root = await dir();
     const instructionsOf = async (instructions?: string) => {

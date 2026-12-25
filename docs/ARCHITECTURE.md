@@ -1,19 +1,80 @@
-# Edu — Architecture (6.0)
+# Edu — Architecture (8.0)
 
-Edu is an installable, LLM-agnostic agent harness. One install gives every coding CLI it supports
-(Claude Code, Codex, Pi, OpenCode and Antigravity) **an identity**, **a Markdown second brain that
-learns**, **a context budget that respects the model**, **an orchestrator** that works with one LLM and
-scales to a crew, and **live views** of agents, tokens, cost and approvals.
+Edu is a portable Markdown second brain and LLM-agnostic agent harness. One install gives every
+supported host (Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity, Pi, OpenCode, and
+remote mobile/web MCP clients) **an identity**, **a Markdown second brain that learns**, **a
+unified MCP server (stdio + Streamable HTTP)**, **a context budget that respects the model**, **an
+orchestrator** that works with one LLM and scales to a crew, and **live views** of agents, tokens,
+cost and approvals.
 
-This document describes the code as it is. The tables marked *checked* are compared with the code by
-tests (`src/test-support/architecture.test.ts`, `src/test-support/architecture-doc.test.ts`): when the
-code changes, the test names what to update here.
+This document describes the architecture and the code. The tables marked *checked* are compared
+with the code by tests (`src/test-support/architecture.test.ts`,
+`src/test-support/architecture-doc.test.ts`): when the code changes, the test names what to update
+here.
+
+## Overview: the three-layer portable brain
+
+Edu is **both** an MCP server and a set of thin host plugins, structured in three layers where each
+layer has one job:
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│  LAYER 3 — THIN HOST PLUGINS & BUNDLES (native UX, zero manual config)  │
+│  • Claude Desktop: .mcpb local bundle (`npm run build:mcpb` → dist/)    │
+│  • Claude Code:    .claude-plugin/marketplace.json (skills, hooks, MCP) │
+│  • Codex CLI:      .agents/plugins/marketplace.json (config + skills)   │
+│  • Antigravity:    plugins/agy/ (MCP, rules, hooks, skills)             │
+│  • Gemini CLI:     templates/gemini-extension.json (starter) + SKILL.md │
+│  • Cursor / Pi / OpenCode / any CLI: AGENTS.md + SKILL.md + CLI doors   │
+├─────────────────────────────────────────────────────────────────────────┤
+│  LAYER 2 — UNIVERSAL MCP DOOR (`edu mcp`, one server, two transports)   │
+│  • Local:  stdio (`edu mcp`, default)                                   │
+│  • Remote: Streamable HTTP (`edu mcp --http`) over Tailscale / HTTPS    │
+│    with Bearer tokens + built-in OAuth 2.1 / RFC 9728 discovery,        │
+│    --readonly default, --write-folders / EDU_MCP_WRITE_FOLDERS,         │
+│    `instructions` response field on `initialize`                        │
+│  • Tool profiles: `memory` (12 tools) | `full` (21 tools, incl. crew)   │
+├─────────────────────────────────────────────────────────────────────────┤
+│  LAYER 1 — PORTABLE BRAIN (local-first Markdown vault + Git)            │
+│  • Plain Markdown + YAML frontmatter (Obsidian-native, zero DB lock-in) │
+│  • Git sync (`edu sync`, keep-both conflict safety, offline-first)      │
+│  • Hard profile isolation: `personal` (`EduardoMoraga/edu-vault`) vs    │
+│    `cheil` (`EduardoMCheil/cheil-vault`) — never mixed                  │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Why MCP + thin plugins + Markdown/Git
+
+- **MCP is the universal door.** Speaking both `stdio` (local) and `Streamable HTTP` (remote) lets
+  the same brain serve desktop terminals, Claude Desktop, and remote agents without copying or
+  forking the vault: Tailscale connects agents on your tailnet devices (MacBook, Omarchy, Mac mini,
+  FFM, iPhone over Tailscale), while cloud-hosted web/mobile connectors (like Claude.ai web) need a
+  public HTTPS URL + OAuth 2.1.
+- **Thin host plugins deliver native habits.** Raw MCP provides tools, not workflows. Plugins
+  package `SKILL.md` bundles, lightweight lifecycle hooks (`SessionStart`/`SessionEnd`), output
+  styles, and one-click installers (`.mcpb`, marketplaces, `gemini-extension.json`). Quality hooks
+  remain **OFF by default** on every host.
+- **Plain Markdown + Git stays the source of truth.** Unlike database- or CRDT-backed sync layers
+  (CouchDB/LiveSync, Neo4j, Postgres/pgvector), Markdown + Git is human-editable in Obsidian,
+  diffable, offline-first, and carries zero SaaS or database lock-in.
+
+### Folding `edu-cloud` into `edu mcp --http`
+
+Previously, `edu-cloud` provided Streamable HTTP transport and Bearer token auth, but kept its own
+separate store under `~/.edu-cloud` instead of reading the Obsidian/Git vault — causing split-brain.
+In v8, the Streamable HTTP transport (`StreamableHTTPServerTransport` from
+`@modelcontextprotocol/sdk/server/streamableHttp.js`), constant-time Bearer token verification,
+RFC 9728 OAuth 2.1 discovery routes, and fail-closed safety policy fold directly into `edu mcp` so
+both transports read and guard the exact same Markdown vault.
 
 ## 1. Principles
 
 1. **Files are the product.** The brain is plain Markdown with YAML frontmatter and `[[wikilinks]]`.
    Any LLM can read it, Obsidian can graph it, Git can version and sync it. There is no database; the
-   caches under `.edu-local/` can be deleted at any time.
+   parsed-note cache under `.edu-local/` is rebuildable at any time, whereas machine-local crash-recovery
+   records (`.edu-local/moves/*.json`, settled on the next `move` or `maintain`) and sibling `*.md.claim`
+   files on filesystems without hard links (abandoned claims are cleared by a later writer) protect
+   in-flight writes until settled.
 2. **One contract, many hosts.** `EDU.md` is the host-independent contract. Each host gets a thin plugin
    or managed block that points to it, and instructions stay small: bloated instructions make every
    model worse.
@@ -64,7 +125,7 @@ code changes, the test names what to update here.
 ├── reflect-queue/              structured evidence waiting for consolidation
 ├── state/                      maintain.json, consolidation.json, sync.json
 ├── backups/                    copies taken before Edu rewrites a file
-└── .edu-local/                 machine-local, never synced: usage ledger, parsed-note cache, locks
+└── .edu-local/                 machine-local, never synced: rebuildable note cache, usage ledger, locks, and in-flight move intents (`moves/*.json`, settled on next `move`/`maintain`)
 ```
 
 ### One profile per session
@@ -75,7 +136,7 @@ A session has one profile, `personal` or `cheil`. The profile binds the Edu home
 
 A parsed profile cannot swap those bindings. `profile.json` in the home declares the profile. No `profile.json` means the implicit `personal` profile. The home is `EDU_HOME` when set, and otherwise `~/.edu` (`HOME`, then `USERPROFILE`). The brain is `<home>/brain`.
 
-`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
+Always target an **empty or verified same-profile `EDU_HOME`** before calling `edu join` (with no existing `profile.json`, `join` uses the current home and can import existing local notes into the chosen repository): `EDU_HOME="$HOME/.edu" edu join https://github.com/EduardoMoraga/edu-vault.git --profile personal --subdir 01-CONOCIMIENTO` attaches the personal home to `EduardoMoraga/edu-vault`, while `EDU_HOME="/path/to/cheil-home" edu join https://github.com/EduardoMCheil/cheil-vault.git --profile cheil --subdir _CONOCIMIENTO` attaches a separate `EDU_HOME` to `EduardoMCheil/cheil-vault`. On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
 
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 
@@ -241,13 +302,34 @@ Single sources worth knowing:
 - **Learning.** Session close and run end queue structured evidence; `reflect/auto-maintain.ts`
   consolidates it into candidate lessons and runs throttled maintenance. `edu reflect` and `edu dream`
   propose more, and a person accepts or rejects proposals.
-- **Hosts.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts` builds `plugins/`
-  from `templates/`) through each host's own installer, and falls back to managed files.
+- **Unified MCP transports (`stdio` and Streamable HTTP).** `edu mcp` defaults to local `stdio`
+  with full backward compatibility. Passing `--http` starts a `StreamableHTTPServerTransport`
+  endpoint (default `127.0.0.1:8787`, single `/mcp` endpoint) reading the real Markdown vault —
+  replacing the separate `edu-cloud` store. Both transports accept `--home <path>` and
+  `--profile <personal|cheil>` so hosts that strip environment variables (such as Codex stripping
+  `EDU_HOME`) can pin the exact home and profile via CLI arguments. On MCP `initialize`, `--http`
+  automatically injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md`
+  in the MCP `instructions` response field so remote clients immediately receive working rules;
+  `stdio` sends no `instructions` unless `--instructions <path>` is passed explicitly.
+- **Hosts and packaging.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts`
+  builds `plugins/` from `templates/`, including `plugins/agy/` for Antigravity) through each
+  host's own installer, and falls back to managed files. Separately,
+  `templates/gemini-extension.json` ships as a starter extension template for Gemini CLI. For
+  Claude Desktop, `npm run build:mcpb` packages a self-contained `dist/edu.mcpb` desktop bundle
+  running `edu mcp` locally over `stdio`. Quality hooks stay off by default in every generated
+  plugin.
 
 ## 6. MCP tools (*checked*)
 
-`edu mcp` serves these tools over stdio, in this order. The `memory` profile serves only the memory
-tools. **Access** follows each tool's annotations: a crew worker can call only `read-only` tools.
+`edu mcp` serves these 21 tools (`full`, including crew & orchestration) or 12 tools (`memory`)
+over `stdio` (default) or Streamable HTTP (`--http`), in this order. **Access** follows each tool's
+annotations: a crew worker can call only `read-only` tools. Over `--http` in its default
+`--readonly` mode, Edu permits **8 tools in `full`** (`edu_brief`, `edu_recall`, `edu_read`,
+`edu_commitments`, `edu_capabilities`, `edu_projects`, `edu_crew_artifact`, `edu_route`) or **6
+tools in `memory`** — explicitly excluding `edu_crew_status` and `edu_crew_result` because they
+refresh crew jobs while reading. `edu_project_use` is always locked on HTTP (`workspaceLocked`).
+Mutating tools over HTTP require `--readwrite` (and can be confined with `--write-folders <csv>`
+or `EDU_MCP_WRITE_FOLDERS`).
 
 | Tool | Profiles | Access | What it does |
 |---|---|---|---|
@@ -285,7 +367,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu init` | Create a brain (`./.edu`, or `~/.edu` with `--global`) |
 | `edu vault` | Create or check a safe Obsidian window onto registered brains |
 | `edu sync` | Sync the shared brain with GitHub; conflicting notes keep both versions |
-| `edu join` | Attach this profile's home to its vault (`--profile personal` or `--profile cheil`) |
+| `edu join` | Attach an empty or verified same-profile `EDU_HOME` to its matching `<repo-url>` (`EDU_HOME="$HOME/.edu" edu join https://github.com/EduardoMoraga/edu-vault.git --profile personal --subdir 01-CONOCIMIENTO` or `EDU_HOME="/path/to/cheil-home" edu join https://github.com/EduardoMCheil/cheil-vault.git --profile cheil --subdir _CONOCIMIENTO`) |
 | `edu install` | Connect Edu to coding CLIs through managed files (reversible) |
 | `edu uninstall` | Remove what `edu setup` and `edu install` added; the brain is kept |
 | `edu update` | Update to the latest verified GitHub release |
@@ -314,7 +396,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu eval` | Evaluate memory without model calls |
 | `edu bench` | Measure retrieval quality, context cost and activation |
 | **Integrations** | |
-| `edu mcp` | Serve the brain over MCP (stdio) |
+| `edu mcp` | Serve the brain over MCP (stdio or Streamable HTTP) |
 | `edu connect` | Connect Edu to an agent gateway (Hermes) |
 | `edu statusline` | One status line for Claude Code |
 | `edu hook` | Lifecycle hooks the coding CLIs call; they never fail the host |
@@ -369,7 +451,47 @@ CLI refuse any approval, dispatch, cancel or detached run: a worker can read and
 notes, approve, dispatch, cancel or switch workspaces. This is a guard for cooperative agents; the
 global-home location of gates and decisions is what keeps a sandboxed agent out.
 
+**Remote HTTP transport (`edu mcp --http`, fail-closed).**
+- **Loopback by default, DNS-rebinding guard & reverse proxies:** binds to `127.0.0.1` (default
+  port `8787`) and enforces a loopback guard with `403`: `Host` must be loopback (or the configured
+  `--oauth-issuer` hostname so a loopback server can sit behind a TLS reverse proxy such as
+  `tailscale serve`), and `--cors-origin <origin>` admits **one exact browser `Origin` only** (never
+  `*`; `Host` still must be loopback or the issuer hostname). Without `--oauth --oauth-issuer`, bind
+  directly to your Tailscale IP with `--host <tailscale-ip> --allow-remote`. Any non-loopback bind is
+  refused unless `--allow-remote` is passed **and** either a static Bearer token (`EDU_MCP_TOKEN` or
+  `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) **or** built-in OAuth
+  (`--oauth --oauth-issuer <https-origin>`) is configured. Tokens are compared in constant time
+  (`crypto.timingSafeEqual`) and never logged.
+- **Read-only by default, `--write-folders` allowlist & OAuth scope narrowing:** `--http` enables
+  `--readonly` automatically, permitting only **8 tools in `full`** or **6 tools in `memory`**
+  (excluding `edu_crew_status` and `edu_crew_result`, which refresh crew jobs while reading, and
+  blocking all mutating/destructive tools; `edu_project_use` is always locked on HTTP). Opt-in writes
+  require `--readwrite`; `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`, which never loosens
+  `--readonly`) confines **note file** writes to brain-relative folders (such as
+  `2-episodic,3-transitive` for `edu_remember`/`edu_session_open`, or all three tiers
+  `1-canonical,2-episodic,3-transitive` if clients also call `edu_session_close`, which runs
+  maintenance across all three tiers; never vault-root paths), rejects path traversal (`..`), and
+  refuses tools whose writes cannot be confined (crew, orchestration, and refreshing reads), while
+  Edu's own brain bookkeeping (catalog, index, log, usage ledger) continues normally. When OAuth 2.1
+  is active, granted write scopes (`edu:write`, `edu:write:<folder>`) can only further constrain the
+  server's policy (never widen it): invalidated streams are ended on revalidation, and a narrowed
+  refresh that changes the effective policy requires the client to reinitialize after a session `404`.
+- **Hard Cheil profile guard & deployment isolation:** `--http` refuses to start when the resolved
+  profile is `cheil` unless `--allow-cheil-http` is explicitly set, and verifies every resolved
+  brain path belongs to the served profile. `src/profile/profile.ts` invariants remain untouched;
+  running separate processes, tokens, and remote endpoints per profile is an explicit deployment
+  requirement.
+- **OAuth 2.1 & RFC 9728 endpoints:** `GET /.well-known/oauth-protected-resource` and
+  `GET /.well-known/oauth-protected-resource/mcp` fail closed with `404` only when all built-in OAuth
+  flags (`--oauth`, `--oauth-issuer`, `--oauth-approval-secret`) are absent **and** `EDU_OAUTH_ISSUER`
+  is unset. Passing any of `--oauth`, `--oauth-issuer`, or `--oauth-approval-secret` on `--http`
+  enables Edu's built-in OAuth 2.1 authorization server routes —
+  `GET /.well-known/oauth-authorization-server`, `GET`/`POST /oauth/authorize`, `POST /oauth/token`,
+  `POST /oauth/register`, and `POST /oauth/revoke` — which all answer `404` when all three flags are
+  omitted.
+
 **Installs and updates.** Host configs are merged only in Edu's own keys, blocks and TOML sections;
-user values are never overwritten, and uninstall keeps edits made after install. `edu update` and the
-installers accept only `https://github.com/EduardoMoraga/edu/releases/download/<tag>/` and verify the
-package against the release's `SHA256SUMS` before installing it.
+user values are never overwritten, and uninstall keeps edits made after install. Quality hooks stay
+off by default across every host plugin. `edu update` and the installers accept only
+`https://github.com/EduardoMoraga/edu/releases/download/<tag>/` and verify the package against the
+release's `SHA256SUMS` before installing it.

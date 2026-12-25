@@ -3,11 +3,27 @@ import { agyMcpEntry, codexMcpEntry } from '../src/platform/child-env.ts';
 import { qualityProfile } from '../src/platform/quality-profile.ts';
 import { access, readdir, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 type Generated = Map<string, string>;
-export interface BuildOptions { check?: boolean }
+export interface BuildOptions { check?: boolean; home?: string; profile?: string }
+
+/** Only explicit local builds pin a machine path. Never capture the publisher's environment. */
+function pinnedLaunch({ home, profile }: BuildOptions) {
+  const args = ['mcp'];
+  if (home !== undefined) {
+    if (!(posix.isAbsolute(home) || win32.isAbsolute(home)) || home.includes('\0')) throw new Error('--home requires an absolute path');
+    // Home alone works with v7 too. A vault profile opts into Brief 01's v8 CLI flags.
+    if (profile) args.push('--home', home);
+  }
+  if (profile !== undefined) {
+    if (profile !== 'personal' && profile !== 'cheil') throw new Error('--profile requires personal or cheil');
+    args.push('--profile', profile);
+  }
+  return { command: 'edu', args };
+}
 export interface BuildResult { changed: boolean; files: string[] }
 
 const AUTHOR = { name: 'Eduardo Moraga' };
@@ -35,7 +51,7 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   const exact = new Set<string>();
   const addBundle = (path: string, content: string) => { exact.add(path); generated.set(path, content); };
   const add = (path: string, content: string) => generated.set(path, `${content.replace(/\r\n/g, '\n').replace(/\s*$/, '')}\n`);
-  const mcp = { command: 'edu', args: ['mcp'] };
+  const mcp = pinnedLaunch(options);
   const hook = { hooks: { SessionStart: [{ matcher: 'startup|resume|clear|fork', hooks: [{ type: 'command', command: 'edu hook session-start', timeout: 30 }] }] } };
   // Claude also closes the episode SessionStart opened; without it every unclosed session stays an empty open-session note.
   const claudeHook = { hooks: { ...hook.hooks, SessionEnd: [{ matcher: '*', hooks: [{ type: 'command', command: 'edu hook session-end', timeout: 30 }] }] } };
@@ -50,7 +66,8 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   }));
 
   add('plugins/claude-code/.claude-plugin/plugin.json', json({ name: 'edu', version: pkg.version, description: DESCRIPTION, author: AUTHOR, ...(deck ? { types: './types/index.d.ts', userConfig: DECK_OPTIONS } : {}) }));
-  add('plugins/claude-code/.mcp.json', json({ edu: mcp }));
+  const pinnedEnv = options.home && !options.profile ? { EDU_HOME: options.home } : undefined;
+  add('plugins/claude-code/.mcp.json', json({ edu: { ...mcp, env: pinnedEnv } }));
   // Command hooks (identity at session start) plus the Edu Deck pane module, in one plugin.
   add('plugins/claude-code/hooks/hooks.json', json(deck ? { ...claudeHook, modules: ['./deck.tsx'] } : claudeHook));
   if (deck) {
@@ -73,7 +90,9 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   // Approval is driven by per-tool MCP annotations (src/mcp/tools/annotations.ts): reads and local brain writes run,
   // tools that start other agents still ask. Never opt the whole server into auto-approval.
   // Codex gives MCP servers a filtered environment: forward EDU_CREW_JOB (worker mode) and the brain settings.
-  add('plugins/codex/.mcp.json', json({ mcpServers: { edu: codexMcpEntry(mcp) } }));
+  const codex = codexMcpEntry(mcp);
+  if (pinnedEnv) codex.env_vars = codex.env_vars.filter(name => name !== 'EDU_HOME');
+  add('plugins/codex/.mcp.json', json({ mcpServers: { edu: { ...codex, env: { ...codex.env, ...pinnedEnv } } } }));
   // `--host codex` attributes the session to Codex: its SessionStart `source` is a trigger, like Claude's.
   add('plugins/codex/hooks/hooks.json', json({ hooks: { SessionStart: [{ ...hook.hooks.SessionStart[0]!, hooks: [{ ...hook.hooks.SessionStart[0]!.hooks[0]!, command: 'edu hook session-start --host codex' }] }] } }));
   for (const skill of skills) if (!skill.metadata.hosts || skill.metadata.hosts.includes('codex')) {
@@ -99,7 +118,8 @@ export async function buildPlugins(root = resolve(dirname(fileURLToPath(import.m
   if (openCodeTheme) add('plugins/opencode/themes/edu.json', openCodeTheme);
 
   add('plugins/agy/plugin.json', json({ name: 'edu', version: pkg.version, description: DESCRIPTION }));
-  add('plugins/agy/mcp_config.json', json({ mcpServers: { edu: agyMcpEntry(mcp) } }));
+  const agy = agyMcpEntry(mcp);
+  add('plugins/agy/mcp_config.json', json({ mcpServers: { edu: { ...agy, env: { ...agy.env, ...pinnedEnv } } } }));
   // agy loads only plugin-root hooks.json (named hooks, flat SessionStart handler list) and rules with a trigger.
   add('plugins/agy/hooks.json', json({ edu: { SessionStart: [{ type: 'command', command: 'edu hook agy-session-start', timeout: 30 }] } }));
   add('plugins/agy/rules/edu.md', `---\ntrigger: always_on\n---\n\n${core}`);
@@ -383,9 +403,16 @@ export default {
 function json(value: unknown): string { return JSON.stringify(value, null, 2); }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const check = process.argv.includes('--check');
   try {
-    const result = await buildPlugins(undefined, { check });
+    const { values } = parseArgs({ options: {
+      check: { type: 'boolean' }, home: { type: 'string' }, profile: { type: 'string' }, help: { type: 'boolean' },
+    } });
+    if (values.help) {
+      console.log('npm run build:plugins -- [--check] [--home <absolute path>] [--profile personal|cheil]\n--home sets EDU_HOME for Claude Code, Codex and Antigravity MCP. --profile uses v8 CLI flags. Set the same EDU_HOME for host hooks. Never publish locally pinned plugins.');
+      process.exit(0);
+    }
+    const { check } = values;
+    const result = await buildPlugins(undefined, values);
     if (result.changed) {
       console.error(`Plugin output ${check ? 'is stale' : 'changed'}:\n${result.files.map(file => `  ${file}`).join('\n')}`);
       if (check) process.exitCode = 1;
