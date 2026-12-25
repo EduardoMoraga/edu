@@ -27,6 +27,7 @@ import { hostname } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { parseMarkdownLenient, serializeMarkdown, splitFrontmatter } from '../brain/frontmatter.js';
 import { DASHBOARD_PATHS, LEGACY_BASE_FILES, baseFileNames } from '../brain/bases.js';
+import { outcomesOf } from '../brain/learning.js';
 import { isInside } from '../brain/location.js';
 import { withLogLock, withUsageLock } from '../brain/note-lock.js';
 import { withHostLock } from '../platform/file-lock.js';
@@ -76,6 +77,8 @@ export interface SyncOptions {
 export interface SyncHooks {
   /** Runs inside the brain lock, right before an append-only file's merge result is read and written. */
   beforeAppendOnlyWrite?: (path: string) => Promise<void>;
+  /** Runs right after each fetch, outside the brain lock: where a person can start a rebase or switch branch. */
+  afterFetch?: () => Promise<void>;
 }
 
 /** Runs a body under the locks brain writers use, so no note or log write lands while sync rewrites the working tree. */
@@ -144,7 +147,7 @@ export function mergeAppendOnly(upstream: string, local: string): string {
 
 /** Ignore rules every brain repository needs; added once, never duplicated. */
 // Leftovers of an interrupted write (`atomicWrite`/`exclusiveWrite` temp files and claims) are never published.
-export const REPO_IGNORES = ['.edu-local/', '*.md.*.tmp', '*.md.claim'];
+export const REPO_IGNORES = ['.edu-local/', '*.md.*.tmp', '*.md.claim', '*.md.claim.*'];
 
 const LOCAL_PATHSPEC = ':(glob)**/.edu-local/**';
 
@@ -275,19 +278,33 @@ export function mergeCounters(upstream: string, local: string, base?: string): s
     if ('uses' in first || 'uses' in second) usage.uses = larger(first.uses, second.uses);
     for (const key of FEEDBACK_COUNTERS) if (key in first || key in second) usage[key] = feedbackCount(first[key], second[key], origin[key], known);
     for (const key of ['lastUsed', 'updated', 'lastVerified']) if (key in first || key in second) usage[key] = newer(first[key], second[key]);
+    const outcomes = { ...outcomesOf(first.outcomes), ...outcomesOf(second.outcomes) };
+    if ('outcomes' in first || 'outcomes' in second) usage.outcomes = outcomes;
     if ('events' in first || 'events' in second) {
       usage.events = [...new Set([...eventsOf(first), ...eventsOf(second)])];
       if (known) {
-        // Events new on both sides since the common version were counted on both: count each distinct event once.
+        // Events new on both sides since the common version were counted on both: count each distinct event once,
+        // taken back from the counter its recorded outcome raised. Events from before outcomes were recorded fall
+        // back to the counter both sides raised.
         const before = new Set(eventsOf(origin));
         const upNew = eventsOf(first).filter(key => !before.has(key));
         const mineNew = eventsOf(second).filter(key => !before.has(key));
         const upVerified = new Set(upNew.filter(key => key.startsWith('v:')));
         const upIds = new Set(upNew.map(eventId));
-        const sharedVerified = new Set(mineNew.filter(key => upVerified.has(key))).size;
-        const sharedAny = new Set(mineNew.map(eventId).filter(id => upIds.has(id))).size;
-        withoutSharedEvents(usage, ['verifiedWins', 'verifiedLosses'], sharedVerified, first, second, origin);
-        withoutSharedEvents(usage, ['wins', 'losses'], sharedAny, first, second, origin);
+        const sharedVerified = [...new Set(mineNew.filter(key => upVerified.has(key)).map(eventId))];
+        const sharedAny = [...new Set(mineNew.map(eventId).filter(id => upIds.has(id)))];
+        const takeBack = (ids: string[], pair: readonly [string, string]) => {
+          let unknown = 0;
+          for (const id of ids) {
+            const outcome = outcomes[id];
+            if (!outcome) { unknown++; continue; }
+            const key = outcome === 'win' ? pair[0] : pair[1];
+            if (typeof usage[key] === 'number') usage[key] = Math.max(0, count(usage[key]) - 1);
+          }
+          withoutSharedEvents(usage, pair, unknown, first, second, origin);
+        };
+        takeBack(sharedVerified, ['verifiedWins', 'verifiedLosses']);
+        takeBack(sharedAny, ['wins', 'losses']);
       }
     }
     meta.usage = usage;
@@ -378,7 +395,7 @@ async function brainLock(eduHome: string, vault: string): Promise<Critical> {
 
 type Base = Pick<SyncResult, 'resolved' | 'reason' | 'at'> & { merged: string[]; conflictCopies: { path: string; local: string }[] };
 
-type Step = { error: string } | { ok: true };
+type Step = { error: string } | { busy: string } | { ok: true };
 
 function porcelainPaths(text: string): string[] {
   const parts = text.split('\0').filter(part => part !== '');
@@ -431,6 +448,16 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
   if (blocked) return done('error', blocked);
   const branch = (await g('symbolic-ref', '--short', 'HEAD')).out.trim();
   if (!branch) return done('error', 'the vault is not on a branch');
+  /**
+   * Whether the vault is still as this invocation left it: on `branch` with no rebase in progress. Everything
+   * outside the brain lock (the fetch above all) lets a person start a rebase or switch branch; their work is
+   * never staged, committed, stamped, settled or aborted. Asked first in every critical section.
+   */
+  const disturbed = async (): Promise<string | undefined> => {
+    if (await rebasing(vault)) return 'a rebase that Edu did not start is in progress in the vault; finish it or run git rebase --abort';
+    if ((await g('symbolic-ref', '--short', 'HEAD')).out.trim() !== branch) return `the vault left branch ${branch} during sync; nothing was changed`;
+    return undefined;
+  };
 
   const commitLocal = async (): Promise<string | undefined> => {
     const blockedNow = await foreignSync(profile, vault, env, resolvePath);
@@ -462,8 +489,14 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
     return undefined;
   };
 
-  const failed = await critical(commitLocal);
-  if (failed) return done('error', failed);
+  const first = await critical(async (): Promise<Step> => {
+    const busy = await disturbed();
+    if (busy) return { busy };
+    const error = await commitLocal();
+    return error ? { error } : { ok: true };
+  });
+  if ('busy' in first) return done('busy', first.busy);
+  if ('error' in first) return done('error', first.error);
 
   const originalHead = (await g('rev-parse', '--short', 'HEAD')).out.trim();
   const saved = `sync-conflict/${host.replace(/[^\w.-]+/g, '-')}-${originalHead}`;
@@ -473,9 +506,12 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
     // The network stays outside the brain lock: writers only wait for local Git work.
     const fetch = await g('fetch', '-q', 'origin', branch);
     if (fetch.code !== 0) return done('offline', `cannot reach origin: ${fetch.err.trim().split('\n').pop() ?? ''}`);
+    await hooks.afterFetch?.();
     const upstream = `origin/${branch}`;
     // One critical section from committing what was written meanwhile to the last merged file written.
     const step = await critical(async (): Promise<Step> => {
+      const busy = await disturbed();
+      if (busy) return { busy };
       if ((await g('status', '--porcelain')).out.trim()) {
         const again = await commitLocal();
         if (again) return { error: again };
@@ -486,13 +522,19 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
         if (branchResult.code !== 0) return { error: `cannot save local commits: ${branchResult.err.trim()}` };
         backedUp = true;
       }
-      const nonce = await markRebase(vault, env, {
+      const identity: RebaseIdentity = {
         onto: (await g('rev-parse', upstream)).out.trim(),
         origHead: (await g('rev-parse', 'HEAD')).out.trim(),
         headName: (await g('symbolic-ref', 'HEAD')).out.trim(),
-      });
+      };
+      const nonce = await markRebase(vault, env, identity);
       try {
         if ((await g('rebase', '-q', '--autostash', upstream)).code === 0) return { ok: true };
+        // A stopped rebase is stamped, settled or aborted only when it is provably this one: none was in progress
+        // a moment ago (checked above), and its state folder names exactly the commits this invocation rebased.
+        if (!await rebaseMatches(vault, env, identity)) {
+          return await rebasing(vault) ? { busy: 'a rebase that Edu did not start is in progress in the vault; finish it or run git rebase --abort' } : { error: 'rebase failed' };
+        }
         // The rebase stopped: its own state folder now carries the nonce, which no later rebase can have.
         await stampRebase(vault, env, nonce);
         let outcome: Awaited<ReturnType<typeof settle>>;
@@ -505,6 +547,7 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
         if (!await rebasing(vault)) await clearRebaseMark(vault, env);
       }
     });
+    if ('busy' in step) return done('busy', step.busy);
     if ('error' in step) return done('error', step.error);
     // Success means the result contains upstream; anything else (a hook rewrote HEAD, a skipped base) is not a sync.
     if ((await g('merge-base', '--is-ancestor', upstream, 'HEAD')).code !== 0) {
@@ -569,6 +612,14 @@ async function stampRebase(vault: string, env: NodeJS.ProcessEnv, nonce: string)
 async function clearRebaseMark(vault: string, env: NodeJS.ProcessEnv): Promise<void> {
   const file = await gitPath(vault, REBASE_MARKER, env);
   if (file) await rm(file, { force: true });
+}
+
+/** The rebase in progress names exactly these commits in its state folder (`onto`, `orig-head`, `head-name`). */
+async function rebaseMatches(vault: string, env: NodeJS.ProcessEnv, identity: RebaseIdentity): Promise<boolean> {
+  const dir = await rebaseDir(vault, env);
+  if (!dir) return false;
+  const state = async (name: string) => (await readFile(join(dir, name), 'utf8').catch(() => '')).trim();
+  return await state('onto') === identity.onto && await state('orig-head') === identity.origHead && await state('head-name') === identity.headName;
 }
 
 /**

@@ -151,6 +151,24 @@ describe('stale lock reclamation', () => {
     expect((await readdir(root)).sort()).toEqual(['raced.lock', 'raced.lock.reclaim']);
   });
 
+  it('never removes a lock that replaced the stale one after it was judged stale', async () => {
+    const root = await temp();
+    const dir = join(root, 'replaced.lock');
+    await plantStale(dir);
+    await writeFile(join(dir, 'token'), 'stale');
+    // The stale lock goes away and a live owner takes the path before the reclaimer removes "the stale lock".
+    reclaimSeams.afterStaleCheck = async () => {
+      await rm(dir, { recursive: true, force: true });
+      await mkdir(dir);
+      await writeFile(join(dir, 'owner'), String(process.pid));
+      await writeFile(join(dir, 'token'), 'live');
+    };
+    try { expect(await reclaimStaleLock(dir, async () => true)).toBe(false); }
+    finally { delete reclaimSeams.afterStaleCheck; }
+    expect(await readFile(join(dir, 'token'), 'utf8')).toBe('live');
+    expect((await readdir(root)).sort()).toEqual(['replaced.lock']);
+  });
+
   it('removes neither the stale lock nor the marker once another reclaimer has taken its marker', async () => {
     const root = await temp();
     const dir = join(root, 'taken.lock');

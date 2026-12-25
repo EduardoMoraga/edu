@@ -12,23 +12,28 @@ import { atomicFs, resetNoteCache } from './store.js';
 
 // A crash is the process dying between two steps: the step after the failure point never runs. `rm` is the
 // cleanup or final step in both compound changes, so failing it (and the step before it) leaves that state.
-const crash = vi.hoisted(() => ({ rm: undefined as undefined | ((path: string) => boolean) }));
+const crash = vi.hoisted(() => ({ rm: undefined as undefined | ((path: string) => boolean), read: undefined as undefined | ((path: string) => boolean) }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const rm: typeof actual.rm = async (path, options) => {
     if (crash.rm?.(String(path))) throw Object.assign(new Error('process killed'), { code: 'EINTR' });
     return actual.rm(path, options);
   };
-  return { ...actual, rm, default: { ...actual, rm } };
+  // A read that fails (EIO on a flaky disk or share) is not the same as a missing file.
+  const readFile = (async (path: Parameters<typeof actual.readFile>[0], options?: Parameters<typeof actual.readFile>[1]) => {
+    if (typeof path === 'string' && crash.read?.(path)) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+    return actual.readFile(path, options);
+  }) as typeof actual.readFile;
+  return { ...actual, rm, readFile, default: { ...actual, rm, readFile } };
 });
 
 const dirs: string[] = [];
 afterEach(async () => {
-  crash.rm = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache();
+  crash.rm = undefined; crash.read = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache();
   await Promise.all(dirs.splice(0).map(path => removeTree(path, { recursive: true, force: true })));
 });
 const exists = (path: string) => readFile(path).then(() => true, () => false);
-const restart = () => { crash.rm = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache(); };
+const restart = () => { crash.rm = undefined; crash.read = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache(); };
 
 async function setup() {
   const base = await mkdtemp(join(tmpdir(), 'edu-crash-')); dirs.push(base);
@@ -78,6 +83,21 @@ describe('a supersession interrupted between creating the new decision and rever
   });
 });
 
+describe('decisions an import links by supersedes (historical)', () => {
+  it('are shown and kept exactly as imported: only a supersession Edu recorded is completed', async () => {
+    const { brain } = await setup();
+    const old = await brain().write({ tier: 'transitive', kind: 'decision', title: 'Use Redis', body: 'Cache in Redis.', historical: true });
+    const next = await brain().write({ tier: 'transitive', kind: 'decision', title: 'Use Valkey', body: 'Cache in Valkey.', supersedes: old.meta.id, historical: true });
+    expect(next.meta.supersedes).toBe(old.meta.id);
+    expect((await brain().read(old.meta.id))?.meta.status).toBe('active');
+    const report = await brain().maintain();
+    expect(report.changed).not.toContain(old.meta.id);
+    resetNoteCache();
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: active/);
+    expect((await brain().read(old.meta.id))?.meta.status).toBe('active');
+  });
+});
+
 describe('a move interrupted after the copy, before the source was removed', () => {
   async function interrupted() {
     const env = await setup();
@@ -120,6 +140,46 @@ describe('a move interrupted after the copy, before the source was removed', () 
     await brain().maintain();
     expect(await exists(copy)).toBe(false);
     expect(await readFile(note.path, 'utf8')).toContain('Pin Node 24 in CI.');
+    expect(await intents(project)).toEqual([]);
+  });
+
+  it('keeps an independent edit of the copy and removes only the untouched source', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    // The global copy is edited on its own (another brain view, or a sync) before recovery runs.
+    await writeFile(copy, (await readFile(copy, 'utf8')).replace('Pin Node 22 in CI.', 'Pin Node 22 in CI and on the desktop.'));
+    resetNoteCache();
+    await brain().maintain();
+    expect(await readFile(copy, 'utf8')).toContain('and on the desktop');
+    expect(await exists(note.path)).toBe(false);
+    expect(await intents(project)).toEqual([]);
+    expect((await brain().read(note.meta.id))?.body).toContain('and on the desktop');
+  });
+
+  it('keeps both copies and the intent when both sides were edited, and says so', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    await writeFile(copy, (await readFile(copy, 'utf8')).replace('Pin Node 22 in CI.', 'Global edit.'));
+    await writeFile(note.path, (await readFile(note.path, 'utf8')).replace('Pin Node 22 in CI.', 'Project edit.'));
+    resetNoteCache();
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain();
+    expect(await readFile(copy, 'utf8')).toContain('Global edit.');
+    expect(await readFile(note.path, 'utf8')).toContain('Project edit.');
+    expect(await intents(project)).toHaveLength(1);
+    expect(warn.mock.calls.some(([message]) => /both .* changed since the copy/.test(String(message)))).toBe(true);
+  });
+
+  it('keeps the intent and both files when a copy cannot be read, and settles once it can', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    crash.read = path => path === copy;
+    vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain().catch(() => undefined);
+    crash.read = undefined;
+    expect(await exists(note.path)).toBe(true);
+    expect(await exists(copy)).toBe(true);
+    expect(await intents(project)).toHaveLength(1);
+    resetNoteCache();
+    await brain().maintain();
+    expect(await exists(note.path)).toBe(false);
     expect(await intents(project)).toEqual([]);
   });
 

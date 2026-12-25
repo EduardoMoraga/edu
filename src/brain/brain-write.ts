@@ -15,9 +15,9 @@ import { compileNote, type CompileReport } from './compile.js';
 import { ensureLocalIgnored, updateLedger } from './ledger.js';
 import { assertDecisionReversion, isClosedEpisode, validateStatus, validateTransition } from './lifecycle.js';
 import { brainPath } from './location.js';
-import { carryExposure, recordMove, settleMoves } from './move-intent.js';
+import { carryExposure, fingerprintOf, recordMove, settleMoves } from './move-intent.js';
 import { REDACTED_TAG, redactSecrets } from './redact.js';
-import { INDEX_DIR, NoteConflictError, atomicWrite, contentHash, createId, exclusiveWrite, isAlreadyExists, listLocation, notePath, overlayNotes, readNote } from './store.js';
+import { INDEX_DIR, NoteConflictError, atomicWrite, contentHash, createId, exclusiveWrite, isAlreadyExists, listLocation, notePath, overlayNotes, readNote, recordSupersession } from './store.js';
 
 const fallbackEdu = `# EDU\n\nEdu is the durable, engine-independent memory contract.\n\n- Keep canonical notes human-confirmed.\n- Never edit closed session notes.\n- Record decisions as new notes when they change.\n`;
 const defaultStatus = (tier: Tier, kind: NoteMeta['kind']): NoteMeta['status'] => tier === 'canonical' ? 'proposed' : ({ decision: 'active', hypothesis: 'open', commitment: 'pending', lesson: 'candidate', session: 'open-session' } as const)[kind as 'decision' | 'hypothesis' | 'commitment' | 'lesson' | 'session'];
@@ -156,9 +156,10 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
       if (meta.kind === 'decision' && meta.supersedes && !input.historical) {
         // Compound: validate the old decision is active -> create the new one -> revert the old, all under the locks of
         // the primary and the old decision's root (taken once, never nested). A competitor then finds the old one
-        // already reverted and is rejected without effects. If reverting fails the new note is removed. A crash
-        // between the two steps leaves the new note as the durable intent: readers already see the old decision as
-        // reverted by it (store.ts `overlay`), and the next `maintain` writes that revert.
+        // already reverted and is rejected without effects. If reverting fails the new note is removed. The intent
+        // is recorded first: after a crash between the steps readers see the old decision as reverted by its
+        // successor (store.ts `overlay`) and the next `maintain` writes that revert. Only a recorded supersession
+        // is ever completed; decisions an import links by `supersedes` (`historical`) stay as they are.
         for (let attempt = 0; attempt < 4 && !created; attempt++) {
           const seen = await find(meta.supersedes);
           if (!seen) throw new Error('A decision can supersede only an existing active decision');
@@ -168,9 +169,17 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
             if (!prior || prior.meta.kind !== 'decision' || prior.meta.status !== 'active') throw new Error('A decision can supersede only an existing active decision');
             if (!roots.includes(rootOf(prior.path))) return undefined;
             if ((await overlayNotes(locations)).some(other => other.meta.id === meta.id)) throw new Error(`Note id already exists: ${meta.id}`);
-            const fresh = await createNote(note);
-            try { await applyUpdate(prior, { status: 'reverted', superseded_by: fresh.meta.id }, undefined, 'revert-decision'); }
-            catch (error) { await rm(fresh.path, { force: true }); throw error; }
+            const intent = await recordSupersession(primary, { old: prior.meta.id, successor: meta.id, at: iso() });
+            let fresh: Note | undefined;
+            try {
+              fresh = await createNote(note);
+              await applyUpdate(prior, { status: 'reverted', superseded_by: fresh.meta.id }, undefined, 'revert-decision');
+            } catch (error) {
+              if (fresh) await rm(fresh.path, { force: true });
+              await rm(intent, { force: true });
+              throw error;
+            }
+            await rm(intent, { force: true });
             touched.push(prior.path);
             return fresh;
           });
@@ -252,8 +261,9 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
         if ((await listLocation(target)).some(note => note.meta.id === id)) throw new Error(`Note id already exists in the ${target.scope} brain: ${id}; nothing was moved`);
         const path = notePath(brainPath(target), current.meta, new Date(current.meta.created));
         // Intent first: a crash after the copy is settled by the next move or maintain (see move-intent.ts).
-        const intent = await recordMove(source, target, { id, from: current.path, to: path, at: iso() });
-        try { await exclusiveWrite(path, await readFile(current.path, 'utf8'), { root: brainPath(target) }); }
+        const bytes = await readFile(current.path, 'utf8');
+        const intent = await recordMove(source, target, { id, from: current.path, to: path, at: iso(), fingerprint: fingerprintOf(bytes) });
+        try { await exclusiveWrite(path, bytes, { root: brainPath(target) }); }
         catch (error) {
           await rm(intent, { force: true });
           if (isAlreadyExists(error)) throw new Error(`${path} already exists; nothing was moved`);

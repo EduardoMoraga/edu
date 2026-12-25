@@ -4,14 +4,15 @@
  * back by the next `move` or `maintain` instead of leaving one note id in two locations.
  */
 import { createHash } from 'node:crypto';
-import { readFile, readdir, rm } from 'node:fs/promises';
+import { lstat, readFile, readdir, rm } from 'node:fs/promises';
 import * as nodePath from 'node:path';
 import type { BrainLocation } from '../core/contracts.js';
 import type { BrainCore } from './brain-core.js';
 import { readLedger, updateLedger } from './ledger.js';
 import { brainPath } from './location.js';
 import { assertInsideBrain, isUnsafeBrainPath } from './safe-path.js';
-import { atomicWrite, contentHash, readNote } from './store.js';
+import { readNoteSource } from './note-schema.js';
+import { atomicWrite } from './store.js';
 
 /**
  * What a move intent stores. Paths are relative to their brain folder and `/`-separated, never absolute: on
@@ -19,7 +20,14 @@ import { atomicWrite, contentHash, readNote } from './store.js';
  * recorded under one of them would not match a brain opened under another. The source is the brain holding the
  * intent; the target is named by its scope.
  */
-export interface MoveIntent { id: string; from: string; to: string; target: BrainLocation['scope']; at: string }
+export interface MoveIntent {
+  id: string; from: string; to: string; target: BrainLocation['scope']; at: string;
+  /** sha256 of the exact bytes copied (frontmatter feedback included): what an untouched duplicate still holds. */
+  fingerprint: string;
+}
+
+/** The fingerprint a move records: sha256 of the note's bytes as written to the copy. */
+export const fingerprintOf = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 /** The path operations intents use; `path.win32` in tests exercises Windows semantics on any OS. */
 export type PathApi = Pick<typeof nodePath, 'isAbsolute' | 'join' | 'relative' | 'resolve' | 'sep'>;
@@ -47,11 +55,11 @@ const movesDir = (loc: BrainLocation) => nodePath.join(brainPath(loc), '.edu-loc
 const intentPath = (loc: BrainLocation, id: string) => nodePath.join(movesDir(loc), `${createHash('sha256').update(id).digest('hex').slice(0, 16)}.json`);
 
 /** Records a move before its first step; returns the intent file, removed once the move is done. */
-export async function recordMove(source: BrainLocation, target: BrainLocation, move: { id: string; from: string; to: string; at: string }): Promise<string> {
+export async function recordMove(source: BrainLocation, target: BrainLocation, move: { id: string; from: string; to: string; at: string; fingerprint: string }): Promise<string> {
   const from = toIntentPath(brainPath(source), move.from), to = toIntentPath(brainPath(target), move.to);
   if (!from || !to) throw new Error(`A move must stay inside the brains it moves between: ${move.id}`);
   const path = intentPath(source, move.id);
-  const intent: MoveIntent = { id: move.id, from, to, target: target.scope, at: move.at };
+  const intent: MoveIntent = { id: move.id, from, to, target: target.scope, at: move.at, fingerprint: move.fingerprint };
   await atomicWrite(path, `${JSON.stringify(intent)}\n`, { root: brainPath(source) });
   return path;
 }
@@ -67,16 +75,39 @@ export async function carryExposure(id: string, fromRoot: string, toRoot: string
 const parse = (text: string): MoveIntent | undefined => {
   try {
     const value = JSON.parse(text) as Partial<MoveIntent>;
-    return typeof value.id === 'string' && typeof value.from === 'string' && typeof value.to === 'string' && typeof value.target === 'string' ? value as MoveIntent : undefined;
+    return typeof value.id === 'string' && typeof value.from === 'string' && typeof value.to === 'string' && typeof value.target === 'string'
+      && typeof value.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(value.fingerprint) ? value as MoveIntent : undefined;
   } catch { return undefined; }
 };
 
 /**
- * Settles every move a crash interrupted; returns the files it changed. When both copies are there, the move is
- * completed (the source removed), unless readers saw the source (the higher-priority location) and it changed
- * since the copy: then that newer source is kept and the copy removed. Only a file holding the intent's note id,
- * inside a location of this brain, is ever removed. An intent whose target this brain does not open is left for
- * one that does. Runs outside every root lock (it takes them).
+ * What is at one side of a move: nothing (`absent`, confirmed), something that is not this note (`other`: another
+ * note, a link, a folder, an unreadable note), this note with its bytes' digest, or `unknown` when it could not be
+ * read (EIO, EACCES, …). Only a confirmed absence counts as absent: a failed read never looks like a missing copy.
+ */
+type Side = { state: 'absent' } | { state: 'other' } | { state: 'unknown' } | { state: 'note'; digest: string };
+
+async function inspectSide(path: string, id: string): Promise<Side> {
+  const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+  let bytes: Buffer;
+  try {
+    const info = await lstat(path);
+    if (!info.isFile()) return { state: 'other' };
+    bytes = await readFile(path);
+  } catch (error) { return gone(error) ? { state: 'absent' } : { state: 'unknown' }; }
+  const read = readNoteSource(bytes.toString('utf8'), new Date(0).toISOString());
+  if ('problem' in read || read.meta.id !== id) return { state: 'other' };
+  return { state: 'note', digest: fingerprintOf(bytes) };
+}
+
+/**
+ * Settles every move a crash interrupted; returns the files it removed. A file is removed only while it still holds
+ * exactly the bytes the move copied (an untouched duplicate), checked again just before: when the copy is
+ * untouched the move is undone if the source was edited since and completed otherwise; when only the copy was
+ * edited the untouched source goes. Edits on both sides are a conflict: both files and the intent stay, with a
+ * warning. Anything that cannot be read keeps the intent for a later run. Only notes inside a location of this
+ * brain are touched. An intent whose target this brain does not open is left for one that does. Runs outside
+ * every root lock (it takes them).
  */
 export async function settleMoves(core: Pick<BrainCore, 'locations' | 'withRoots'>): Promise<string[]> {
   const changed: string[] = [];
@@ -102,15 +133,30 @@ export async function settleMoves(core: Pick<BrainCore, 'locations' | 'withRoots
         continue;
       }
       await core.withRoots([fromLoc.root, toLoc.root], async () => {
-        const [from, to] = await Promise.all([readNote(fromPath), readNote(toPath)]);
-        const hasFrom = from?.meta.id === intent.id, hasTo = to?.meta.id === intent.id;
-        const keepSource = hasFrom && (!hasTo || (core.locations.indexOf(fromLoc) < core.locations.indexOf(toLoc) && contentHash(from!) !== contentHash(to!)));
-        if (keepSource) {
-          if (hasTo) { await assertInsideBrain(brainPath(toLoc), toPath); await rm(toPath); changed.push(toPath); }
-          await carryExposure(intent.id, toLoc.root, fromLoc.root);
-        } else if (hasTo) {
-          await carryExposure(intent.id, fromLoc.root, toLoc.root);
-          if (hasFrom) { await assertInsideBrain(brainPath(fromLoc), fromPath); await rm(fromPath); changed.push(fromPath); }
+        const [from, to] = await Promise.all([inspectSide(fromPath, intent.id), inspectSide(toPath, intent.id)]);
+        const keep = (why: string) => process.emitWarning(`interrupted move of ${intent.id} left as it is (${why}); ${file} kept for a later run`, 'EduWarning');
+        if (from.state === 'unknown' || to.state === 'unknown') return keep('a copy could not be read');
+        /** Removes an untouched duplicate: only while it still holds exactly the copied bytes. */
+        const removeDuplicate = async (loc: BrainLocation, path: string) => {
+          const now = await inspectSide(path, intent.id);
+          if (now.state !== 'note' || now.digest !== intent.fingerprint) return false;
+          await assertInsideBrain(brainPath(loc), path);
+          await rm(path);
+          changed.push(path);
+          return true;
+        };
+        if (from.state === 'note' && to.state === 'note') {
+          const fromSame = from.digest === intent.fingerprint, toSame = to.digest === intent.fingerprint;
+          if (!fromSame && !toSame) return keep(`both ${fromPath} and ${toPath} changed since the copy; resolve the duplicate by hand`);
+          // Untouched copy and edited source: undo the move (the edit stays). Otherwise the untouched source goes.
+          const undo = toSame && !fromSame;
+          if (!await removeDuplicate(undo ? toLoc : fromLoc, undo ? toPath : fromPath)) return keep('a copy changed while it was settled');
+          if (undo) await carryExposure(intent.id, toLoc.root, fromLoc.root);
+          else await carryExposure(intent.id, fromLoc.root, toLoc.root);
+        } else if (to.state === 'note') {
+          await carryExposure(intent.id, fromLoc.root, toLoc.root); // the source is already gone: only the ledger is left
+        } else if (from.state === 'note') {
+          await carryExposure(intent.id, toLoc.root, fromLoc.root); // the copy was never published: nothing to undo
         }
         await rm(file, { force: true });
       });

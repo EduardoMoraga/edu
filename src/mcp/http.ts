@@ -395,19 +395,21 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       res.setHeader('vary', 'Origin');
     }
     const path = new URL(req.url ?? '/', 'http://edu.invalid').pathname;
-    if (path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
-      if (!discovery || (req.method !== 'GET' && req.method !== 'HEAD')) return sendJson(res, 404, { error: 'not_found' });
-      return sendJson(res, 200, protectedResourceMetadata(discovery));
-    }
-    if (path !== MCP_PATH) return sendJson(res, 404, { error: 'not_found' });
-    // A preflight carries no credentials; it is answered only for the configured origin.
+    const metadata = path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`;
+    if (path !== MCP_PATH && !(metadata && discovery)) return sendJson(res, 404, { error: 'not_found' });
+    // A preflight carries no credentials; it is answered only for the configured origin, before
+    // any route so a browser can also fetch the discovery metadata cross-origin.
     if (req.method === 'OPTIONS' && corsAllowed) {
       res.writeHead(204, {
-        'access-control-allow-methods': [...MCP_METHODS, 'OPTIONS'].join(', '),
+        'access-control-allow-methods': (metadata ? ['GET', 'HEAD', 'OPTIONS'] : [...MCP_METHODS, 'OPTIONS']).join(', '),
         'access-control-allow-headers': CORS_ALLOW_HEADERS,
         'access-control-max-age': '600',
       });
       return res.end();
+    }
+    if (metadata && discovery) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 404, { error: 'not_found' });
+      return sendJson(res, 200, protectedResourceMetadata(discovery));
     }
     if (!(MCP_METHODS as readonly string[]).includes(req.method ?? '')) {
       return rpcError(res, 405, 'Method Not Allowed', { allow: MCP_METHODS.join(', ') });
