@@ -1,5 +1,5 @@
 {
-  "schema": "edu-v8-benchmark-queries/1",
+  "schema": "edu-v8-benchmark-queries/2",
   "corpus": "Northwind Telemetry (50 synthetic notes)",
   "queries": [
     {
@@ -156,28 +156,98 @@
       "category": "negative_out_of_scope",
       "query": "Kubernetes Cilium eBPF CNI network policy",
       "relevantIds": [],
-      "notes": "Out-of-scope topic not in corpus"
+      "notes": "Original out-of-scope topic not in corpus"
     },
     {
       "id": "q18",
       "category": "negative_out_of_scope",
       "query": "Salesforce CRM Apex trigger webhook quota",
       "relevantIds": [],
-      "notes": "Out-of-scope topic not in corpus"
+      "notes": "Original out-of-scope topic not in corpus"
     },
     {
       "id": "q19",
       "category": "negative_out_of_scope",
       "query": "SwiftUI visionOS RealityKit spatial anchoring",
       "relevantIds": [],
-      "notes": "Out-of-scope topic not in corpus"
+      "notes": "Original out-of-scope topic not in corpus"
     },
     {
       "id": "q20",
       "category": "negative_out_of_scope",
       "query": "Apollo GraphQL federation subgraph caching",
       "relevantIds": [],
-      "notes": "Out-of-scope topic not in corpus"
+      "notes": "Original out-of-scope topic not in corpus"
+    },
+    {
+      "id": "q21",
+      "category": "negative_held_out",
+      "query": "what did we decide about React Native mobile push notifications",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: decision kind cue + out-of-scope mobile push"
+    },
+    {
+      "id": "q22",
+      "category": "negative_held_out",
+      "query": "what lessons did we learn from the Elasticsearch cluster shard rebalancing outage",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: lesson kind cue + generic cluster/shard/outage terms"
+    },
+    {
+      "id": "q23",
+      "category": "negative_held_out",
+      "query": "what is our Terraform state locking policy for DynamoDB tables",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: question framing + generic policy/tables terms"
+    },
+    {
+      "id": "q24",
+      "category": "negative_held_out",
+      "query": "what commitments are pending for the Snowflake data warehouse migration",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: commitment kind cue + generic pending/migration terms"
+    },
+    {
+      "id": "q25",
+      "category": "negative_held_out",
+      "query": "how do we configure Envoy mTLS sidecar certificates in Istio service mesh",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: question framing + generic service term"
+    },
+    {
+      "id": "q26",
+      "category": "negative_held_out",
+      "query": "what did we decide about RabbitMQ dead-letter queue retry timeouts",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: decision cue + generic queue/retry/timeouts terms"
+    },
+    {
+      "id": "q27",
+      "category": "negative_held_out",
+      "query": "why did GPU inference latency spike on vLLM LoRA adapters",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: question framing + generic latency/spike terms"
+    },
+    {
+      "id": "q28",
+      "category": "negative_held_out",
+      "query": "what security audit rules apply to Okta SAML SCIM directory provisioning",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: question framing + generic security/audit/rules terms"
+    },
+    {
+      "id": "q29",
+      "category": "negative_held_out",
+      "query": "que decidimos sobre el despliegue de Cloudflare Workers en el borde",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: Spanish decision framing + generic deploy/edge terms"
+    },
+    {
+      "id": "q30",
+      "category": "negative_held_out",
+      "query": "what database schema rollback steps are required for MongoDB replica sets",
+      "relevantIds": [],
+      "notes": "Held-out realistic negative: question framing + generic database/schema/rollback terms"
     }
   ]
 }

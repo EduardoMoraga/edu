@@ -1,11 +1,11 @@
 {
-  "schema": "edu-v8-benchmark-results/1",
-  "generatedAt": "2026-12-25T03:08:14.190Z",
+  "schema": "edu-v8-benchmark-results/2",
+  "generatedAt": "2026-12-25T04:51:46.839Z",
   "pinnedEvaluationDate": "2026-12-25T00:00:00.000Z",
   "command": "npm run build && node --experimental-strip-types bench/run.ts",
   "environment": {
     "eduPackageVersion": "7.1.0",
-    "gitSha": "e9d57b7",
+    "gitSha": "bb45bc5",
     "os": "macOS 26.6.2 (arm64)",
     "cpu": "Apple M3 Pro",
     "ramGb": 18,
@@ -36,16 +36,19 @@
     "totalBytes": 41867,
     "totalChars": 41843,
     "totalWords": 4894,
-    "estimatedTokens": 10461,
-    "queriesCount": 20
+    "approxTokensCharsDiv4": 10461,
+    "queriesCount": 30,
+    "positiveQueriesCount": 16,
+    "originalNegativeQueriesCount": 4,
+    "heldOutNegativeQueriesCount": 10
   },
   "timeToFirstUse": {
-    "coldInitMs": 219.15,
-    "copyCorpus50NotesMs": 26.65,
-    "maintainIndexMs": 262.26,
-    "firstBriefMs": 160.87,
-    "firstRecallMs": 136.4,
-    "totalTimeToFirstUseMs": 805.41
+    "coldInitMs": 134.85,
+    "copyCorpus50NotesMs": 7.35,
+    "maintainIndexMs": 140.87,
+    "firstBriefMs": 119.76,
+    "firstRecallMs": 137.77,
+    "totalTimeToFirstUseMs": 540.65
   },
   "installSteps": {
     "eduV8DesktopMcpb": {
@@ -56,21 +59,22 @@
       "steps": 1,
       "description": "Single verified installer command (curl ... | bash) running edu setup across detected CLIs"
     },
-    "eduV8ProjectInit": {
-      "steps": 1,
-      "description": "edu init inside any workspace (zero database/container setup)"
+    "eduV8ProjectMcpConnection": {
+      "steps": 2,
+      "description": "edu init + edu install --scope project --cli claude --yes"
     }
   },
   "briefCompression": {
+    "tokenFormulaNote": "Benchmark approximation: Math.ceil(chars / 4). Edu internal budget estimator (src/context/tokens.ts) weights character classes and punctuation.",
     "fullCorpus": {
       "chars": 41843,
       "words": 4894,
-      "estimatedTokens": 10461
+      "approxTokens": 10461
     },
     "defaultBrief": {
       "chars": 8565,
       "words": 1093,
-      "estimatedTokens": 2142,
+      "approxTokens": 2142,
       "compressionRatio": 4.88,
       "tokenReductionPct": 79.5
     },
@@ -78,7 +82,7 @@
       "query": "ClickHouse Keeper split-brain",
       "chars": 9164,
       "words": 1148,
-      "estimatedTokens": 2291,
+      "approxTokens": 2291,
       "compressionRatio": 4.57,
       "tokenReductionPct": 78.1
     }
@@ -87,18 +91,34 @@
     "eduV8McpStdio": {
       "overall": {
         "positiveQueries": 16,
-        "negativeQueries": 4,
+        "negativeQueries": 14,
         "precisionAt5": 0.2375,
         "maxPossiblePrecisionAt5": 0.2625,
         "recallAt5": 0.9375,
         "mrr": 1,
-        "negativeRejectionRate": 0.25,
-        "negativeFalsePositiveHits": 14,
+        "originalNegative": {
+          "queries": 4,
+          "rejectedCount": 4,
+          "rejectionRate": 1,
+          "falsePositiveHits": 0
+        },
+        "heldOutNegative": {
+          "queries": 10,
+          "rejectedCount": 9,
+          "rejectionRate": 0.9,
+          "falsePositiveHits": 3
+        },
+        "allNegative": {
+          "queries": 14,
+          "rejectedCount": 13,
+          "rejectionRate": 0.9286,
+          "falsePositiveHits": 3
+        },
         "supersededLeakQueries": 0,
         "latencyMs": {
-          "p50": 2.59,
-          "p95": 3.77,
-          "mean": 2.6
+          "p50": 1.62,
+          "p95": 2.73,
+          "mean": 1.75
         }
       },
       "byCategory": {
@@ -108,6 +128,7 @@
           "recallAt5": 1,
           "mrr": 1,
           "negativeRejectionRate": null,
+          "negativeFalsePositiveHits": null,
           "supersededLeakQueries": 0
         },
         "conceptual_synonym": {
@@ -116,6 +137,7 @@
           "recallAt5": 0.8333,
           "mrr": 1,
           "negativeRejectionRate": null,
+          "negativeFalsePositiveHits": null,
           "supersededLeakQueries": 0
         },
         "decision_history": {
@@ -124,6 +146,7 @@
           "recallAt5": 1,
           "mrr": 1,
           "negativeRejectionRate": null,
+          "negativeFalsePositiveHits": null,
           "supersededLeakQueries": 0
         },
         "negative_out_of_scope": {
@@ -131,7 +154,17 @@
           "precisionAt5": null,
           "recallAt5": null,
           "mrr": null,
-          "negativeRejectionRate": 0.25,
+          "negativeRejectionRate": 1,
+          "negativeFalsePositiveHits": 0,
+          "supersededLeakQueries": 0
+        },
+        "negative_held_out": {
+          "count": 10,
+          "precisionAt5": null,
+          "recallAt5": null,
+          "mrr": null,
+          "negativeRejectionRate": 0.9,
+          "negativeFalsePositiveHits": 3,
           "supersededLeakQueries": 0
         }
       },
@@ -150,12 +183,62 @@
             "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
             "K-oncall-escalation-protocol"
           ],
+          "hits": [
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 21.5558,
+              "matchedTerms": [
+                "clickhous",
+                "keep",
+                "dedicat",
+                "node",
+                "split",
+                "brain"
+              ],
+              "why": "Matched clickhous, keep, dedicat, node, split, brain; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-06-harbor-oom-high-cardinality",
+              "score": 2.2168,
+              "matchedTerms": [
+                "clickhous",
+                "node"
+              ],
+              "why": "Matched clickhous, node; learned weight 0.25."
+            },
+            {
+              "id": "K-northwind-glossary",
+              "score": 1.996,
+              "matchedTerms": [
+                "clickhous",
+                "dedicat"
+              ],
+              "why": "Matched clickhous, dedicat; learned weight 0.25."
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 1.7331,
+              "matchedTerms": [
+                "clickhous",
+                "node"
+              ],
+              "why": "Matched clickhous, node; learned weight 0.25."
+            },
+            {
+              "id": "K-oncall-escalation-protocol",
+              "score": 0.8214,
+              "matchedTerms": [
+                "brain"
+              ],
+              "why": "Matched brain; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.47
+          "latencyMs": 2.01
         },
         {
           "id": "q02",
@@ -171,12 +254,64 @@
             "K-secrets-and-key-management",
             "L-postmortem-2026-04-beacon-retry-storm"
           ],
+          "hits": [
+            {
+              "id": "D-stripe-idempotency-keys-per-billing-day",
+              "score": 18.6945,
+              "matchedTerms": [
+                "strip",
+                "idempotency",
+                "key",
+                "doubl",
+                "bill",
+                "retry"
+              ],
+              "why": "Matched strip, idempotency, key, doubl, bill, retry; learned weight 0.25."
+            },
+            {
+              "id": "K-loom-billing-metering",
+              "score": 6.0476,
+              "matchedTerms": [
+                "strip",
+                "idempotency",
+                "key",
+                "bill"
+              ],
+              "why": "Matched strip, idempotency, key, bill; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 1.7974,
+              "matchedTerms": [
+                "strip",
+                "bill"
+              ],
+              "why": "Matched strip, bill; learned weight 0.25."
+            },
+            {
+              "id": "K-secrets-and-key-management",
+              "score": 1.6555,
+              "matchedTerms": [
+                "strip",
+                "key"
+              ],
+              "why": "Matched strip, key; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-04-beacon-retry-storm",
+              "score": 1.4597,
+              "matchedTerms": [
+                "retry"
+              ],
+              "why": "Matched retry; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.63
+          "latencyMs": 2.64
         },
         {
           "id": "q03",
@@ -188,16 +323,45 @@
           "returnedIds": [
             "K-secrets-and-key-management",
             "H-connection-pooling-reduces-kestrel-tail-latency",
-            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
-            "D-disable-autoscaling-on-clickhouse-keepers",
-            "D-ed25519-jwt-signing-in-kestrel"
+            "D-disable-autoscaling-on-clickhouse-keepers"
+          ],
+          "hits": [
+            {
+              "id": "K-secrets-and-key-management",
+              "score": 15.8976,
+              "matchedTerms": [
+                "hashicorp",
+                "vault",
+                "dynamic",
+                "credential",
+                "rotation"
+              ],
+              "why": "Matched hashicorp, vault, dynamic, credential, rotation; learned weight 0.25."
+            },
+            {
+              "id": "H-connection-pooling-reduces-kestrel-tail-latency",
+              "score": 4.8068,
+              "matchedTerms": [
+                "hashicorp",
+                "vault"
+              ],
+              "why": "Matched hashicorp, vault; learned weight 0.35."
+            },
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 1.0161,
+              "matchedTerms": [
+                "dynamic"
+              ],
+              "why": "Matched dynamic; learned weight 0.25."
+            }
           ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.6
+          "latencyMs": 1.9
         },
         {
           "id": "q04",
@@ -213,12 +377,68 @@
             "D-regional-eu-data-residency-bucket-isolation",
             "D-adopt-opentelemetry-otlp-http-default"
           ],
+          "hits": [
+            {
+              "id": "D-kafka-zstd-compression-for-beacon",
+              "score": 20.7792,
+              "matchedTerms": [
+                "beacon",
+                "kafk",
+                "zstd",
+                "compression",
+                "cross",
+                "az",
+                "egress"
+              ],
+              "why": "Matched beacon, kafk, zstd, compression, cross, az, egress; learned weight 0.25."
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 5.8231,
+              "matchedTerms": [
+                "beacon",
+                "kafk",
+                "cross",
+                "az"
+              ],
+              "why": "Matched beacon, kafk, cross, az; learned weight 0.25."
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 2.5903,
+              "matchedTerms": [
+                "beacon",
+                "kafk",
+                "zstd"
+              ],
+              "why": "Matched beacon, kafk, zstd; learned weight 0.25."
+            },
+            {
+              "id": "D-regional-eu-data-residency-bucket-isolation",
+              "score": 2.3244,
+              "matchedTerms": [
+                "beacon",
+                "kafk",
+                "cross"
+              ],
+              "why": "Matched beacon, kafk, cross; learned weight 0.25."
+            },
+            {
+              "id": "D-adopt-opentelemetry-otlp-http-default",
+              "score": 1.651,
+              "matchedTerms": [
+                "beacon",
+                "egress"
+              ],
+              "why": "Matched beacon, egress; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.59
+          "latencyMs": 1.9
         },
         {
           "id": "q05",
@@ -231,16 +451,54 @@
           "returnedIds": [
             "C-deliver-soc2-audit-log-export",
             "K-priya-nair-security-lead",
-            "H-connection-pooling-reduces-kestrel-tail-latency",
-            "L-protobuf-unknown-fields-dropped-by-json-gateway",
-            "L-postmortem-2026-06-harbor-oom-high-cardinality"
+            "H-connection-pooling-reduces-kestrel-tail-latency"
+          ],
+          "hits": [
+            {
+              "id": "C-deliver-soc2-audit-log-export",
+              "score": 25.9116,
+              "matchedTerms": [
+                "priy",
+                "nair",
+                "secur",
+                "soc2",
+                "audit",
+                "log",
+                "export"
+              ],
+              "why": "Matched priy, nair, secur, soc2, audit, log, export; learned weight 0.25."
+            },
+            {
+              "id": "K-priya-nair-security-lead",
+              "score": 22.5442,
+              "matchedTerms": [
+                "priy",
+                "nair",
+                "secur",
+                "soc2",
+                "audit",
+                "log",
+                "export"
+              ],
+              "why": "Matched priy, nair, secur, soc2, audit, log, export; learned weight 0.25."
+            },
+            {
+              "id": "H-connection-pooling-reduces-kestrel-tail-latency",
+              "score": 5.155,
+              "matchedTerms": [
+                "priy",
+                "nair",
+                "secur"
+              ],
+              "why": "Matched priy, nair, secur; learned weight 0.35."
+            }
           ],
           "precisionAt5": 0.4,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.83
+          "latencyMs": 1.89
         },
         {
           "id": "q06",
@@ -256,12 +514,64 @@
             "K-beacon-ingestion-architecture",
             "K-oncall-escalation-protocol"
           ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-04-beacon-retry-storm",
+              "score": 9.2331,
+              "matchedTerms": [
+                "client",
+                "retry",
+                "overwhelm",
+                "ingestion",
+                "outag"
+              ],
+              "why": "Matched client, retry, overwhelm, ingestion, outag; learned weight 0.25."
+            },
+            {
+              "id": "2026-11-04-beacon-backpressure-load-test-d4e5f6a7",
+              "score": 2.3961,
+              "matchedTerms": [
+                "client",
+                "retry"
+              ],
+              "why": "Matched client, retry; learned weight 0.25."
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 1.919,
+              "matchedTerms": [
+                "prevent",
+                "client→client"
+              ],
+              "why": "Matched prevent, client→client; learned weight 0.25."
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 1.858,
+              "matchedTerms": [
+                "client→client",
+                "retry",
+                "ingestion"
+              ],
+              "why": "Matched client→client, retry, ingestion; learned weight 0.25."
+            },
+            {
+              "id": "K-oncall-escalation-protocol",
+              "score": 1.7742,
+              "matchedTerms": [
+                "client→client",
+                "ingestion",
+                "outag"
+              ],
+              "why": "Matched client→client, ingestion, outag; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.87
+          "latencyMs": 2.33
         },
         {
           "id": "q07",
@@ -277,12 +587,59 @@
             "K-harbor-query-engine",
             "D-stripe-idempotency-keys-per-billing-day"
           ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-06-harbor-oom-high-cardinality",
+              "score": 4.6109,
+              "matchedTerms": [
+                "dashboard",
+                "ram",
+                "uniqu"
+              ],
+              "why": "Matched dashboard, ram, uniqu; learned weight 0.25."
+            },
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 2.2533,
+              "matchedTerms": [
+                "run",
+                "ram"
+              ],
+              "why": "Matched run, ram; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 1.9117,
+              "matchedTerms": [
+                "dashboard",
+                "aggreg"
+              ],
+              "why": "Matched dashboard, aggreg; learned weight 0.25."
+            },
+            {
+              "id": "K-harbor-query-engine",
+              "score": 1.3364,
+              "matchedTerms": [
+                "dashboard",
+                "run"
+              ],
+              "why": "Matched dashboard, run; learned weight 0.25."
+            },
+            {
+              "id": "D-stripe-idempotency-keys-per-billing-day",
+              "score": 1.0369,
+              "matchedTerms": [
+                "uniqu"
+              ],
+              "why": "Matched uniqu; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.97
+          "latencyMs": 2.31
         },
         {
           "id": "q08",
@@ -295,16 +652,48 @@
           "returnedIds": [
             "D-regional-eu-data-residency-bucket-isolation",
             "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
-            "K-engineering-writing-style",
-            "K-harbor-query-engine",
-            "D-disable-autoscaling-on-clickhouse-keepers"
+            "K-harbor-query-engine"
+          ],
+          "hits": [
+            {
+              "id": "D-regional-eu-data-residency-bucket-isolation",
+              "score": 8.4609,
+              "matchedTerms": [
+                "european",
+                "custom",
+                "telemetry",
+                "privacy→privacy",
+                "complianc"
+              ],
+              "why": "Matched european, custom, telemetry, privacy→privacy, complianc; learned weight 0.25."
+            },
+            {
+              "id": "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+              "score": 4.1075,
+              "matchedTerms": [
+                "custom",
+                "telemetry",
+                "privacy→privacy",
+                "complianc"
+              ],
+              "why": "Matched custom, telemetry, privacy→privacy, complianc; learned weight 0.26."
+            },
+            {
+              "id": "K-harbor-query-engine",
+              "score": 1.2638,
+              "matchedTerms": [
+                "telemetry",
+                "complianc"
+              ],
+              "why": "Matched telemetry, complianc; learned weight 0.25."
+            }
           ],
           "precisionAt5": 0.4,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.69
+          "latencyMs": 1.77
         },
         {
           "id": "q09",
@@ -317,15 +706,53 @@
             "L-postmortem-2026-09-cinder-alert-fatigue",
             "K-cinder-alerting-pipeline",
             "2026-11-18-cinder-oncall-retrospective-f6a7b8c9",
-            "K-hannah-sato-staff-engineer",
-            "K-engineering-writing-style"
+            "K-hannah-sato-staff-engineer"
+          ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-09-cinder-alert-fatigue",
+              "score": 10.3504,
+              "matchedTerms": [
+                "noisy",
+                "page",
+                "packet",
+                "brief"
+              ],
+              "why": "Matched noisy, page, packet, brief; learned weight 0.25."
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 2.6166,
+              "matchedTerms": [
+                "packet",
+                "brief"
+              ],
+              "why": "Matched packet, brief; learned weight 0.25."
+            },
+            {
+              "id": "2026-11-18-cinder-oncall-retrospective-f6a7b8c9",
+              "score": 1.5763,
+              "matchedTerms": [
+                "page",
+                "drop"
+              ],
+              "why": "Matched page, drop; learned weight 0.29."
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 1.3146,
+              "matchedTerms": [
+                "network"
+              ],
+              "why": "Matched network; learned weight 0.25."
+            }
           ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.95
+          "latencyMs": 1.84
         },
         {
           "id": "q10",
@@ -342,12 +769,61 @@
             "H-adaptive-sampling-preserves-error-traces",
             "D-ed25519-jwt-signing-in-kestrel"
           ],
+          "hits": [
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 3.5479,
+              "matchedTerms": [
+                "decid",
+                "almacen→storage",
+                "consult→question"
+              ],
+              "why": "Matched decid, almacen→storage, consult→question; learned weight 0.25."
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 2.2789,
+              "matchedTerms": [
+                "almacen→storage",
+                "column",
+                "consult→question"
+              ],
+              "why": "Matched almacen→storage, column, consult→question; learned weight 0.25."
+            },
+            {
+              "id": "H-parquet-cold-archive-cuts-s3-cost",
+              "score": 2.0317,
+              "matchedTerms": [
+                "almacen→storage",
+                "column"
+              ],
+              "why": "Matched almacen→storage, column; learned weight 0.25."
+            },
+            {
+              "id": "H-adaptive-sampling-preserves-error-traces",
+              "score": 1.6793,
+              "matchedTerms": [
+                "almacen→storage",
+                "rap→fast"
+              ],
+              "why": "Matched almacen→storage, rap→fast; learned weight 0.27."
+            },
+            {
+              "id": "D-ed25519-jwt-signing-in-kestrel",
+              "score": 1.5856,
+              "matchedTerms": [
+                "decid→decision",
+                "rap→fast"
+              ],
+              "why": "Matched decid→decision, rap→fast; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 0.5,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.95
+          "latencyMs": 1.62
         },
         {
           "id": "q11",
@@ -361,15 +837,57 @@
             "L-clickhouse-mutations-stall-background-merges",
             "K-harbor-query-engine",
             "H-adaptive-sampling-preserves-error-traces",
-            "D-use-clickhouse-for-harbor-rollups",
-            "D-disable-autoscaling-on-clickhouse-keepers"
+            "D-use-clickhouse-for-harbor-rollups"
+          ],
+          "hits": [
+            {
+              "id": "L-clickhouse-mutations-stall-background-merges",
+              "score": 14.7623,
+              "matchedTerms": [
+                "avoid",
+                "disk",
+                "stall",
+                "purg",
+                "expir",
+                "row"
+              ],
+              "why": "Matched avoid, disk, stall, purg, expir, row; learned weight 0.25."
+            },
+            {
+              "id": "K-harbor-query-engine",
+              "score": 3.0408,
+              "matchedTerms": [
+                "disk→storage",
+                "expir",
+                "analytic"
+              ],
+              "why": "Matched disk→storage, expir, analytic; learned weight 0.25."
+            },
+            {
+              "id": "H-adaptive-sampling-preserves-error-traces",
+              "score": 2.7212,
+              "matchedTerms": [
+                "slow",
+                "disk"
+              ],
+              "why": "Matched slow, disk; learned weight 0.27."
+            },
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 1.1365,
+              "matchedTerms": [
+                "disk→storage",
+                "row"
+              ],
+              "why": "Matched disk→storage, row; learned weight 0.25."
+            }
           ],
           "precisionAt5": 0.2,
           "recallAt5": 0.5,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.88
+          "latencyMs": 1.77
         },
         {
           "id": "q12",
@@ -385,12 +903,59 @@
             "K-harbor-query-engine",
             "C-publish-harbor-query-cost-calculator"
           ],
+          "hits": [
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 6.3096,
+              "matchedTerms": [
+                "decid",
+                "harbor",
+                "rollup"
+              ],
+              "why": "Matched decid, harbor, rollup; learned weight 0.25."
+            },
+            {
+              "id": "K-database-migration-playbook",
+              "score": 1.9628,
+              "matchedTerms": [
+                "databas"
+              ],
+              "why": "Matched databas; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 1.9166,
+              "matchedTerms": [
+                "databas",
+                "rollup"
+              ],
+              "why": "Matched databas, rollup; learned weight 0.25."
+            },
+            {
+              "id": "K-harbor-query-engine",
+              "score": 1.474,
+              "matchedTerms": [
+                "harbor",
+                "rollup"
+              ],
+              "why": "Matched harbor, rollup; learned weight 0.25."
+            },
+            {
+              "id": "C-publish-harbor-query-cost-calculator",
+              "score": 1.4634,
+              "matchedTerms": [
+                "harbor",
+                "rollup"
+              ],
+              "why": "Matched harbor, rollup; learned weight 0.29."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.14
+          "latencyMs": 1.63
         },
         {
           "id": "q13",
@@ -406,12 +971,69 @@
             "K-northwind-engineering-charter",
             "L-postmortem-2026-10-kestrel-jwks-cache-expiry"
           ],
+          "hits": [
+            {
+              "id": "D-ed25519-jwt-signing-in-kestrel",
+              "score": 12.9837,
+              "matchedTerms": [
+                "jwt",
+                "sign",
+                "kestrel",
+                "servic",
+                "token"
+              ],
+              "why": "Matched jwt, sign, kestrel, servic, token; learned weight 0.25."
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 7.3773,
+              "matchedTerms": [
+                "jwt",
+                "sign",
+                "kestrel",
+                "token"
+              ],
+              "why": "Matched jwt, sign, kestrel, token; learned weight 0.25."
+            },
+            {
+              "id": "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+              "score": 4.297,
+              "matchedTerms": [
+                "jwt",
+                "sign",
+                "kestrel",
+                "token"
+              ],
+              "why": "Matched jwt, sign, kestrel, token; learned weight 0.26."
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 4.1444,
+              "matchedTerms": [
+                "jwt",
+                "sign",
+                "kestrel",
+                "servic"
+              ],
+              "why": "Matched jwt, sign, kestrel, servic; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+              "score": 4.0244,
+              "matchedTerms": [
+                "jwt",
+                "kestrel",
+                "token"
+              ],
+              "why": "Matched jwt, kestrel, token; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.23
+          "latencyMs": 1.68
         },
         {
           "id": "q14",
@@ -425,15 +1047,63 @@
             "D-kafka-zstd-compression-for-beacon",
             "K-beacon-ingestion-architecture",
             "D-regional-eu-data-residency-bucket-isolation",
-            "D-use-clickhouse-for-harbor-rollups",
-            "L-postmortem-2026-09-cinder-alert-fatigue"
+            "L-postmortem-2026-09-cinder-alert-fatigue",
+            "K-hannah-sato-staff-engineer"
+          ],
+          "hits": [
+            {
+              "id": "D-kafka-zstd-compression-for-beacon",
+              "score": 3.2137,
+              "matchedTerms": [
+                "decid→decision",
+                "ingestion",
+                "brok"
+              ],
+              "why": "Matched decid→decision, ingestion, brok; learned weight 0.25."
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 2.0292,
+              "matchedTerms": [
+                "ingestion",
+                "buffer"
+              ],
+              "why": "Matched ingestion, buffer; learned weight 0.25."
+            },
+            {
+              "id": "D-regional-eu-data-residency-bucket-isolation",
+              "score": 1.9814,
+              "matchedTerms": [
+                "decid→decision",
+                "brok"
+              ],
+              "why": "Matched decid→decision, brok; learned weight 0.25."
+            },
+            {
+              "id": "L-postmortem-2026-09-cinder-alert-fatigue",
+              "score": 1.5074,
+              "matchedTerms": [
+                "decid→decision",
+                "brok"
+              ],
+              "why": "Matched decid→decision, brok; learned weight 0.25."
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 1.494,
+              "matchedTerms": [
+                "ingestion",
+                "brok"
+              ],
+              "why": "Matched ingestion, brok; learned weight 0.25."
+            }
           ],
           "precisionAt5": 0.4,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.98
+          "latencyMs": 1.52
         },
         {
           "id": "q15",
@@ -449,12 +1119,59 @@
             "K-oncall-escalation-protocol",
             "D-stripe-idempotency-keys-per-billing-day"
           ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 12.82,
+              "matchedTerms": [
+                "lesson≈lesson",
+                "invoic",
+                "timezon"
+              ],
+              "why": "Matched lesson≈lesson, invoic, timezon; learned weight 0.25."
+            },
+            {
+              "id": "K-mateo-ruiz-product-lead",
+              "score": 3.4486,
+              "matchedTerms": [
+                "bill≈bill",
+                "timezon→timezone"
+              ],
+              "why": "Matched bill≈bill, timezon→timezone; learned weight 0.25."
+            },
+            {
+              "id": "K-loom-billing-metering",
+              "score": 3.0906,
+              "matchedTerms": [
+                "bill≈bill",
+                "timezon→timezone"
+              ],
+              "why": "Matched bill≈bill, timezon→timezone; learned weight 0.25."
+            },
+            {
+              "id": "K-oncall-escalation-protocol",
+              "score": 1.4591,
+              "matchedTerms": [
+                "lesson≈lesson",
+                "timezon→timezone"
+              ],
+              "why": "Matched lesson≈lesson, timezon→timezone; learned weight 0.25."
+            },
+            {
+              "id": "D-stripe-idempotency-keys-per-billing-day",
+              "score": 1.0157,
+              "matchedTerms": [
+                "bill≈bill"
+              ],
+              "why": "Matched bill≈bill; learned weight 0.25."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.97
+          "latencyMs": 1.67
         },
         {
           "id": "q16",
@@ -470,50 +1187,95 @@
             "K-mateo-ruiz-product-lead",
             "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
           ],
+          "hits": [
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 18.3765,
+              "matchedTerms": [
+                "commit",
+                "enterpris",
+                "custom",
+                "migrat",
+                "off",
+                "v1"
+              ],
+              "why": "Matched commit, enterpris, custom, migrat, off, v1; learned weight 0.27."
+            },
+            {
+              "id": "C-deliver-soc2-audit-log-export",
+              "score": 2.3461,
+              "matchedTerms": [
+                "commit",
+                "enterpris",
+                "custom"
+              ],
+              "why": "Matched commit, enterpris, custom; learned weight 0.25."
+            },
+            {
+              "id": "C-publish-harbor-query-cost-calculator",
+              "score": 2.3308,
+              "matchedTerms": [
+                "commit",
+                "enterpris",
+                "custom"
+              ],
+              "why": "Matched commit, enterpris, custom; learned weight 0.29."
+            },
+            {
+              "id": "K-mateo-ruiz-product-lead",
+              "score": 2.0783,
+              "matchedTerms": [
+                "enterpris",
+                "custom",
+                "migrat→migration"
+              ],
+              "why": "Matched enterpris, custom, migrat→migration; learned weight 0.25."
+            },
+            {
+              "id": "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+              "score": 1.9671,
+              "matchedTerms": [
+                "enterpris",
+                "custom",
+                "off"
+              ],
+              "why": "Matched enterpris, custom, off; learned weight 0.26."
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.72
+          "latencyMs": 1.59
         },
         {
           "id": "q17",
           "category": "negative_out_of_scope",
           "query": "Kubernetes Cilium eBPF CNI network policy",
           "relevantIds": [],
-          "returnedIds": [
-            "K-hannah-sato-staff-engineer",
-            "K-release-and-rollback-policy",
-            "K-api-versioning-and-deprecation",
-            "D-disable-autoscaling-on-clickhouse-keepers",
-            "K-secrets-and-key-management"
-          ],
+          "returnedIds": [],
+          "hits": [],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
-          "negativeRejected": false,
+          "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.82
+          "latencyMs": 1.33
         },
         {
           "id": "q18",
           "category": "negative_out_of_scope",
           "query": "Salesforce CRM Apex trigger webhook quota",
           "relevantIds": [],
-          "returnedIds": [
-            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
-            "K-cinder-alerting-pipeline",
-            "C-publish-harbor-query-cost-calculator",
-            "K-release-and-rollback-policy",
-            "K-mateo-ruiz-product-lead"
-          ],
+          "returnedIds": [],
+          "hits": [],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
-          "negativeRejected": false,
+          "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.9
+          "latencyMs": 1.29
         },
         {
           "id": "q19",
@@ -521,78 +1283,274 @@
           "query": "SwiftUI visionOS RealityKit spatial anchoring",
           "relevantIds": [],
           "returnedIds": [],
+          "hits": [],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.96
+          "latencyMs": 3.66
         },
         {
           "id": "q20",
           "category": "negative_out_of_scope",
           "query": "Apollo GraphQL federation subgraph caching",
           "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 2.73
+        },
+        {
+          "id": "q21",
+          "category": "negative_held_out",
+          "query": "what did we decide about React Native mobile push notifications",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.32
+        },
+        {
+          "id": "q22",
+          "category": "negative_held_out",
+          "query": "what lessons did we learn from the Elasticsearch cluster shard rebalancing outage",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.38
+        },
+        {
+          "id": "q23",
+          "category": "negative_held_out",
+          "query": "what is our Terraform state locking policy for DynamoDB tables",
+          "relevantIds": [],
           "returnedIds": [
-            "H-connection-pooling-reduces-kestrel-tail-latency",
-            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
-            "K-northwind-engineering-charter",
-            "L-postmortem-2026-08-loom-timezone-invoice-drift"
+            "K-database-migration-playbook",
+            "K-cinder-alerting-pipeline",
+            "D-use-clickhouse-for-harbor-rollups"
+          ],
+          "hits": [
+            {
+              "id": "K-database-migration-playbook",
+              "score": 4.8075,
+              "matchedTerms": [
+                "stat",
+                "lock",
+                "tabl"
+              ],
+              "why": "Matched stat, lock, tabl; learned weight 0.25."
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 2.0203,
+              "matchedTerms": [
+                "stat",
+                "policy→rule"
+              ],
+              "why": "Matched stat, policy→rule; learned weight 0.25."
+            },
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 1.8374,
+              "matchedTerms": [
+                "stat",
+                "tabl"
+              ],
+              "why": "Matched stat, tabl; learned weight 0.25."
+            }
           ],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.77
+          "latencyMs": 1.56
+        },
+        {
+          "id": "q24",
+          "category": "negative_held_out",
+          "query": "what commitments are pending for the Snowflake data warehouse migration",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.28
+        },
+        {
+          "id": "q25",
+          "category": "negative_held_out",
+          "query": "how do we configure Envoy mTLS sidecar certificates in Istio service mesh",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.34
+        },
+        {
+          "id": "q26",
+          "category": "negative_held_out",
+          "query": "what did we decide about RabbitMQ dead-letter queue retry timeouts",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.34
+        },
+        {
+          "id": "q27",
+          "category": "negative_held_out",
+          "query": "why did GPU inference latency spike on vLLM LoRA adapters",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.26
+        },
+        {
+          "id": "q28",
+          "category": "negative_held_out",
+          "query": "what security audit rules apply to Okta SAML SCIM directory provisioning",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.36
+        },
+        {
+          "id": "q29",
+          "category": "negative_held_out",
+          "query": "que decidimos sobre el despliegue de Cloudflare Workers en el borde",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.18
+        },
+        {
+          "id": "q30",
+          "category": "negative_held_out",
+          "query": "what database schema rollback steps are required for MongoDB replica sets",
+          "relevantIds": [],
+          "returnedIds": [],
+          "hits": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 1.25
         }
       ]
     },
     "eduV8ColdCliLatencyMs": {
-      "samples": 20,
-      "p50": 134.43,
-      "p95": 177.68,
-      "mean": 140.61,
-      "min": 125.37,
-      "max": 182.34,
+      "samples": 30,
+      "p50": 108.21,
+      "p95": 120.84,
+      "mean": 110.63,
+      "min": 103.33,
+      "max": 149.18,
       "rawSamplesMs": [
-        152.323,
-        134.427,
-        126.065,
-        132.211,
-        131.251,
-        125.874,
-        132.51,
-        139.845,
-        134.794,
-        145.189,
-        132.367,
-        130.009,
-        132.153,
-        125.365,
-        142.381,
-        143.89,
-        148.647,
-        177.682,
-        182.345,
-        142.844
+        119.147,
+        109.415,
+        106.506,
+        105.296,
+        106.489,
+        108.627,
+        120.837,
+        149.18,
+        114.162,
+        112.129,
+        107.793,
+        108.21,
+        112.003,
+        106.134,
+        111.081,
+        110.857,
+        116.796,
+        104.873,
+        105.74,
+        109.306,
+        106.079,
+        103.331,
+        104.432,
+        107.21,
+        113.434,
+        114.57,
+        106.063,
+        105.221,
+        105.021,
+        108.932
       ]
     },
     "naiveSubstringBaseline": {
       "overall": {
         "positiveQueries": 16,
-        "negativeQueries": 4,
+        "negativeQueries": 14,
         "precisionAt5": 0.225,
         "maxPossiblePrecisionAt5": 0.2625,
         "recallAt5": 0.9063,
         "mrr": 0.8438,
-        "negativeRejectionRate": 0.5,
-        "negativeFalsePositiveHits": 10,
-        "supersededLeakQueries": 5,
+        "originalNegative": {
+          "queries": 4,
+          "rejectedCount": 2,
+          "rejectionRate": 0.5,
+          "falsePositiveHits": 10
+        },
+        "heldOutNegative": {
+          "queries": 10,
+          "rejectedCount": 0,
+          "rejectionRate": 0,
+          "falsePositiveHits": 47
+        },
+        "allNegative": {
+          "queries": 14,
+          "rejectedCount": 2,
+          "rejectionRate": 0.1429,
+          "falsePositiveHits": 57
+        },
+        "supersededLeakQueries": 6,
         "latencyMs": {
-          "p50": 4.86,
-          "p95": 8.17,
-          "mean": 5.47
+          "p50": 3.39,
+          "p95": 3.65,
+          "mean": 3.39
         }
       },
       "byCategory": {
@@ -602,6 +1560,7 @@
           "recallAt5": 1,
           "mrr": 1,
           "negativeRejectionRate": null,
+          "negativeFalsePositiveHits": null,
           "supersededLeakQueries": 1
         },
         "conceptual_synonym": {
@@ -610,6 +1569,7 @@
           "recallAt5": 0.75,
           "mrr": 0.75,
           "negativeRejectionRate": null,
+          "negativeFalsePositiveHits": null,
           "supersededLeakQueries": 1
         },
         "decision_history": {
@@ -618,6 +1578,7 @@
           "recallAt5": 1,
           "mrr": 0.8,
           "negativeRejectionRate": null,
+          "negativeFalsePositiveHits": null,
           "supersededLeakQueries": 3
         },
         "negative_out_of_scope": {
@@ -626,7 +1587,17 @@
           "recallAt5": null,
           "mrr": null,
           "negativeRejectionRate": 0.5,
+          "negativeFalsePositiveHits": 10,
           "supersededLeakQueries": 0
+        },
+        "negative_held_out": {
+          "count": 10,
+          "precisionAt5": null,
+          "recallAt5": null,
+          "mrr": null,
+          "negativeRejectionRate": 0,
+          "negativeFalsePositiveHits": 47,
+          "supersededLeakQueries": 1
         }
       },
       "perQuery": [
@@ -644,12 +1615,61 @@
             "L-postmortem-2026-06-harbor-oom-high-cardinality",
             "D-use-clickhouse-for-harbor-rollups"
           ],
+          "hits": [
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 5,
+              "matchedTerms": [
+                "clickhouse",
+                "keeper",
+                "dedicated",
+                "nodes",
+                "split-brain"
+              ],
+              "why": "Matched clickhouse, keeper, dedicated, nodes, split-brain (15 occurrences)"
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 2,
+              "matchedTerms": [
+                "clickhouse",
+                "nodes"
+              ],
+              "why": "Matched clickhouse, nodes (3 occurrences)"
+            },
+            {
+              "id": "K-northwind-glossary",
+              "score": 2,
+              "matchedTerms": [
+                "clickhouse",
+                "dedicated"
+              ],
+              "why": "Matched clickhouse, dedicated (3 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-06-harbor-oom-high-cardinality",
+              "score": 2,
+              "matchedTerms": [
+                "clickhouse",
+                "nodes"
+              ],
+              "why": "Matched clickhouse, nodes (3 occurrences)"
+            },
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 1,
+              "matchedTerms": [
+                "clickhouse"
+              ],
+              "why": "Matched clickhouse (5 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 10.86
+          "latencyMs": 3.71
         },
         {
           "id": "q02",
@@ -665,12 +1685,64 @@
             "K-secrets-and-key-management",
             "K-beacon-ingestion-architecture"
           ],
+          "hits": [
+            {
+              "id": "D-stripe-idempotency-keys-per-billing-day",
+              "score": 5,
+              "matchedTerms": [
+                "stripe",
+                "idempotency",
+                "key",
+                "double-billing",
+                "retry"
+              ],
+              "why": "Matched stripe, idempotency, key, double-billing, retry (19 occurrences)"
+            },
+            {
+              "id": "K-loom-billing-metering",
+              "score": 3,
+              "matchedTerms": [
+                "stripe",
+                "idempotency",
+                "key"
+              ],
+              "why": "Matched stripe, idempotency, key (9 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 3,
+              "matchedTerms": [
+                "stripe",
+                "idempotency",
+                "key"
+              ],
+              "why": "Matched stripe, idempotency, key (5 occurrences)"
+            },
+            {
+              "id": "K-secrets-and-key-management",
+              "score": 2,
+              "matchedTerms": [
+                "stripe",
+                "key"
+              ],
+              "why": "Matched stripe, key (5 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 2,
+              "matchedTerms": [
+                "key",
+                "retry"
+              ],
+              "why": "Matched key, retry (2 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 4.54
+          "latencyMs": 3.54
         },
         {
           "id": "q03",
@@ -686,12 +1758,59 @@
             "2026-10-19-kestrel-key-rotation-drill-b2c3d4e5",
             "D-disable-autoscaling-on-clickhouse-keepers"
           ],
+          "hits": [
+            {
+              "id": "K-secrets-and-key-management",
+              "score": 5,
+              "matchedTerms": [
+                "hashicorp",
+                "vault",
+                "dynamic",
+                "credentials",
+                "rotation"
+              ],
+              "why": "Matched hashicorp, vault, dynamic, credentials, rotation (10 occurrences)"
+            },
+            {
+              "id": "H-connection-pooling-reduces-kestrel-tail-latency",
+              "score": 2,
+              "matchedTerms": [
+                "hashicorp",
+                "vault"
+              ],
+              "why": "Matched hashicorp, vault (4 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+              "score": 1,
+              "matchedTerms": [
+                "rotation"
+              ],
+              "why": "Matched rotation (5 occurrences)"
+            },
+            {
+              "id": "2026-10-19-kestrel-key-rotation-drill-b2c3d4e5",
+              "score": 1,
+              "matchedTerms": [
+                "rotation"
+              ],
+              "why": "Matched rotation (2 occurrences)"
+            },
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 1,
+              "matchedTerms": [
+                "dynamic"
+              ],
+              "why": "Matched dynamic (1 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.99
+          "latencyMs": 3.41
         },
         {
           "id": "q04",
@@ -707,6 +1826,65 @@
             "D-use-redis-streams-instead-of-kafka",
             "2026-10-12-q4-capacity-planning-review-a1b2c3d4"
           ],
+          "hits": [
+            {
+              "id": "D-kafka-zstd-compression-for-beacon",
+              "score": 6,
+              "matchedTerms": [
+                "beacon",
+                "kafka",
+                "zstd",
+                "compression",
+                "cross-az",
+                "egress"
+              ],
+              "why": "Matched beacon, kafka, zstd, compression, cross-az, egress (18 occurrences)"
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 5,
+              "matchedTerms": [
+                "beacon",
+                "kafka",
+                "zstd",
+                "compression",
+                "cross-az"
+              ],
+              "why": "Matched beacon, kafka, zstd, compression, cross-az (12 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 4,
+              "matchedTerms": [
+                "beacon",
+                "kafka",
+                "zstd",
+                "compression"
+              ],
+              "why": "Matched beacon, kafka, zstd, compression (13 occurrences)"
+            },
+            {
+              "id": "D-use-redis-streams-instead-of-kafka",
+              "score": 4,
+              "matchedTerms": [
+                "beacon",
+                "kafka",
+                "zstd",
+                "compression"
+              ],
+              "why": "Matched beacon, kafka, zstd, compression (12 occurrences)"
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 3,
+              "matchedTerms": [
+                "beacon",
+                "kafka",
+                "zstd"
+              ],
+              "why": "Matched beacon, kafka, zstd (6 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
@@ -714,7 +1892,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.06
+          "latencyMs": 3.34
         },
         {
           "id": "q05",
@@ -731,12 +1909,72 @@
             "K-kestrel-auth-gateway",
             "K-secrets-and-key-management"
           ],
+          "hits": [
+            {
+              "id": "C-deliver-soc2-audit-log-export",
+              "score": 7,
+              "matchedTerms": [
+                "priya",
+                "nair",
+                "security",
+                "soc2",
+                "audit",
+                "log",
+                "export"
+              ],
+              "why": "Matched priya, nair, security, soc2, audit, log, export (26 occurrences)"
+            },
+            {
+              "id": "K-priya-nair-security-lead",
+              "score": 7,
+              "matchedTerms": [
+                "priya",
+                "nair",
+                "security",
+                "soc2",
+                "audit",
+                "log",
+                "export"
+              ],
+              "why": "Matched priya, nair, security, soc2, audit, log, export (20 occurrences)"
+            },
+            {
+              "id": "H-connection-pooling-reduces-kestrel-tail-latency",
+              "score": 3,
+              "matchedTerms": [
+                "priya",
+                "nair",
+                "security"
+              ],
+              "why": "Matched priya, nair, security (6 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 3,
+              "matchedTerms": [
+                "priya",
+                "nair",
+                "security"
+              ],
+              "why": "Matched priya, nair, security (4 occurrences)"
+            },
+            {
+              "id": "K-secrets-and-key-management",
+              "score": 3,
+              "matchedTerms": [
+                "priya",
+                "nair",
+                "security"
+              ],
+              "why": "Matched priya, nair, security (4 occurrences)"
+            }
+          ],
           "precisionAt5": 0.4,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 5.71
+          "latencyMs": 3.51
         },
         {
           "id": "q06",
@@ -752,12 +1990,73 @@
             "K-oncall-escalation-protocol",
             "2026-10-12-q4-capacity-planning-review-a1b2c3d4"
           ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-04-beacon-retry-storm",
+              "score": 7,
+              "matchedTerms": [
+                "to",
+                "client",
+                "retries",
+                "ingestion",
+                "after",
+                "an",
+                "outage"
+              ],
+              "why": "Matched to, client, retries, ingestion, after, an, outage (19 occurrences)"
+            },
+            {
+              "id": "2026-11-04-beacon-backpressure-load-test-d4e5f6a7",
+              "score": 5,
+              "matchedTerms": [
+                "to",
+                "client",
+                "ingestion",
+                "after",
+                "an"
+              ],
+              "why": "Matched to, client, ingestion, after, an (10 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 4,
+              "matchedTerms": [
+                "to",
+                "ingestion",
+                "after",
+                "an"
+              ],
+              "why": "Matched to, ingestion, after, an (32 occurrences)"
+            },
+            {
+              "id": "K-oncall-escalation-protocol",
+              "score": 4,
+              "matchedTerms": [
+                "to",
+                "ingestion",
+                "an",
+                "outage"
+              ],
+              "why": "Matched to, ingestion, an, outage (17 occurrences)"
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 4,
+              "matchedTerms": [
+                "to",
+                "ingestion",
+                "after",
+                "an"
+              ],
+              "why": "Matched to, ingestion, after, an (10 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 6.81
+          "latencyMs": 3.57
         },
         {
           "id": "q07",
@@ -773,6 +2072,58 @@
             "K-northwind-engineering-charter",
             "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
           ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-06-harbor-oom-high-cardinality",
+              "score": 5,
+              "matchedTerms": [
+                "dashboard",
+                "of",
+                "ram",
+                "unique",
+                "ids"
+              ],
+              "why": "Matched dashboard, of, ram, unique, ids (6 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 4,
+              "matchedTerms": [
+                "dashboard",
+                "aggregation",
+                "run",
+                "of"
+              ],
+              "why": "Matched dashboard, aggregation, run, of (4 occurrences)"
+            },
+            {
+              "id": "D-use-redis-streams-instead-of-kafka",
+              "score": 2,
+              "matchedTerms": [
+                "of",
+                "ram"
+              ],
+              "why": "Matched of, ram (3 occurrences)"
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 2,
+              "matchedTerms": [
+                "dashboard",
+                "of"
+              ],
+              "why": "Matched dashboard, of (3 occurrences)"
+            },
+            {
+              "id": "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0",
+              "score": 2,
+              "matchedTerms": [
+                "dashboard",
+                "of"
+              ],
+              "why": "Matched dashboard, of (2 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
@@ -780,7 +2131,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 8.11
+          "latencyMs": 3.65
         },
         {
           "id": "q08",
@@ -797,12 +2148,62 @@
             "D-adopt-opentelemetry-otlp-http-default",
             "K-beacon-ingestion-architecture"
           ],
+          "hits": [
+            {
+              "id": "D-regional-eu-data-residency-bucket-isolation",
+              "score": 4,
+              "matchedTerms": [
+                "european",
+                "customer",
+                "telemetry",
+                "compliance"
+              ],
+              "why": "Matched european, customer, telemetry, compliance (5 occurrences)"
+            },
+            {
+              "id": "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+              "score": 3,
+              "matchedTerms": [
+                "customer",
+                "telemetry",
+                "compliance"
+              ],
+              "why": "Matched customer, telemetry, compliance (3 occurrences)"
+            },
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 2,
+              "matchedTerms": [
+                "customer",
+                "telemetry"
+              ],
+              "why": "Matched customer, telemetry (4 occurrences)"
+            },
+            {
+              "id": "D-adopt-opentelemetry-otlp-http-default",
+              "score": 2,
+              "matchedTerms": [
+                "customer",
+                "telemetry"
+              ],
+              "why": "Matched customer, telemetry (4 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 2,
+              "matchedTerms": [
+                "customer",
+                "telemetry"
+              ],
+              "why": "Matched customer, telemetry (4 occurrences)"
+            }
+          ],
           "precisionAt5": 0.4,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 6.12
+          "latencyMs": 3.31
         },
         {
           "id": "q09",
@@ -818,12 +2219,56 @@
             "L-protobuf-unknown-fields-dropped-by-json-gateway",
             "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
           ],
+          "hits": [
+            {
+              "id": "2026-11-18-cinder-oncall-retrospective-f6a7b8c9",
+              "score": 2,
+              "matchedTerms": [
+                "pages",
+                "drop"
+              ],
+              "why": "Matched pages, drop (2 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-09-cinder-alert-fatigue",
+              "score": 2,
+              "matchedTerms": [
+                "noisy",
+                "pages"
+              ],
+              "why": "Matched noisy, pages (2 occurrences)"
+            },
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 1,
+              "matchedTerms": [
+                "drop"
+              ],
+              "why": "Matched drop (2 occurrences)"
+            },
+            {
+              "id": "L-protobuf-unknown-fields-dropped-by-json-gateway",
+              "score": 1,
+              "matchedTerms": [
+                "drop"
+              ],
+              "why": "Matched drop (2 occurrences)"
+            },
+            {
+              "id": "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0",
+              "score": 1,
+              "matchedTerms": [
+                "drop"
+              ],
+              "why": "Matched drop (1 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 0.5,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.84
+          "latencyMs": 3.4
         },
         {
           "id": "q10",
@@ -837,12 +2282,30 @@
             "H-parquet-cold-archive-cuts-s3-cost",
             "K-northwind-engineering-charter"
           ],
+          "hits": [
+            {
+              "id": "H-parquet-cold-archive-cuts-s3-cost",
+              "score": 1,
+              "matchedTerms": [
+                "columnar"
+              ],
+              "why": "Matched columnar (1 occurrences)"
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 1,
+              "matchedTerms": [
+                "columnar"
+              ],
+              "why": "Matched columnar (1 occurrences)"
+            }
+          ],
           "precisionAt5": 0,
           "recallAt5": 0,
           "reciprocalRank": 0,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.89
+          "latencyMs": 3.3
         },
         {
           "id": "q11",
@@ -859,12 +2322,57 @@
             "D-disable-autoscaling-on-clickhouse-keepers",
             "D-kafka-zstd-compression-for-beacon"
           ],
+          "hits": [
+            {
+              "id": "L-clickhouse-mutations-stall-background-merges",
+              "score": 3,
+              "matchedTerms": [
+                "disk",
+                "expired",
+                "rows"
+              ],
+              "why": "Matched disk, expired, rows (4 occurrences)"
+            },
+            {
+              "id": "H-adaptive-sampling-preserves-error-traces",
+              "score": 2,
+              "matchedTerms": [
+                "slow",
+                "disk"
+              ],
+              "why": "Matched slow, disk (3 occurrences)"
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 1,
+              "matchedTerms": [
+                "disk"
+              ],
+              "why": "Matched disk (1 occurrences)"
+            },
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 1,
+              "matchedTerms": [
+                "stalls"
+              ],
+              "why": "Matched stalls (1 occurrences)"
+            },
+            {
+              "id": "D-kafka-zstd-compression-for-beacon",
+              "score": 1,
+              "matchedTerms": [
+                "disk"
+              ],
+              "why": "Matched disk (1 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 0.5,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 6.56
+          "latencyMs": 3.39
         },
         {
           "id": "q12",
@@ -880,6 +2388,61 @@
             "K-harbor-query-engine",
             "K-kestrel-auth-gateway"
           ],
+          "hits": [
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 5,
+              "matchedTerms": [
+                "we",
+                "decide",
+                "to",
+                "harbor",
+                "rollups"
+              ],
+              "why": "Matched we, decide, to, harbor, rollups (21 occurrences)"
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 4,
+              "matchedTerms": [
+                "we",
+                "to",
+                "harbor",
+                "rollups"
+              ],
+              "why": "Matched we, to, harbor, rollups (10 occurrences)"
+            },
+            {
+              "id": "D-use-timescaledb-for-harbor-rollups",
+              "score": 3,
+              "matchedTerms": [
+                "to",
+                "harbor",
+                "rollups"
+              ],
+              "why": "Matched to, harbor, rollups (15 occurrences)"
+            },
+            {
+              "id": "K-harbor-query-engine",
+              "score": 3,
+              "matchedTerms": [
+                "to",
+                "harbor",
+                "rollups"
+              ],
+              "why": "Matched to, harbor, rollups (13 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 3,
+              "matchedTerms": [
+                "we",
+                "to",
+                "harbor"
+              ],
+              "why": "Matched we, to, harbor (10 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
@@ -887,7 +2450,7 @@
           "supersededLeaked": [
             "D-use-timescaledb-for-harbor-rollups"
           ],
-          "latencyMs": 8.17
+          "latencyMs": 3.41
         },
         {
           "id": "q13",
@@ -903,6 +2466,65 @@
             "K-northwind-engineering-charter",
             "L-postmortem-2026-10-kestrel-jwks-cache-expiry"
           ],
+          "hits": [
+            {
+              "id": "D-hs256-shared-secret-tokens",
+              "score": 5,
+              "matchedTerms": [
+                "jwt",
+                "signing",
+                "kestrel",
+                "service",
+                "tokens"
+              ],
+              "why": "Matched jwt, signing, kestrel, service, tokens (19 occurrences)"
+            },
+            {
+              "id": "D-ed25519-jwt-signing-in-kestrel",
+              "score": 5,
+              "matchedTerms": [
+                "jwt",
+                "signing",
+                "kestrel",
+                "service",
+                "tokens"
+              ],
+              "why": "Matched jwt, signing, kestrel, service, tokens (18 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 5,
+              "matchedTerms": [
+                "jwt",
+                "signing",
+                "we",
+                "kestrel",
+                "tokens"
+              ],
+              "why": "Matched jwt, signing, we, kestrel, tokens (16 occurrences)"
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 4,
+              "matchedTerms": [
+                "jwt",
+                "signing",
+                "kestrel",
+                "service"
+              ],
+              "why": "Matched jwt, signing, kestrel, service (5 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+              "score": 3,
+              "matchedTerms": [
+                "jwt",
+                "we",
+                "kestrel"
+              ],
+              "why": "Matched jwt, we, kestrel (9 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 0.5,
@@ -910,7 +2532,7 @@
           "supersededLeaked": [
             "D-hs256-shared-secret-tokens"
           ],
-          "latencyMs": 3.55
+          "latencyMs": 3.41
         },
         {
           "id": "q14",
@@ -927,6 +2549,54 @@
             "D-kafka-zstd-compression-for-beacon",
             "D-use-redis-streams-instead-of-kafka"
           ],
+          "hits": [
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 3,
+              "matchedTerms": [
+                "we",
+                "ingestion",
+                "brokers"
+              ],
+              "why": "Matched we, ingestion, brokers (4 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 2,
+              "matchedTerms": [
+                "ingestion",
+                "buffering"
+              ],
+              "why": "Matched ingestion, buffering (6 occurrences)"
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "ingestion"
+              ],
+              "why": "Matched we, ingestion (4 occurrences)"
+            },
+            {
+              "id": "D-kafka-zstd-compression-for-beacon",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "ingestion"
+              ],
+              "why": "Matched we, ingestion (3 occurrences)"
+            },
+            {
+              "id": "D-use-redis-streams-instead-of-kafka",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "ingestion"
+              ],
+              "why": "Matched we, ingestion (3 occurrences)"
+            }
+          ],
           "precisionAt5": 0.4,
           "recallAt5": 1,
           "reciprocalRank": 0.5,
@@ -934,7 +2604,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 4.86
+          "latencyMs": 3.41
         },
         {
           "id": "q15",
@@ -950,12 +2620,59 @@
             "K-kestrel-auth-gateway",
             "D-use-clickhouse-for-harbor-rollups"
           ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-08-loom-timezone-invoice-drift",
+              "score": 2,
+              "matchedTerms": [
+                "billing",
+                "invoice"
+              ],
+              "why": "Matched billing, invoice (9 occurrences)"
+            },
+            {
+              "id": "K-loom-billing-metering",
+              "score": 2,
+              "matchedTerms": [
+                "billing",
+                "invoice"
+              ],
+              "why": "Matched billing, invoice (6 occurrences)"
+            },
+            {
+              "id": "K-mateo-ruiz-product-lead",
+              "score": 2,
+              "matchedTerms": [
+                "billing",
+                "invoice"
+              ],
+              "why": "Matched billing, invoice (5 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "billing"
+              ],
+              "why": "Matched we, billing (3 occurrences)"
+            },
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "billing"
+              ],
+              "why": "Matched we, billing (2 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 5.97
+          "latencyMs": 3.28
         },
         {
           "id": "q16",
@@ -971,12 +2688,63 @@
             "2026-10-28-loom-enterprise-pricing-workshop-c3d4e5f6",
             "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
           ],
+          "hits": [
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 4,
+              "matchedTerms": [
+                "pending",
+                "enterprise",
+                "customers",
+                "v1"
+              ],
+              "why": "Matched pending, enterprise, customers, v1 (10 occurrences)"
+            },
+            {
+              "id": "K-api-versioning-and-deprecation",
+              "score": 3,
+              "matchedTerms": [
+                "enterprise",
+                "customers",
+                "v1"
+              ],
+              "why": "Matched enterprise, customers, v1 (5 occurrences)"
+            },
+            {
+              "id": "D-adopt-opentelemetry-otlp-http-default",
+              "score": 3,
+              "matchedTerms": [
+                "enterprise",
+                "customers",
+                "v1"
+              ],
+              "why": "Matched enterprise, customers, v1 (4 occurrences)"
+            },
+            {
+              "id": "2026-10-28-loom-enterprise-pricing-workshop-c3d4e5f6",
+              "score": 2,
+              "matchedTerms": [
+                "enterprise",
+                "customers"
+              ],
+              "why": "Matched enterprise, customers (4 occurrences)"
+            },
+            {
+              "id": "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+              "score": 2,
+              "matchedTerms": [
+                "enterprise",
+                "customers"
+              ],
+              "why": "Matched enterprise, customers (2 occurrences)"
+            }
+          ],
           "precisionAt5": 0.2,
           "recallAt5": 1,
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 4.01
+          "latencyMs": 3.29
         },
         {
           "id": "q17",
@@ -990,12 +2758,54 @@
             "K-api-versioning-and-deprecation",
             "K-hannah-sato-staff-engineer"
           ],
+          "hits": [
+            {
+              "id": "K-release-and-rollback-policy",
+              "score": 1,
+              "matchedTerms": [
+                "policy"
+              ],
+              "why": "Matched policy (2 occurrences)"
+            },
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 1,
+              "matchedTerms": [
+                "policy"
+              ],
+              "why": "Matched policy (1 occurrences)"
+            },
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 1,
+              "matchedTerms": [
+                "kubernetes"
+              ],
+              "why": "Matched kubernetes (1 occurrences)"
+            },
+            {
+              "id": "K-api-versioning-and-deprecation",
+              "score": 1,
+              "matchedTerms": [
+                "policy"
+              ],
+              "why": "Matched policy (1 occurrences)"
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 1,
+              "matchedTerms": [
+                "network"
+              ],
+              "why": "Matched network (1 occurrences)"
+            }
+          ],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 4.85
+          "latencyMs": 3.34
         },
         {
           "id": "q18",
@@ -1009,12 +2819,54 @@
             "K-cinder-alerting-pipeline",
             "K-mateo-ruiz-product-lead"
           ],
+          "hits": [
+            {
+              "id": "C-publish-harbor-query-cost-calculator",
+              "score": 1,
+              "matchedTerms": [
+                "quota"
+              ],
+              "why": "Matched quota (1 occurrences)"
+            },
+            {
+              "id": "D-disable-autoscaling-on-clickhouse-keepers",
+              "score": 1,
+              "matchedTerms": [
+                "trigger"
+              ],
+              "why": "Matched trigger (1 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 1,
+              "matchedTerms": [
+                "quota"
+              ],
+              "why": "Matched quota (1 occurrences)"
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 1,
+              "matchedTerms": [
+                "webhook"
+              ],
+              "why": "Matched webhook (1 occurrences)"
+            },
+            {
+              "id": "K-mateo-ruiz-product-lead",
+              "score": 1,
+              "matchedTerms": [
+                "quota"
+              ],
+              "why": "Matched quota (1 occurrences)"
+            }
+          ],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 5.37
+          "latencyMs": 3.25
         },
         {
           "id": "q19",
@@ -1022,12 +2874,13 @@
           "query": "SwiftUI visionOS RealityKit spatial anchoring",
           "relevantIds": [],
           "returnedIds": [],
+          "hits": [],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 4.15
+          "latencyMs": 3.3
         },
         {
           "id": "q20",
@@ -1035,189 +2888,824 @@
           "query": "Apollo GraphQL federation subgraph caching",
           "relevantIds": [],
           "returnedIds": [],
+          "hits": [],
           "precisionAt5": null,
           "recallAt5": null,
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 5.01
+          "latencyMs": 3.19
+        },
+        {
+          "id": "q21",
+          "category": "negative_held_out",
+          "query": "what did we decide about React Native mobile push notifications",
+          "relevantIds": [],
+          "returnedIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-cinder-alerting-pipeline",
+            "K-kestrel-auth-gateway",
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4"
+          ],
+          "hits": [
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "decide"
+              ],
+              "why": "Matched we, decide (2 occurrences)"
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "notifications"
+              ],
+              "why": "Matched we, notifications (2 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 1,
+              "matchedTerms": [
+                "we"
+              ],
+              "why": "Matched we (2 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+              "score": 1,
+              "matchedTerms": [
+                "we"
+              ],
+              "why": "Matched we (2 occurrences)"
+            },
+            {
+              "id": "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+              "score": 1,
+              "matchedTerms": [
+                "we"
+              ],
+              "why": "Matched we (1 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.57
+        },
+        {
+          "id": "q22",
+          "category": "negative_held_out",
+          "query": "what lessons did we learn from the Elasticsearch cluster shard rebalancing outage",
+          "relevantIds": [],
+          "returnedIds": [
+            "D-regional-eu-data-residency-bucket-isolation",
+            "C-migrate-legacy-v1-ingest-customers",
+            "K-hannah-sato-staff-engineer",
+            "K-oncall-escalation-protocol",
+            "K-beacon-ingestion-architecture"
+          ],
+          "hits": [
+            {
+              "id": "D-regional-eu-data-residency-bucket-isolation",
+              "score": 2,
+              "matchedTerms": [
+                "cluster",
+                "shard"
+              ],
+              "why": "Matched cluster, shard (3 occurrences)"
+            },
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "cluster"
+              ],
+              "why": "Matched we, cluster (2 occurrences)"
+            },
+            {
+              "id": "K-hannah-sato-staff-engineer",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "cluster"
+              ],
+              "why": "Matched we, cluster (2 occurrences)"
+            },
+            {
+              "id": "K-oncall-escalation-protocol",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "outage"
+              ],
+              "why": "Matched we, outage (2 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 1,
+              "matchedTerms": [
+                "cluster"
+              ],
+              "why": "Matched cluster (2 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.38
+        },
+        {
+          "id": "q23",
+          "category": "negative_held_out",
+          "query": "what is our Terraform state locking policy for DynamoDB tables",
+          "relevantIds": [],
+          "returnedIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-database-migration-playbook",
+            "D-use-timescaledb-for-harbor-rollups",
+            "C-migrate-legacy-v1-ingest-customers",
+            "K-engineering-writing-style"
+          ],
+          "hits": [
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 3,
+              "matchedTerms": [
+                "is",
+                "state",
+                "tables"
+              ],
+              "why": "Matched is, state, tables (6 occurrences)"
+            },
+            {
+              "id": "K-database-migration-playbook",
+              "score": 3,
+              "matchedTerms": [
+                "is",
+                "state",
+                "tables"
+              ],
+              "why": "Matched is, state, tables (3 occurrences)"
+            },
+            {
+              "id": "D-use-timescaledb-for-harbor-rollups",
+              "score": 2,
+              "matchedTerms": [
+                "is",
+                "tables"
+              ],
+              "why": "Matched is, tables (7 occurrences)"
+            },
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 2,
+              "matchedTerms": [
+                "is",
+                "policy"
+              ],
+              "why": "Matched is, policy (6 occurrences)"
+            },
+            {
+              "id": "K-engineering-writing-style",
+              "score": 2,
+              "matchedTerms": [
+                "is",
+                "state"
+              ],
+              "why": "Matched is, state (6 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [
+            "D-use-timescaledb-for-harbor-rollups"
+          ],
+          "latencyMs": 3.43
+        },
+        {
+          "id": "q24",
+          "category": "negative_held_out",
+          "query": "what commitments are pending for the Snowflake data warehouse migration",
+          "relevantIds": [],
+          "returnedIds": [
+            "K-database-migration-playbook",
+            "C-migrate-legacy-v1-ingest-customers",
+            "D-regional-eu-data-residency-bucket-isolation",
+            "L-clickhouse-mutations-stall-background-merges",
+            "L-postmortem-2026-09-cinder-alert-fatigue"
+          ],
+          "hits": [
+            {
+              "id": "K-database-migration-playbook",
+              "score": 2,
+              "matchedTerms": [
+                "data",
+                "migration"
+              ],
+              "why": "Matched data, migration (6 occurrences)"
+            },
+            {
+              "id": "C-migrate-legacy-v1-ingest-customers",
+              "score": 2,
+              "matchedTerms": [
+                "pending",
+                "migration"
+              ],
+              "why": "Matched pending, migration (3 occurrences)"
+            },
+            {
+              "id": "D-regional-eu-data-residency-bucket-isolation",
+              "score": 2,
+              "matchedTerms": [
+                "commitments",
+                "data"
+              ],
+              "why": "Matched commitments, data (3 occurrences)"
+            },
+            {
+              "id": "L-clickhouse-mutations-stall-background-merges",
+              "score": 2,
+              "matchedTerms": [
+                "data",
+                "migration"
+              ],
+              "why": "Matched data, migration (3 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-09-cinder-alert-fatigue",
+              "score": 2,
+              "matchedTerms": [
+                "pending",
+                "data"
+              ],
+              "why": "Matched pending, data (2 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.24
+        },
+        {
+          "id": "q25",
+          "category": "negative_held_out",
+          "query": "how do we configure Envoy mTLS sidecar certificates in Istio service mesh",
+          "relevantIds": [],
+          "returnedIds": [
+            "K-cinder-alerting-pipeline",
+            "L-postmortem-2026-09-cinder-alert-fatigue",
+            "K-northwind-engineering-charter",
+            "K-oncall-escalation-protocol",
+            "K-kestrel-auth-gateway"
+          ],
+          "hits": [
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 4,
+              "matchedTerms": [
+                "do",
+                "we",
+                "in",
+                "service"
+              ],
+              "why": "Matched do, we, in, service (32 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-09-cinder-alert-fatigue",
+              "score": 3,
+              "matchedTerms": [
+                "do",
+                "in",
+                "service"
+              ],
+              "why": "Matched do, in, service (34 occurrences)"
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 3,
+              "matchedTerms": [
+                "do",
+                "in",
+                "service"
+              ],
+              "why": "Matched do, in, service (31 occurrences)"
+            },
+            {
+              "id": "K-oncall-escalation-protocol",
+              "score": 3,
+              "matchedTerms": [
+                "do",
+                "we",
+                "in"
+              ],
+              "why": "Matched do, we, in (31 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 3,
+              "matchedTerms": [
+                "do",
+                "we",
+                "in"
+              ],
+              "why": "Matched do, we, in (23 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.4
+        },
+        {
+          "id": "q26",
+          "category": "negative_held_out",
+          "query": "what did we decide about RabbitMQ dead-letter queue retry timeouts",
+          "relevantIds": [],
+          "returnedIds": [
+            "L-postmortem-2026-04-beacon-retry-storm",
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-beacon-ingestion-architecture",
+            "2026-11-04-beacon-backpressure-load-test-d4e5f6a7",
+            "D-stripe-idempotency-keys-per-billing-day"
+          ],
+          "hits": [
+            {
+              "id": "L-postmortem-2026-04-beacon-retry-storm",
+              "score": 2,
+              "matchedTerms": [
+                "queue",
+                "retry"
+              ],
+              "why": "Matched queue, retry (6 occurrences)"
+            },
+            {
+              "id": "D-use-clickhouse-for-harbor-rollups",
+              "score": 2,
+              "matchedTerms": [
+                "we",
+                "decide"
+              ],
+              "why": "Matched we, decide (2 occurrences)"
+            },
+            {
+              "id": "K-beacon-ingestion-architecture",
+              "score": 2,
+              "matchedTerms": [
+                "queue",
+                "retry"
+              ],
+              "why": "Matched queue, retry (2 occurrences)"
+            },
+            {
+              "id": "2026-11-04-beacon-backpressure-load-test-d4e5f6a7",
+              "score": 1,
+              "matchedTerms": [
+                "retry"
+              ],
+              "why": "Matched retry (3 occurrences)"
+            },
+            {
+              "id": "D-stripe-idempotency-keys-per-billing-day",
+              "score": 1,
+              "matchedTerms": [
+                "retry"
+              ],
+              "why": "Matched retry (2 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.22
+        },
+        {
+          "id": "q27",
+          "category": "negative_held_out",
+          "query": "why did GPU inference latency spike on vLLM LoRA adapters",
+          "relevantIds": [],
+          "returnedIds": [
+            "H-connection-pooling-reduces-kestrel-tail-latency",
+            "K-northwind-engineering-charter",
+            "L-postmortem-2026-04-beacon-retry-storm",
+            "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0",
+            "K-engineering-writing-style"
+          ],
+          "hits": [
+            {
+              "id": "H-connection-pooling-reduces-kestrel-tail-latency",
+              "score": 3,
+              "matchedTerms": [
+                "latency",
+                "spike",
+                "on"
+              ],
+              "why": "Matched latency, spike, on (14 occurrences)"
+            },
+            {
+              "id": "K-northwind-engineering-charter",
+              "score": 2,
+              "matchedTerms": [
+                "latency",
+                "on"
+              ],
+              "why": "Matched latency, on (23 occurrences)"
+            },
+            {
+              "id": "L-postmortem-2026-04-beacon-retry-storm",
+              "score": 2,
+              "matchedTerms": [
+                "latency",
+                "on"
+              ],
+              "why": "Matched latency, on (19 occurrences)"
+            },
+            {
+              "id": "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0",
+              "score": 2,
+              "matchedTerms": [
+                "latency",
+                "on"
+              ],
+              "why": "Matched latency, on (14 occurrences)"
+            },
+            {
+              "id": "K-engineering-writing-style",
+              "score": 2,
+              "matchedTerms": [
+                "latency",
+                "on"
+              ],
+              "why": "Matched latency, on (9 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.43
+        },
+        {
+          "id": "q28",
+          "category": "negative_held_out",
+          "query": "what security audit rules apply to Okta SAML SCIM directory provisioning",
+          "relevantIds": [],
+          "returnedIds": [
+            "C-deliver-soc2-audit-log-export",
+            "K-priya-nair-security-lead",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+            "K-kestrel-auth-gateway",
+            "K-cinder-alerting-pipeline"
+          ],
+          "hits": [
+            {
+              "id": "C-deliver-soc2-audit-log-export",
+              "score": 3,
+              "matchedTerms": [
+                "security",
+                "audit",
+                "to"
+              ],
+              "why": "Matched security, audit, to (11 occurrences)"
+            },
+            {
+              "id": "K-priya-nair-security-lead",
+              "score": 3,
+              "matchedTerms": [
+                "security",
+                "audit",
+                "to"
+              ],
+              "why": "Matched security, audit, to (10 occurrences)"
+            },
+            {
+              "id": "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+              "score": 3,
+              "matchedTerms": [
+                "security",
+                "rules",
+                "to"
+              ],
+              "why": "Matched security, rules, to (6 occurrences)"
+            },
+            {
+              "id": "K-kestrel-auth-gateway",
+              "score": 2,
+              "matchedTerms": [
+                "security",
+                "to"
+              ],
+              "why": "Matched security, to (9 occurrences)"
+            },
+            {
+              "id": "K-cinder-alerting-pipeline",
+              "score": 2,
+              "matchedTerms": [
+                "rules",
+                "to"
+              ],
+              "why": "Matched rules, to (8 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.65
+        },
+        {
+          "id": "q29",
+          "category": "negative_held_out",
+          "query": "que decidimos sobre el despliegue de Cloudflare Workers en el borde",
+          "relevantIds": [],
+          "returnedIds": [
+            "D-stripe-idempotency-keys-per-billing-day",
+            "K-drift-schema-registry"
+          ],
+          "hits": [
+            {
+              "id": "D-stripe-idempotency-keys-per-billing-day",
+              "score": 1,
+              "matchedTerms": [
+                "workers"
+              ],
+              "why": "Matched workers (1 occurrences)"
+            },
+            {
+              "id": "K-drift-schema-registry",
+              "score": 1,
+              "matchedTerms": [
+                "workers"
+              ],
+              "why": "Matched workers (1 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.15
+        },
+        {
+          "id": "q30",
+          "category": "negative_held_out",
+          "query": "what database schema rollback steps are required for MongoDB replica sets",
+          "relevantIds": [],
+          "returnedIds": [
+            "K-database-migration-playbook",
+            "K-release-and-rollback-policy",
+            "2026-12-03-drift-schema-deprecation-sync-b8c9d0e1",
+            "K-drift-schema-registry",
+            "L-canary-metrics-need-tenant-stratification"
+          ],
+          "hits": [
+            {
+              "id": "K-database-migration-playbook",
+              "score": 3,
+              "matchedTerms": [
+                "database",
+                "schema",
+                "rollback"
+              ],
+              "why": "Matched database, schema, rollback (5 occurrences)"
+            },
+            {
+              "id": "K-release-and-rollback-policy",
+              "score": 1,
+              "matchedTerms": [
+                "rollback"
+              ],
+              "why": "Matched rollback (5 occurrences)"
+            },
+            {
+              "id": "2026-12-03-drift-schema-deprecation-sync-b8c9d0e1",
+              "score": 1,
+              "matchedTerms": [
+                "schema"
+              ],
+              "why": "Matched schema (4 occurrences)"
+            },
+            {
+              "id": "K-drift-schema-registry",
+              "score": 1,
+              "matchedTerms": [
+                "schema"
+              ],
+              "why": "Matched schema (4 occurrences)"
+            },
+            {
+              "id": "L-canary-metrics-need-tenant-stratification",
+              "score": 1,
+              "matchedTerms": [
+                "rollback"
+              ],
+              "why": "Matched rollback (2 occurrences)"
+            }
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.36
         }
       ]
     }
   },
   "mcpTransportOverhead": {
     "eduRecall": {
+      "querySubset": "q01-q20 (2 passes = 40 calls)",
       "stdio": {
         "samples": 40,
-        "p50": 2.43,
-        "p95": 4.11,
-        "mean": 2.76,
-        "min": 1.95,
-        "max": 5.72,
+        "p50": 1.88,
+        "p95": 2.66,
+        "mean": 1.97,
+        "min": 1.22,
+        "max": 2.76,
         "rawSamplesMs": [
-          2.597,
-          2.621,
-          2.084,
-          2.298,
-          2.901,
-          2.868,
-          2.657,
-          2.863,
-          2.431,
-          2.872,
-          4.25,
-          2.303,
-          2.301,
-          3.821,
-          2.525,
-          2.097,
-          2.236,
-          2.164,
-          3.431,
-          3.644,
-          3.019,
-          2.343,
-          2.102,
-          2.03,
-          2.085,
-          2.536,
-          2.318,
-          3.705,
-          2.371,
-          1.954,
-          2.264,
-          3.289,
-          3.294,
-          2.229,
-          2.165,
-          2.244,
-          2.019,
-          4.112,
-          5.723,
-          3.564
+          1.833,
+          1.98,
+          1.736,
+          1.707,
+          1.729,
+          1.929,
+          1.884,
+          1.912,
+          1.677,
+          1.654,
+          1.778,
+          1.701,
+          1.75,
+          1.549,
+          1.847,
+          2.763,
+          1.606,
+          1.222,
+          2.678,
+          2.475,
+          2.074,
+          2.147,
+          2.133,
+          1.83,
+          2.014,
+          2.107,
+          2.123,
+          1.797,
+          1.793,
+          2.017,
+          1.796,
+          1.73,
+          2.094,
+          2.155,
+          2.197,
+          2.282,
+          1.795,
+          2.054,
+          2.658,
+          2.403
         ]
       },
       "http": {
         "samples": 40,
-        "p50": 3.57,
-        "p95": 5.96,
-        "mean": 3.87,
-        "min": 2.8,
-        "max": 8.09,
+        "p50": 2.83,
+        "p95": 3.85,
+        "mean": 2.91,
+        "min": 1.72,
+        "max": 4.35,
         "rawSamplesMs": [
-          4.975,
-          5.434,
-          4.192,
-          4.847,
-          3.58,
-          3.572,
-          3.642,
-          4.806,
-          3.115,
-          5.959,
-          5.467,
-          2.988,
-          3.656,
-          3.146,
-          3.451,
-          3.105,
-          2.93,
-          4.88,
-          5.985,
-          4.828,
-          3.824,
-          3.566,
-          3.248,
-          2.88,
-          2.831,
-          3.071,
-          2.957,
-          3.592,
-          2.929,
-          3.314,
-          2.98,
-          3.239,
-          3.767,
-          2.855,
-          2.972,
-          2.804,
-          3.701,
-          3.098,
-          8.09,
-          4.655
+          3.854,
+          3.831,
+          2.974,
+          2.829,
+          2.404,
+          2.545,
+          2.537,
+          2.153,
+          2.057,
+          2.302,
+          2.429,
+          2.155,
+          2.18,
+          2.085,
+          2.402,
+          2.312,
+          2.057,
+          1.717,
+          4.347,
+          3.607,
+          3.15,
+          3.059,
+          4.15,
+          3.742,
+          2.786,
+          3.017,
+          2.909,
+          2.645,
+          3.471,
+          3.103,
+          2.403,
+          3.044,
+          3.564,
+          3.545,
+          3.369,
+          2.72,
+          3.079,
+          2.61,
+          3.555,
+          3.681
         ]
       },
       "overheadMs": {
-        "p50": 1.14,
-        "p95": 1.85,
-        "mean": 1.11
+        "p50": 0.95,
+        "p95": 1.19,
+        "mean": 0.94
       }
     },
     "eduBrief": {
       "stdio": {
         "samples": 20,
-        "p50": 8.61,
-        "p95": 10.18,
-        "mean": 8.91,
-        "min": 7.51,
-        "max": 12.36,
+        "p50": 6.72,
+        "p95": 11.6,
+        "mean": 7.58,
+        "min": 6.53,
+        "max": 15.44,
         "rawSamplesMs": [
-          12.364,
-          8.795,
-          10.185,
-          9.168,
-          9.041,
-          8.605,
-          8.104,
-          7.868,
-          7.863,
-          8.59,
-          9.501,
-          7.863,
-          8.071,
-          9.331,
-          9.787,
-          9.538,
-          7.51,
-          8.213,
-          9.677,
-          8.111
+          15.44,
+          11.601,
+          9.537,
+          7.366,
+          6.939,
+          6.796,
+          6.901,
+          6.76,
+          6.659,
+          6.717,
+          6.551,
+          6.962,
+          6.662,
+          6.694,
+          6.526,
+          6.649,
+          6.666,
+          6.949,
+          6.627,
+          6.598
         ]
       },
       "http": {
         "samples": 20,
-        "p50": 15.45,
-        "p95": 19.24,
-        "mean": 16.08,
-        "min": 14.12,
-        "max": 20.4,
+        "p50": 12.65,
+        "p95": 16.36,
+        "mean": 13.21,
+        "min": 11.83,
+        "max": 20.66,
         "rawSamplesMs": [
-          20.404,
-          15.787,
-          16.268,
-          15.444,
-          16.176,
-          17.211,
-          14.77,
-          15.446,
-          19.242,
-          18.108,
-          15.597,
-          14.258,
-          14.117,
-          15.229,
-          15.37,
-          15.166,
-          15.021,
-          16.23,
-          16.564,
-          15.155
+          20.657,
+          16.363,
+          15.044,
+          13.622,
+          12.853,
+          12.814,
+          12.76,
+          12.855,
+          12.77,
+          12.652,
+          12.645,
+          12.585,
+          12.694,
+          11.927,
+          12.032,
+          12.337,
+          11.936,
+          11.865,
+          12.051,
+          11.832
         ]
       },
       "overheadMs": {
-        "p50": 6.84,
-        "p95": 9.06,
-        "mean": 7.17
+        "p50": 5.93,
+        "p95": 4.76,
+        "mean": 5.63
       }
     }
   }

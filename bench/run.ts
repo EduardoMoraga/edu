@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reproducible Edu v8 Benchmark Harness (Wave 3 Slice W3-5).
+ * Reproducible Edu v8 Benchmark Harness (Wave 3 Slice W3-5 / Wave 4 Update).
  *
  * Run via:
  *   npm run build && node --experimental-strip-types bench/run.ts
@@ -36,9 +36,16 @@ const CORPUS_DIR = join(__dirname, 'corpus');
 const QUERIES_PATH = join(__dirname, 'queries.json');
 const RESULTS_PATH = join(__dirname, 'results.json');
 
+type QueryCategory =
+  | 'exact_keyword'
+  | 'conceptual_synonym'
+  | 'decision_history'
+  | 'negative_out_of_scope'
+  | 'negative_held_out';
+
 interface BenchmarkQuery {
   id: string;
-  category: 'exact_keyword' | 'conceptual_synonym' | 'decision_history' | 'negative_out_of_scope';
+  category: QueryCategory;
   query: string;
   relevantIds: string[];
   notes: string;
@@ -59,18 +66,39 @@ interface CorpusDoc {
   lower: string;
 }
 
+interface HitDetail {
+  id: string;
+  score: number;
+  matchedTerms: string[];
+  why?: string;
+}
+
+interface QueryRun {
+  ids: string[];
+  hits: HitDetail[];
+  latencyMs: number;
+}
+
 interface QueryEval {
   id: string;
-  category: BenchmarkQuery['category'];
+  category: QueryCategory;
   query: string;
   relevantIds: string[];
   returnedIds: string[];
+  hits: HitDetail[];
   precisionAt5: number | null;
   recallAt5: number | null;
   reciprocalRank: number | null;
   negativeRejected: boolean | null;
   supersededLeaked: string[];
   latencyMs: number;
+}
+
+interface NegativeSubsetMetrics {
+  queries: number;
+  rejectedCount: number;
+  rejectionRate: number;
+  falsePositiveHits: number;
 }
 
 interface AggregateMetrics {
@@ -80,8 +108,9 @@ interface AggregateMetrics {
   maxPossiblePrecisionAt5: number;
   recallAt5: number;
   mrr: number;
-  negativeRejectionRate: number;
-  negativeFalsePositiveHits: number;
+  originalNegative: NegativeSubsetMetrics;
+  heldOutNegative: NegativeSubsetMetrics;
+  allNegative: NegativeSubsetMetrics;
   supersededLeakQueries: number;
   latencyMs: { p50: number; p95: number; mean: number };
 }
@@ -92,6 +121,7 @@ interface CategoryMetrics {
   recallAt5: number | null;
   mrr: number | null;
   negativeRejectionRate: number | null;
+  negativeFalsePositiveHits: number | null;
   supersededLeakQueries: number;
 }
 
@@ -128,7 +158,8 @@ function summarizeLatency(values: readonly number[]): LatencyStats {
   };
 }
 
-function estimateTokens(text: string): number {
+/** Benchmark approximation (~4 chars/token); Edu's internal estimator weights character classes and punctuation. */
+function approxTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
@@ -249,16 +280,16 @@ const NAIVE_STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'was', 'were',
   'what', 'how', 'why', 'did', 'does', 'about', 'when', 'where', 'which', 'who', 'our',
   'use', 'using', 'can', 'not', 'but', 'off', 'out', 'all', 'any', 'has', 'have',
-  'que', 'para', 'sobre', 'por', 'con', 'los', 'las', 'del', 'una', 'uno',
+  'que', 'para', 'sobre', 'por', 'con', 'los', 'las', 'del', 'una', 'uno', 'el', 'en', 'de',
 ]);
 
 /**
  * Naive baseline: grep/ripgrep-style case-insensitive substring scan across the 50 raw
  * Markdown files on disk. Ranks files by distinct matched query terms, then total raw
  * substring occurrences, with no BM25 IDF weighting, no stemming, no concept bridge,
- * and no lifecycle filtering of superseded/reverted decisions.
+ * no answer-coverage floor, and no lifecycle filtering of superseded/reverted decisions.
  */
-function naiveSubstringSearch(query: string, docs: readonly CorpusDoc[], limit = 5): string[] {
+function naiveSubstringSearch(query: string, docs: readonly CorpusDoc[], limit = 5): HitDetail[] {
   const terms = [...new Set(
     query
       .toLowerCase()
@@ -266,9 +297,9 @@ function naiveSubstringSearch(query: string, docs: readonly CorpusDoc[], limit =
       .filter(term => term.length >= 2 && !NAIVE_STOPWORDS.has(term)),
   )];
   if (!terms.length) return [];
-  const scored: Array<{ id: string; matchedTerms: number; occurrences: number }> = [];
+  const scored: Array<{ id: string; matchedTerms: string[]; occurrences: number }> = [];
   for (const doc of docs) {
-    let matchedTerms = 0;
+    const matchedTerms: string[] = [];
     let occurrences = 0;
     for (const term of terms) {
       let pos = 0;
@@ -280,16 +311,23 @@ function naiveSubstringSearch(query: string, docs: readonly CorpusDoc[], limit =
         pos = idx + term.length;
       }
       if (count > 0) {
-        matchedTerms++;
+        matchedTerms.push(term);
         occurrences += count;
       }
     }
-    if (matchedTerms > 0) {
+    if (matchedTerms.length > 0) {
       scored.push({ id: doc.id, matchedTerms, occurrences });
     }
   }
-  scored.sort((a, b) => (b.matchedTerms - a.matchedTerms) || (b.occurrences - a.occurrences) || a.id.localeCompare(b.id));
-  return scored.slice(0, limit).map(item => item.id);
+  scored.sort(
+    (a, b) => (b.matchedTerms.length - a.matchedTerms.length) || (b.occurrences - a.occurrences) || a.id.localeCompare(b.id),
+  );
+  return scored.slice(0, limit).map(item => ({
+    id: item.id,
+    score: item.matchedTerms.length,
+    matchedTerms: item.matchedTerms,
+    why: `Matched ${item.matchedTerms.join(', ')} (${item.occurrences} occurrences)`,
+  }));
 }
 
 function parseRecallToolOutput(text: string): string[] {
@@ -299,17 +337,35 @@ function parseRecallToolOutput(text: string): string[] {
   for (const line of trimmed.split('\n')) {
     const clean = line.trim();
     if (!clean || clean.startsWith('…')) continue;
-    const sep = clean.indexOf(' · ');
-    if (sep > 0) {
-      ids.push(clean.slice(0, sep).trim());
+    const sepIdx = clean.indexOf(' · ');
+    if (sepIdx > 0) {
+      ids.push(clean.slice(0, sepIdx).trim());
     }
   }
   return ids;
 }
 
+function parseMatchedTermsFromWhy(why: string): string[] {
+  const match = why.match(/^Matched\s+([^;]+);/);
+  if (!match) return [];
+  return match[1]!.split(',').map(term => term.trim()).filter(Boolean);
+}
+
+function summarizeNegatives(items: readonly QueryEval[]): NegativeSubsetMetrics {
+  const queries = items.length;
+  const rejectedCount = items.filter(item => item.negativeRejected).length;
+  const falsePositiveHits = items.reduce((sum, item) => sum + item.returnedIds.length, 0);
+  return {
+    queries,
+    rejectedCount,
+    rejectionRate: queries ? round(rejectedCount / queries, 4) : 0,
+    falsePositiveHits,
+  };
+}
+
 function evaluateQueries(
   queries: readonly BenchmarkQuery[],
-  runs: ReadonlyArray<{ ids: string[]; latencyMs: number }>,
+  runs: readonly QueryRun[],
   supersededIds: ReadonlySet<string>,
 ): { overall: AggregateMetrics; byCategory: Record<string, CategoryMetrics>; perQuery: QueryEval[] } {
   const perQuery: QueryEval[] = [];
@@ -318,15 +374,13 @@ function evaluateQueries(
   let sumR5 = 0;
   let sumRR = 0;
   let posCount = 0;
-  let negCount = 0;
-  let negRejected = 0;
-  let negFpHits = 0;
   let supersededLeakQueries = 0;
 
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i]!;
     const run = runs[i]!;
     const top5 = run.ids.slice(0, 5);
+    const hits = run.hits.slice(0, 5);
     const leaked = top5.filter(id => supersededIds.has(id));
     if (leaked.length > 0) supersededLeakQueries++;
 
@@ -349,6 +403,7 @@ function evaluateQueries(
         query: q.query,
         relevantIds: q.relevantIds,
         returnedIds: top5,
+        hits,
         precisionAt5: round(p5, 4),
         recallAt5: round(r5, 4),
         reciprocalRank: round(rr, 4),
@@ -357,16 +412,14 @@ function evaluateQueries(
         latencyMs: round(run.latencyMs, 2),
       });
     } else {
-      negCount++;
       const rejected = top5.length === 0;
-      if (rejected) negRejected++;
-      negFpHits += top5.length;
       perQuery.push({
         id: q.id,
         category: q.category,
         query: q.query,
         relevantIds: [],
         returnedIds: top5,
+        hits,
         precisionAt5: null,
         recallAt5: null,
         reciprocalRank: null,
@@ -377,38 +430,45 @@ function evaluateQueries(
     }
   }
 
+  const origNegItems = perQuery.filter(item => item.category === 'negative_out_of_scope');
+  const heldOutNegItems = perQuery.filter(item => item.category === 'negative_held_out');
+  const allNegItems = perQuery.filter(item => item.relevantIds.length === 0);
+
   const latSummary = summarizeLatency(runs.map(r => r.latencyMs));
   const overall: AggregateMetrics = {
     positiveQueries: posCount,
-    negativeQueries: negCount,
+    negativeQueries: allNegItems.length,
     precisionAt5: posCount ? round(sumP5 / posCount, 4) : 0,
     maxPossiblePrecisionAt5: posCount ? round(sumMaxP5 / posCount, 4) : 0,
     recallAt5: posCount ? round(sumR5 / posCount, 4) : 0,
     mrr: posCount ? round(sumRR / posCount, 4) : 0,
-    negativeRejectionRate: negCount ? round(negRejected / negCount, 4) : 0,
-    negativeFalsePositiveHits: negFpHits,
+    originalNegative: summarizeNegatives(origNegItems),
+    heldOutNegative: summarizeNegatives(heldOutNegItems),
+    allNegative: summarizeNegatives(allNegItems),
     supersededLeakQueries,
     latencyMs: { p50: latSummary.p50, p95: latSummary.p95, mean: latSummary.mean },
   };
 
-  const categories: BenchmarkQuery['category'][] = [
+  const categories: QueryCategory[] = [
     'exact_keyword',
     'conceptual_synonym',
     'decision_history',
     'negative_out_of_scope',
+    'negative_held_out',
   ];
   const byCategory: Record<string, CategoryMetrics> = {};
   for (const cat of categories) {
     const items = perQuery.filter(item => item.category === cat);
     const leaks = items.filter(item => item.supersededLeaked.length > 0).length;
-    if (cat === 'negative_out_of_scope') {
-      const rejected = items.filter(item => item.negativeRejected).length;
+    if (cat === 'negative_out_of_scope' || cat === 'negative_held_out') {
+      const neg = summarizeNegatives(items);
       byCategory[cat] = {
         count: items.length,
         precisionAt5: null,
         recallAt5: null,
         mrr: null,
-        negativeRejectionRate: items.length ? round(rejected / items.length, 4) : 0,
+        negativeRejectionRate: neg.rejectionRate,
+        negativeFalsePositiveHits: neg.falsePositiveHits,
         supersededLeakQueries: leaks,
       };
     } else {
@@ -418,6 +478,7 @@ function evaluateQueries(
         recallAt5: items.length ? round(items.reduce((s, x) => s + (x.recallAt5 ?? 0), 0) / items.length, 4) : 0,
         mrr: items.length ? round(items.reduce((s, x) => s + (x.reciprocalRank ?? 0), 0) / items.length, 4) : 0,
         negativeRejectionRate: null,
+        negativeFalsePositiveHits: null,
         supersededLeakQueries: leaks,
       };
     }
@@ -596,12 +657,12 @@ async function main(): Promise<void> {
     const corpusRawCombined = corpusDocs.map(doc => doc.raw).join('\n\n');
     const corpusChars = corpusRawCombined.length;
     const corpusWords = countWords(corpusRawCombined);
-    const corpusTokensEst = estimateTokens(corpusRawCombined);
+    const corpusTokensApprox = approxTokens(corpusRawCombined);
 
     const defaultBriefText = firstBriefRes.stdout;
     const defaultBriefChars = defaultBriefText.length;
     const defaultBriefWords = countWords(defaultBriefText);
-    const defaultBriefTokensEst = estimateTokens(defaultBriefText);
+    const defaultBriefTokensApprox = approxTokens(defaultBriefText);
 
     const focusedBriefRes = await runCli(
       ['--lang', 'en', '--cwd', projectDir, 'brief', 'ClickHouse Keeper split-brain'],
@@ -610,7 +671,7 @@ async function main(): Promise<void> {
     const focusedBriefText = focusedBriefRes.stdout;
     const focusedBriefChars = focusedBriefText.length;
     const focusedBriefWords = countWords(focusedBriefText);
-    const focusedBriefTokensEst = estimateTokens(focusedBriefText);
+    const focusedBriefTokensApprox = approxTokens(focusedBriefText);
 
     // ── 3. Recall Quality & Latency: Edu v8 (MCP stdio --readonly) vs Naive Baseline + Cold CLI ──
     // Reset any exposure written during the Time-to-First-Use probe so all recall measurements run on an identical brain.
@@ -636,7 +697,7 @@ async function main(): Promise<void> {
       );
     }
 
-    const eduMcpRuns: Array<{ ids: string[]; latencyMs: number }> = [];
+    const eduMcpRaw: Array<{ ids: string[]; latencyMs: number }> = [];
     for (const q of queries) {
       const { text, ms } = await callToolChecked(
         stdioClient,
@@ -645,12 +706,13 @@ async function main(): Promise<void> {
         `stdio-eval-${q.id}`,
       );
       const ids = parseRecallToolOutput(text);
-      eduMcpRuns.push({ ids, latencyMs: ms });
+      eduMcpRaw.push({ ids, latencyMs: ms });
     }
 
-    // Measure cold CLI subprocess latency across the 20 queries and verify parity with MCP recall.
-    // Reset the machine-local usage ledger before each CLI call so exposure writes do not bias later queries.
+    // Measure cold CLI subprocess latency across all queries, assert exact parity with MCP recall,
+    // and capture per-hit BM25 scores and matched terms for results.json.
     const eduCliLatencies: number[] = [];
+    const eduMcpRuns: QueryRun[] = [];
     for (let i = 0; i < queries.length; i++) {
       await rm(usageLedger, { force: true });
       const q = queries[i]!;
@@ -659,18 +721,24 @@ async function main(): Promise<void> {
         env,
       );
       eduCliLatencies.push(res.ms);
-      const parsed = JSON.parse(res.stdout) as Array<{ id: string }>;
+      const parsed = JSON.parse(res.stdout) as Array<{ id: string; score: number; why: string }>;
       const cliIds = parsed.map(h => h.id);
-      const mcpIds = eduMcpRuns[i]!.ids;
+      const mcpIds = eduMcpRaw[i]!.ids;
       if (JSON.stringify(cliIds) !== JSON.stringify(mcpIds)) {
         throw new Error(`CLI vs MCP recall mismatch on ${q.id}: CLI=${JSON.stringify(cliIds)} MCP=${JSON.stringify(mcpIds)}`);
       }
+      const hits: HitDetail[] = parsed.map(h => ({
+        id: h.id,
+        score: round(h.score, 4),
+        matchedTerms: parseMatchedTermsFromWhy(h.why),
+        why: h.why.split(' Passage:')[0]!.trim(),
+      }));
+      eduMcpRuns.push({ ids: mcpIds, hits, latencyMs: eduMcpRaw[i]!.latencyMs });
     }
     await rm(usageLedger, { force: true });
 
     // Measure Naive Substring Baseline (re-reading the 50 raw files from disk on each query, like ripgrep)
-    const naiveRuns: Array<{ ids: string[]; latencyMs: number }> = [];
-    // Warmup filesystem cache
+    const naiveRuns: QueryRun[] = [];
     for (let i = 0; i < 3; i++) {
       const docs = await loadCorpusDocs();
       naiveSubstringSearch(queries[i]!.query, docs, 5);
@@ -678,9 +746,9 @@ async function main(): Promise<void> {
     for (const q of queries) {
       const t0 = performance.now();
       const docs = await loadCorpusDocs();
-      const ids = naiveSubstringSearch(q.query, docs, 5);
+      const hits = naiveSubstringSearch(q.query, docs, 5);
       const elapsed = performance.now() - t0;
-      naiveRuns.push({ ids, latencyMs: elapsed });
+      naiveRuns.push({ ids: hits.map(h => h.id), hits, latencyMs: elapsed });
     }
 
     const eduEval = evaluateQueries(queries, eduMcpRuns, supersededIds);
@@ -715,11 +783,12 @@ async function main(): Promise<void> {
       );
     }
 
-    // 40 measured edu_recall round-trips (2 passes over the 20 queries) on each transport
+    // 40 measured edu_recall round-trips (2 passes over the original 20 queries q01-q20) on each transport
+    const transportQueries = queries.slice(0, 20);
     const stdioRecallMs: number[] = [];
     const httpRecallMs: number[] = [];
     for (let pass = 0; pass < 2; pass++) {
-      for (const q of queries) {
+      for (const q of transportQueries) {
         const stdioRes = await callToolChecked(
           stdioClient,
           'edu_recall',
@@ -756,7 +825,7 @@ async function main(): Promise<void> {
 
     const pkg = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string };
     const results = {
-      schema: 'edu-v8-benchmark-results/1',
+      schema: 'edu-v8-benchmark-results/2',
       generatedAt: new Date().toISOString(),
       pinnedEvaluationDate: PINNED_EVAL_DATE,
       command: 'npm run build && node --experimental-strip-types bench/run.ts',
@@ -777,8 +846,11 @@ async function main(): Promise<void> {
         totalBytes: Buffer.byteLength(corpusRawCombined, 'utf8'),
         totalChars: corpusChars,
         totalWords: corpusWords,
-        estimatedTokens: corpusTokensEst,
+        approxTokensCharsDiv4: corpusTokensApprox,
         queriesCount: queries.length,
+        positiveQueriesCount: eduEval.overall.positiveQueries,
+        originalNegativeQueriesCount: eduEval.overall.originalNegative.queries,
+        heldOutNegativeQueriesCount: eduEval.overall.heldOutNegative.queries,
       },
       timeToFirstUse: {
         coldInitMs: round(initRes.ms, 2),
@@ -791,24 +863,25 @@ async function main(): Promise<void> {
       installSteps: {
         eduV8DesktopMcpb: { steps: 1, description: 'Double-click edu.mcpb desktop extension bundle (zero manual JSON editing)' },
         eduV8CliQuickstart: { steps: 1, description: 'Single verified installer command (curl ... | bash) running edu setup across detected CLIs' },
-        eduV8ProjectInit: { steps: 1, description: 'edu init inside any workspace (zero database/container setup)' },
+        eduV8ProjectMcpConnection: { steps: 2, description: 'edu init + edu install --scope project --cli claude --yes' },
       },
       briefCompression: {
-        fullCorpus: { chars: corpusChars, words: corpusWords, estimatedTokens: corpusTokensEst },
+        tokenFormulaNote: 'Benchmark approximation: Math.ceil(chars / 4). Edu internal budget estimator (src/context/tokens.ts) weights character classes and punctuation.',
+        fullCorpus: { chars: corpusChars, words: corpusWords, approxTokens: corpusTokensApprox },
         defaultBrief: {
           chars: defaultBriefChars,
           words: defaultBriefWords,
-          estimatedTokens: defaultBriefTokensEst,
-          compressionRatio: round(corpusTokensEst / Math.max(defaultBriefTokensEst, 1), 2),
-          tokenReductionPct: round((1 - defaultBriefTokensEst / Math.max(corpusTokensEst, 1)) * 100, 1),
+          approxTokens: defaultBriefTokensApprox,
+          compressionRatio: round(corpusTokensApprox / Math.max(defaultBriefTokensApprox, 1), 2),
+          tokenReductionPct: round((1 - defaultBriefTokensApprox / Math.max(corpusTokensApprox, 1)) * 100, 1),
         },
         goalFocusedBrief: {
           query: 'ClickHouse Keeper split-brain',
           chars: focusedBriefChars,
           words: focusedBriefWords,
-          estimatedTokens: focusedBriefTokensEst,
-          compressionRatio: round(corpusTokensEst / Math.max(focusedBriefTokensEst, 1), 2),
-          tokenReductionPct: round((1 - focusedBriefTokensEst / Math.max(corpusTokensEst, 1)) * 100, 1),
+          approxTokens: focusedBriefTokensApprox,
+          compressionRatio: round(corpusTokensApprox / Math.max(focusedBriefTokensApprox, 1), 2),
+          tokenReductionPct: round((1 - focusedBriefTokensApprox / Math.max(corpusTokensApprox, 1)) * 100, 1),
         },
       },
       recall: {
@@ -818,6 +891,7 @@ async function main(): Promise<void> {
       },
       mcpTransportOverhead: {
         eduRecall: {
+          querySubset: 'q01-q20 (2 passes = 40 calls)',
           stdio: stdioRecallStats,
           http: httpRecallStats,
           overheadMs: {
@@ -857,21 +931,21 @@ async function main(): Promise<void> {
     console.log(`| First \`edu brain recall\` | ${results.timeToFirstUse.firstRecallMs.toFixed(1)} |`);
     console.log(`| **Total Time-to-First-Use** | **${results.timeToFirstUse.totalTimeToFirstUseMs.toFixed(1)}** |`);
     console.log('');
-    console.log('## 2. Recall Quality & Latency (20 labeled queries: 16 positive, 4 negative)');
+    console.log(`## 2. Recall Quality & Latency (${queries.length} labeled queries: ${eduEval.overall.positiveQueries} positive, ${eduEval.overall.originalNegative.queries} original negative, ${eduEval.overall.heldOutNegative.queries} held-out realistic negative)`);
     console.log(`*Note: Max theoretical Precision@5 on this corpus is ${pct(eduEval.overall.maxPossiblePrecisionAt5)} (1–2 relevant notes per positive query).*`);
     console.log('');
-    console.log('| System | P@5 | R@5 | MRR | Neg. Rejection | Superseded Leaks | p50 (ms) | p95 (ms) |');
-    console.log('|---|---:|---:|---:|---:|---:|---:|---:|');
-    console.log(`| **Edu v8 (\`edu_recall\` via MCP stdio)** | ${pct(eduEval.overall.precisionAt5)} | ${pct(eduEval.overall.recallAt5)} | ${eduEval.overall.mrr.toFixed(3)} | ${pct(eduEval.overall.negativeRejectionRate)} (${eduEval.overall.negativeFalsePositiveHits} FP hits) | ${eduEval.overall.supersededLeakQueries} | ${eduEval.overall.latencyMs.p50.toFixed(2)} | ${eduEval.overall.latencyMs.p95.toFixed(2)} |`);
-    console.log(`| Naive substring baseline (grep-style) | ${pct(naiveEval.overall.precisionAt5)} | ${pct(naiveEval.overall.recallAt5)} | ${naiveEval.overall.mrr.toFixed(3)} | ${pct(naiveEval.overall.negativeRejectionRate)} (${naiveEval.overall.negativeFalsePositiveHits} FP hits) | ${naiveEval.overall.supersededLeakQueries} | ${naiveEval.overall.latencyMs.p50.toFixed(2)} | ${naiveEval.overall.latencyMs.p95.toFixed(2)} |`);
-    console.log(`| *Edu v8 cold CLI subprocess (reference)* | *same* | *same* | *same* | *same* | *same* | ${results.recall.eduV8ColdCliLatencyMs.p50.toFixed(2)} | ${results.recall.eduV8ColdCliLatencyMs.p95.toFixed(2)} |`);
+    console.log('| System | P@5 | R@5 | MRR | Orig. Neg Rej (4) | Held-out Neg Rej (10) | All Neg Rej (14) | Leaks | p50 (ms) | p95 (ms) |');
+    console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
+    console.log(`| **Edu v8 (\`edu_recall\` via MCP stdio)** | ${pct(eduEval.overall.precisionAt5)} | ${pct(eduEval.overall.recallAt5)} | ${eduEval.overall.mrr.toFixed(3)} | ${pct(eduEval.overall.originalNegative.rejectionRate)} (${eduEval.overall.originalNegative.falsePositiveHits} FP) | ${pct(eduEval.overall.heldOutNegative.rejectionRate)} (${eduEval.overall.heldOutNegative.falsePositiveHits} FP) | ${pct(eduEval.overall.allNegative.rejectionRate)} (${eduEval.overall.allNegative.falsePositiveHits} FP) | ${eduEval.overall.supersededLeakQueries} | ${eduEval.overall.latencyMs.p50.toFixed(2)} | ${eduEval.overall.latencyMs.p95.toFixed(2)} |`);
+    console.log(`| Naive substring baseline (grep-style) | ${pct(naiveEval.overall.precisionAt5)} | ${pct(naiveEval.overall.recallAt5)} | ${naiveEval.overall.mrr.toFixed(3)} | ${pct(naiveEval.overall.originalNegative.rejectionRate)} (${naiveEval.overall.originalNegative.falsePositiveHits} FP) | ${pct(naiveEval.overall.heldOutNegative.rejectionRate)} (${naiveEval.overall.heldOutNegative.falsePositiveHits} FP) | ${pct(naiveEval.overall.allNegative.rejectionRate)} (${naiveEval.overall.allNegative.falsePositiveHits} FP) | ${naiveEval.overall.supersededLeakQueries} | ${naiveEval.overall.latencyMs.p50.toFixed(2)} | ${naiveEval.overall.latencyMs.p95.toFixed(2)} |`);
+    console.log(`| *Edu v8 cold CLI subprocess (reference)* | *same* | *same* | *same* | *same* | *same* | *same* | *same* | ${results.recall.eduV8ColdCliLatencyMs.p50.toFixed(2)} | ${results.recall.eduV8ColdCliLatencyMs.p95.toFixed(2)} |`);
     console.log('');
-    console.log('## 3. Brief Token Cost & Compression Ratio');
-    console.log('| Context Payload | Chars | Words | Est. Tokens (chars/4) | Compression Ratio | Token Savings |');
+    console.log('## 3. Brief Token Cost & Compression Ratio (benchmark approx: ceil(chars/4))');
+    console.log('| Context Payload | Chars | Words | Approx. Tokens | Compression Ratio | Token Savings |');
     console.log('|---|---:|---:|---:|---:|---:|');
-    console.log(`| Full 50-note corpus dump | ${corpusChars} | ${corpusWords} | ${corpusTokensEst} | 1.00x | 0.0% |`);
-    console.log(`| \`edu brief\` (default budget) | ${defaultBriefChars} | ${defaultBriefWords} | ${defaultBriefTokensEst} | **${results.briefCompression.defaultBrief.compressionRatio}x** | **${results.briefCompression.defaultBrief.tokenReductionPct}%** |`);
-    console.log(`| \`edu brief "<goal>"\` (goal-focused) | ${focusedBriefChars} | ${focusedBriefWords} | ${focusedBriefTokensEst} | **${results.briefCompression.goalFocusedBrief.compressionRatio}x** | **${results.briefCompression.goalFocusedBrief.tokenReductionPct}%** |`);
+    console.log(`| Full 50-note corpus dump | ${corpusChars} | ${corpusWords} | ${corpusTokensApprox} | 1.00x | 0.0% |`);
+    console.log(`| \`edu brief\` (default budget) | ${defaultBriefChars} | ${defaultBriefWords} | ${defaultBriefTokensApprox} | **${results.briefCompression.defaultBrief.compressionRatio}x** | **${results.briefCompression.defaultBrief.tokenReductionPct}%** |`);
+    console.log(`| \`edu brief "<goal>"\` (goal-focused) | ${focusedBriefChars} | ${focusedBriefWords} | ${focusedBriefTokensApprox} | **${results.briefCompression.goalFocusedBrief.compressionRatio}x** | **${results.briefCompression.goalFocusedBrief.tokenReductionPct}%** |`);
     console.log('');
     console.log('## 4. MCP Transport Latency: Stdio vs Streamable HTTP (`edu mcp --http`)');
     console.log('| Tool | Stdio p50 (ms) | Stdio p95 (ms) | HTTP p50 (ms) | HTTP p95 (ms) | HTTP Overhead p50 (ms) | HTTP Overhead p95 (ms) |');
