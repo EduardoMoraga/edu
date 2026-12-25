@@ -88,7 +88,7 @@ Open any connected agent and ask: **"what do you remember?"** — Edu answers fr
 
 | Command | What it does |
 |---|---|
-| `edu join <repo-url>` | Attach a machine or cloud sandbox to your brain repository without deleting local notes (e.g. `edu join <repo-url> --profile personal --subdir 01-CONOCIMIENTO` or `--profile cheil --subdir _CONOCIMIENTO`). |
+| `edu join <repo-url>` | Attach an **empty or verified same-profile `EDU_HOME`** to its matching brain repo (never reuse another profile's home, or `join` can import its local notes into the wrong repo): `EDU_HOME="$HOME/.edu" edu join https://github.com/EduardoMoraga/edu-vault.git --profile personal --subdir 01-CONOCIMIENTO` or `EDU_HOME="/path/to/cheil-home" edu join https://github.com/EduardoMCheil/cheil-vault.git --profile cheil --subdir _CONOCIMIENTO`. |
 | `edu mcp` | Serve the brain over local `stdio` (default) or remote Streamable HTTP (`--http`), with `--home`, `--profile`, `--readonly`, `--readwrite`, `--write-folders` (`EDU_MCP_WRITE_FOLDERS`), and `--oauth`. |
 | `edu sync` | Commit, rebase, and push your Markdown vault with Git. Regenerated indexes never block sync; real conflicts keep both sides. |
 
@@ -97,7 +97,7 @@ Open any connected agent and ask: **"what do you remember?"** — Edu answers fr
 Start with the three verbs above; unlock more only when you need it:
 
 - **Multi-agent Crew & Orchestration:** delegate tasks or cross-vendor read-only reviews (`edu crew`, `edu run`, `edu route`) with spec approval before building. See [Architecture §5](docs/ARCHITECTURE.md#5-how-the-pieces-work-together).
-- **Evidence & Claim Bands (H0–H3):** every transitive note (`D-` decision, `H-` hypothesis, `C-` commitment, `L-` lesson) carries a claim band (`verified`, `inferred`, `hypothesis`), deterministic checks (`edu checks`), and retrieval benchmarks (`edu metrics`, `edu bench`). See [Measurement](docs/guides/measurement-2.1.md) and [Learning](docs/guides/learning-2.0.md).
+- **Evidence & Claim Bands (H0–H3):** every transitive note (`D-` decision, `H-` hypothesis, `C-` commitment, `L-` lesson) carries a claim band (`verified`, `inferred`, `hypothesis`), while workspace checks (`edu checks`), episode metrics (`edu metrics`), and temporary-brain retrieval benchmarks (`edu bench`) measure results deterministically. See [Measurement](docs/guides/measurement-2.1.md) and [Learning](docs/guides/learning-2.0.md).
 - **Live Edu Deck:** watch active agents, brain state, tokens, and approval gates inside [Claude Code](docs/guides/claude-code-deck.md), [Pi](docs/guides/pi.md), or [OpenCode](docs/guides/opencode.md), or in a terminal with `edu deck` and `edu watch`.
 - **Obsidian as a Window:** run `edu vault` to link registered brains into `~/EduVault` without copying notes, or `edu create <files> --name <agent>` to turn documents into an Obsidian-ready workspace.
 - **Host Guides:** [Claude Code](docs/guides/claude-code.md) · [Codex](docs/guides/codex.md) · [Pi](docs/guides/pi.md) · [OpenCode](docs/guides/opencode.md) · [Antigravity](docs/guides/antigravity.md) · [Without MCP](docs/guides/without-mcp.md) · [Agent Identity](docs/guides/agent-identity.md).
@@ -105,10 +105,10 @@ Start with the three verbs above; unlock more only when you need it:
 ## Safety & Ownership
 
 - **Hard profile isolation:** `personal` and `cheil` profiles bind separate homes, brains, schedulers, and Git remotes, and `--http` refuses `cheil` profiles unless `--allow-cheil-http` is passed explicitly. As a deployment requirement, always run separate processes, tokens, and remote endpoints per profile.
-- **Fail-closed remote access:** `edu mcp --http` binds `127.0.0.1` (refusing non-loopback `Host`/`Origin` with `403`, except the configured `--oauth-issuer` behind a TLS proxy) and runs `--readonly` by default. Non-loopback binds require `--allow-remote` plus a constant-time verified Bearer token (`EDU_MCP_TOKEN` / `EDU_MCP_TOKEN_FILE`) or `--oauth --oauth-issuer`. Opt-in writes (`--readwrite`) can confine note files to brain-relative folders with `--write-folders` / `EDU_MCP_WRITE_FOLDERS` (e.g. `2-episodic,3-transitive`); brain bookkeeping still writes, while unconfineable tools (crew/orchestration) are refused.
+- **Fail-closed remote access:** `edu mcp --http` binds `127.0.0.1` and enforces a loopback guard with `403`: `Host` must be loopback (or the configured `--oauth-issuer` hostname behind a TLS proxy), and `--cors-origin <origin>` admits one exact browser `Origin` only (never `*`; `Host` still must be loopback or the issuer hostname). It runs `--readonly` by default. Non-loopback binds require `--allow-remote` plus a constant-time verified Bearer token (`EDU_MCP_TOKEN` / `EDU_MCP_TOKEN_FILE`) or `--oauth --oauth-issuer`. Opt-in writes (`--readwrite`) can confine note files to brain-relative folders with `--write-folders` / `EDU_MCP_WRITE_FOLDERS` (e.g. `2-episodic,3-transitive`); brain bookkeeping still writes, while unconfineable tools (crew/orchestration) are refused.
 - **Human approval on canonical memory:** `edu_propose_canonical` creates proposals; stable truth changes only when you approve it (`edu brain approve`). Autonomy has an explicit global ceiling (`~/.edu/config.json`).
 - **Quality hooks OFF by default:** standard host plugins stay lightweight with zero surprise formatters or shell guards. Enable per trusted repo only when desired ([Quality Hooks](docs/guides/quality-hooks.md)).
-- **Own your memory forever:** plain Markdown + YAML frontmatter + Git. No external database, no telemetry, reversible installs (`edu uninstall`), and your brain (`~/.edu`, `.edu/`) is never deleted.
+- **Own your memory forever:** plain Markdown + YAML frontmatter + Git. No external database, no telemetry, reversible installs (`edu uninstall`), and by default uninstall keeps your brain (`~/.edu`, `.edu/`) intact unless you explicitly confirm `--purge-brain`.
 
 ## Upgrading, Uninstalling & Contributing
 

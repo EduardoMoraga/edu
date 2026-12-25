@@ -71,7 +71,10 @@ both transports read and guard the exact same Markdown vault.
 
 1. **Files are the product.** The brain is plain Markdown with YAML frontmatter and `[[wikilinks]]`.
    Any LLM can read it, Obsidian can graph it, Git can version and sync it. There is no database; the
-   caches under `.edu-local/` can be deleted at any time.
+   parsed-note cache under `.edu-local/` is rebuildable at any time, whereas machine-local crash-recovery
+   records (`.edu-local/moves/*.json`, settled on the next `move` or `maintain`) and sibling `*.md.claim`
+   files on filesystems without hard links (abandoned claims are cleared by a later writer) protect
+   in-flight writes until settled.
 2. **One contract, many hosts.** `EDU.md` is the host-independent contract. Each host gets a thin plugin
    or managed block that points to it, and instructions stay small: bloated instructions make every
    model worse.
@@ -122,7 +125,7 @@ both transports read and guard the exact same Markdown vault.
 ├── reflect-queue/              structured evidence waiting for consolidation
 ├── state/                      maintain.json, consolidation.json, sync.json
 ├── backups/                    copies taken before Edu rewrites a file
-└── .edu-local/                 machine-local, never synced: usage ledger, parsed-note cache, locks
+└── .edu-local/                 machine-local, never synced: rebuildable note cache, usage ledger, locks, and in-flight move intents (`moves/*.json`, settled on next `move`/`maintain`)
 ```
 
 ### One profile per session
@@ -133,7 +136,7 @@ A session has one profile, `personal` or `cheil`. The profile binds the Edu home
 
 A parsed profile cannot swap those bindings. `profile.json` in the home declares the profile. No `profile.json` means the implicit `personal` profile. The home is `EDU_HOME` when set, and otherwise `~/.edu` (`HOME`, then `USERPROFILE`). The brain is `<home>/brain`.
 
-`edu join <repo-url> --profile personal --subdir 01-CONOCIMIENTO` attaches that home to `EduardoMoraga/edu-vault`. `edu join <repo-url> --profile cheil --subdir _CONOCIMIENTO` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault`. On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
+Always target an **empty or verified same-profile `EDU_HOME`** before calling `edu join` (with no existing `profile.json`, `join` uses the current home and can import existing local notes into the chosen repository): `EDU_HOME="$HOME/.edu" edu join https://github.com/EduardoMoraga/edu-vault.git --profile personal --subdir 01-CONOCIMIENTO` attaches the personal home to `EduardoMoraga/edu-vault`, while `EDU_HOME="/path/to/cheil-home" edu join https://github.com/EduardoMCheil/cheil-vault.git --profile cheil --subdir _CONOCIMIENTO` attaches a separate `EDU_HOME` to `EduardoMCheil/cheil-vault`. On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
 
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 
@@ -364,7 +367,7 @@ Top-level commands, grouped as `edu --help` shows them. `edu help <command>` sho
 | `edu init` | Create a brain (`./.edu`, or `~/.edu` with `--global`) |
 | `edu vault` | Create or check a safe Obsidian window onto registered brains |
 | `edu sync` | Sync the shared brain with GitHub; conflicting notes keep both versions |
-| `edu join` | Attach this profile's home to `<repo-url>` (`--profile personal --subdir 01-CONOCIMIENTO` or `--profile cheil --subdir _CONOCIMIENTO`) |
+| `edu join` | Attach an empty or verified same-profile `EDU_HOME` to its matching `<repo-url>` (`EDU_HOME="$HOME/.edu" edu join https://github.com/EduardoMoraga/edu-vault.git --profile personal --subdir 01-CONOCIMIENTO` or `EDU_HOME="/path/to/cheil-home" edu join https://github.com/EduardoMCheil/cheil-vault.git --profile cheil --subdir _CONOCIMIENTO`) |
 | `edu install` | Connect Edu to coding CLIs through managed files (reversible) |
 | `edu uninstall` | Remove what `edu setup` and `edu install` added; the brain is kept |
 | `edu update` | Update to the latest verified GitHub release |
@@ -450,37 +453,42 @@ global-home location of gates and decisions is what keeps a sandboxed agent out.
 
 **Remote HTTP transport (`edu mcp --http`, fail-closed).**
 - **Loopback by default, DNS-rebinding guard & reverse proxies:** binds to `127.0.0.1` (default
-  port `8787`) and refuses non-loopback `Host`/`Origin` headers with `403`, **except** that
-  `--oauth --oauth-issuer <https-origin>` admits the configured issuer host/origin so a loopback
-  server can sit behind a TLS reverse proxy (such as `tailscale serve`), and `--cors-origin` is an
-  explicit opt-in `Origin` exception for allowed browser clients. Without
-  `--oauth --oauth-issuer`, bind directly to your Tailscale IP with `--host <tailscale-ip> --allow-remote`.
-  Any non-loopback bind is refused unless `--allow-remote` is passed **and** either a static Bearer
-  token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) **or** built-in
-  OAuth (`--oauth --oauth-issuer <https-origin>`) is configured. Tokens are compared in constant
-  time (`crypto.timingSafeEqual`) and never logged.
-- **Read-only by default & `--write-folders` allowlist:** `--http` enables `--readonly`
-  automatically, permitting only **8 tools in `full`** or **6 tools in `memory`** (excluding
-  `edu_crew_status` and `edu_crew_result`, which refresh crew jobs while reading, and blocking all
-  mutating/destructive tools; `edu_project_use` is always locked on HTTP). Opt-in writes require
-  `--readwrite`; `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`, which never loosens
+  port `8787`) and enforces a loopback guard with `403`: `Host` must be loopback (or the configured
+  `--oauth-issuer` hostname so a loopback server can sit behind a TLS reverse proxy such as
+  `tailscale serve`), and `--cors-origin <origin>` admits **one exact browser `Origin` only** (never
+  `*`; `Host` still must be loopback or the issuer hostname). Without `--oauth --oauth-issuer`, bind
+  directly to your Tailscale IP with `--host <tailscale-ip> --allow-remote`. Any non-loopback bind is
+  refused unless `--allow-remote` is passed **and** either a static Bearer token (`EDU_MCP_TOKEN` or
+  `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) **or** built-in OAuth
+  (`--oauth --oauth-issuer <https-origin>`) is configured. Tokens are compared in constant time
+  (`crypto.timingSafeEqual`) and never logged.
+- **Read-only by default, `--write-folders` allowlist & OAuth scope narrowing:** `--http` enables
+  `--readonly` automatically, permitting only **8 tools in `full`** or **6 tools in `memory`**
+  (excluding `edu_crew_status` and `edu_crew_result`, which refresh crew jobs while reading, and
+  blocking all mutating/destructive tools; `edu_project_use` is always locked on HTTP). Opt-in writes
+  require `--readwrite`; `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`, which never loosens
   `--readonly`) confines **note file** writes to brain-relative folders (such as
   `2-episodic,3-transitive` for `edu_remember`/`edu_session_open`, or all three tiers
   `1-canonical,2-episodic,3-transitive` if clients also call `edu_session_close`, which runs
   maintenance across all three tiers; never vault-root paths), rejects path traversal (`..`), and
   refuses tools whose writes cannot be confined (crew, orchestration, and refreshing reads), while
-  Edu's own brain bookkeeping (catalog, index, log, usage ledger) continues normally.
+  Edu's own brain bookkeeping (catalog, index, log, usage ledger) continues normally. When OAuth 2.1
+  is active, granted write scopes (`edu:write`, `edu:write:<folder>`) can only further constrain the
+  server's policy (never widen it): invalidated streams are ended on revalidation, and a narrowed
+  refresh that changes the effective policy requires the client to reinitialize after a session `404`.
 - **Hard Cheil profile guard & deployment isolation:** `--http` refuses to start when the resolved
   profile is `cheil` unless `--allow-cheil-http` is explicitly set, and verifies every resolved
   brain path belongs to the served profile. `src/profile/profile.ts` invariants remain untouched;
   running separate processes, tokens, and remote endpoints per profile is an explicit deployment
   requirement.
 - **OAuth 2.1 & RFC 9728 endpoints:** `GET /.well-known/oauth-protected-resource` and
-  `GET /.well-known/oauth-protected-resource/mcp` fail closed with `404` unless `--oauth` or
-  `EDU_OAUTH_ISSUER` is configured. Passing `--oauth` additionally exposes Edu's built-in OAuth 2.1
-  authorization server routes — `GET /.well-known/oauth-authorization-server`,
-  `GET`/`POST /oauth/authorize`, `POST /oauth/token`, `POST /oauth/register`, and
-  `POST /oauth/revoke` — which all answer `404` when `--oauth` is off.
+  `GET /.well-known/oauth-protected-resource/mcp` fail closed with `404` only when all built-in OAuth
+  flags (`--oauth`, `--oauth-issuer`, `--oauth-approval-secret`) are absent **and** `EDU_OAUTH_ISSUER`
+  is unset. Passing any of `--oauth`, `--oauth-issuer`, or `--oauth-approval-secret` on `--http`
+  enables Edu's built-in OAuth 2.1 authorization server routes —
+  `GET /.well-known/oauth-authorization-server`, `GET`/`POST /oauth/authorize`, `POST /oauth/token`,
+  `POST /oauth/register`, and `POST /oauth/revoke` — which all answer `404` when all three flags are
+  omitted.
 
 **Installs and updates.** Host configs are merged only in Edu's own keys, blocks and TOML sections;
 user values are never overwritten, and uninstall keeps edits made after install. Quality hooks stay
