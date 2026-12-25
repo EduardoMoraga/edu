@@ -1,11 +1,11 @@
 import {
   loadInstructions
-} from "./chunk-VAF4VJIP.js";
+} from "./chunk-5CFYWQIK.js";
 import {
   createEduMcpServer
-} from "./chunk-LRXEG3ZS.js";
-import "./chunk-AAWVV5YO.js";
-import "./chunk-QWGKVXRL.js";
+} from "./chunk-SCMSNCDZ.js";
+import "./chunk-5SUNFSWB.js";
+import "./chunk-VZOYYM5S.js";
 import {
   selectWorkspace
 } from "./chunk-RBBODY6C.js";
@@ -43,8 +43,8 @@ import "./chunk-IHVZAXKJ.js";
 import "./chunk-WWHJ2R3C.js";
 import "./chunk-S5O5S42O.js";
 import "./chunk-NMJNTHQG.js";
-import "./chunk-PHKDNJO5.js";
-import "./chunk-HLGETWOG.js";
+import "./chunk-BKRA3WNY.js";
+import "./chunk-H72E5E7C.js";
 import "./chunk-ICQNXX6J.js";
 import "./chunk-TZ2P3N3A.js";
 import "./chunk-IMWH6VU2.js";
@@ -410,4 +410,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-H4XB2EKW.js.map
+//# sourceMappingURL=http-J3HQ7AJQ.js.map

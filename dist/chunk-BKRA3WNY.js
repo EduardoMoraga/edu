@@ -1,7 +1,8 @@
 import {
+  isGuidanceLinkError,
   readGuidanceFile,
   stripHiddenInstructionChars
-} from "./chunk-HLGETWOG.js";
+} from "./chunk-H72E5E7C.js";
 import {
   estimateTokens,
   truncateToTokens
@@ -70,6 +71,10 @@ async function identityCore(path) {
     source = await readGuidanceFile(path);
   } catch (error) {
     if (error.code === "ENOENT") return intro;
+    if (isGuidanceLinkError(error)) {
+      process.emitWarning(`${error.message}; identity core skipped`, "EduWarning");
+      return intro;
+    }
     throw error;
   }
   if (!source) return intro;
@@ -247,4 +252,4 @@ export {
   resolveBriefBudget,
   brief
 };
-//# sourceMappingURL=chunk-PHKDNJO5.js.map
+//# sourceMappingURL=chunk-BKRA3WNY.js.map

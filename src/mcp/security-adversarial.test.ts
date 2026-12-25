@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -184,7 +184,7 @@ describe('symlink reads', () => {
   it('does not copy a symlinked EDU.md or --instructions file into server instructions', async () => {
     const t = await tree();
     const secret = join(t.outside, 'secret.txt');
-    await writeFile(secret, `${SENTINEL}\nroot:x:0:0\n`);
+    await writeFile(secret, `${SENTINEL}\n`);
     await symlink(secret, join(t.eduHome, 'EDU.md'));
     await expect(loadInstructions({ fallback: join(t.eduHome, 'EDU.md') })).rejects.toThrow(/symbolic link/);
     await expect(start({ env: t.env, cwd: t.cwd })).rejects.toThrow(/symbolic link/);
@@ -205,11 +205,21 @@ describe('symlink reads', () => {
     await writeFile(secret, SENTINEL);
     await rm(join(t.eduHome, 'EDU.md'));
     await symlink(secret, join(t.eduHome, 'EDU.md'));
-    const briefed = await client.callTool({ name: 'edu_brief', arguments: {} });
-    expect(textOf(briefed)).not.toContain(SENTINEL);
-    expect(client.getInstructions()).not.toContain(SENTINEL);
-    const direct = brief(openBrain([{ scope: 'global', root: t.eduHome }]), 400, { eduMdPath: join(t.eduHome, 'EDU.md') });
-    await expect(direct).rejects.toThrow(/symbolic link/);
+    const warnings: string[] = [];
+    const emit = process.emitWarning;
+    process.emitWarning = ((warning: string | Error) => { warnings.push(String(warning)); }) as typeof process.emitWarning;
+    try {
+      const briefed = await client.callTool({ name: 'edu_brief', arguments: {} });
+      expect(briefed.isError, textOf(briefed)).not.toBe(true);
+      expect(textOf(briefed)).not.toContain(SENTINEL);
+      expect(client.getInstructions()).not.toContain(SENTINEL);
+      const text = await brief(openBrain([{ scope: 'global', root: t.eduHome }]), 400, { eduMdPath: join(t.eduHome, 'EDU.md') });
+      expect(text).not.toContain(SENTINEL);
+    } finally {
+      process.emitWarning = emit;
+    }
+    expect(warnings.join('\n')).toMatch(/symbolic link/);
+    expect(warnings.join('\n')).toMatch(/identity core skipped/);
   });
 
   it('does not ingest a tier directory or a note file that is a symlink to the outside', async () => {
@@ -254,7 +264,18 @@ describe('instruction channel', () => {
     expect(await loadInstructions({ fallback: join(t.eduHome, 'EDU.md') })).toBe('Citenoteids now');
     const running = await start({ env: t.env, cwd: t.cwd });
     expect((await connect(running.url)).getInstructions()).toBe('Citenoteids now');
-    expect((await connect(running.url)).getInstructions()).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200B-\u200D\uFEFF]/u);
+    expect((await connect(running.url)).getInstructions()).not.toMatch(/[\u061C\u200B\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/u);
+  });
+
+  it('keeps ZWNJ and ZWJ and strips tag characters, the Arabic letter mark, and invisible operators', async () => {
+    const { stripHiddenInstructionChars } = await import('../context/guidance.js');
+    const legit = 'می\u200Cخواهم 👨\u200D💻';
+    const smuggled = `${legit}\u061C\u202E\u2061\u2062\u2063\u2064\u{E0001}\u{E007F}\u{E0100}\u{E01EF}`;
+    expect(stripHiddenInstructionChars(legit)).toBe(legit);
+    expect(stripHiddenInstructionChars(smuggled)).toBe(legit);
+    const t = await tree();
+    await writeFile(join(t.eduHome, 'EDU.md'), smuggled);
+    expect(await loadInstructions({ fallback: join(t.eduHome, 'EDU.md') })).toBe(legit);
   });
 
   it('reads at most the guidance byte cap, so the tail of a huge EDU.md never enters the process as text', async () => {
@@ -381,14 +402,19 @@ describe('read-only tool surface', () => {
     await brain.init(location);
     const lesson = await brain.write({ tier: 'transitive', kind: 'lesson', band: 'verified', title: 'Pricing uses ISO dates', body: 'Reports use ISO dates.' });
     resetNoteCache();
+    const plantedSecret = 'PLANTED-TRAVERSAL-SECRET';
+    const planted = join(t.outside, 'leak.txt');
+    await writeFile(planted, `${plantedSecret}\n`);
+    const traversalId = relative(join(t.eduHome, 'brain'), planted);
     const running = await start({ env: t.env, cwd: t.cwd });
     const before = await snapshot(t.root);
     const client = await connect(running.url);
+    const mutating = new Set(['edu_remember', 'edu_feedback', 'edu_propose_canonical', 'edu_session_open', 'edu_session_close', 'edu_project_use', 'edu_crew_dispatch', 'edu_crew_cancel', 'edu_orchestrate', 'edu_crew_status', 'edu_crew_result']);
     for (const [name, args] of [
       ['edu_brief', {}],
       ['edu_recall', { query: 'pricing ISO dates' }],
       ['edu_read', { id: lesson.meta.id }],
-      ['edu_read', { id: '../../../../etc/passwd' }],
+      ['edu_read', { id: traversalId }],
       ['edu_read', { id: '..\\..\\..\\windows\\system32' }],
       ['edu_read', { id: '%2e%2e/%2e%2e/secret' }],
       ['edu_commitments', {}],
@@ -418,8 +444,9 @@ describe('read-only tool surface', () => {
       if (traversal) {
         expect(body).toMatch(/not found|blocked|Invalid/i);
         expect(body).not.toContain(SENTINEL);
-        expect(body).not.toContain('root:x:0:0');
+        expect(body).not.toContain(plantedSecret);
       }
+      if (mutating.has(name)) expect(result.isError, `${name}: ${body}`).toBe(true);
       expect(body, name).not.toContain(TOKEN);
     }
     expect(await snapshot(t.root)).toBe(before);

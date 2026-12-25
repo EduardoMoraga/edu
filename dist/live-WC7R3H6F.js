@@ -3,7 +3,7 @@ import {
 } from "./chunk-EY5VN5E6.js";
 import {
   executeRun
-} from "./chunk-T6EOQ2BS.js";
+} from "./chunk-ZPXETQIN.js";
 import {
   t,
   uiLang
@@ -193,7 +193,7 @@ async function runInTui(ctx, opts) {
 }
 async function runHome(ctx, opts) {
   const { renderTui } = await import("./tui-QZIDUVRK.js");
-  const { respond } = await import("./respond-KNGR634Y.js");
+  const { respond } = await import("./respond-ADZWDD46.js");
   const { createEngine } = await import("./engine-ALBLXFYJ.js");
   const channel = createChannel();
   const bridge = new ApprovalBridge();
@@ -283,4 +283,4 @@ export {
   runHome,
   runInTui
 };
-//# sourceMappingURL=live-JDPZ5CZJ.js.map
+//# sourceMappingURL=live-WC7R3H6F.js.map

@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { readGuidanceFile, stripHiddenInstructionChars } from './guidance.js';
+import { isGuidanceLinkError, readGuidanceFile, stripHiddenInstructionChars } from './guidance.js';
 import { readWorkspaceSettings } from '../brain/location.js';
 import type { Brain } from '../brain/index.js';
 import { CATALOG_FILE } from '../brain/catalog.js';
@@ -84,6 +84,11 @@ async function identityCore(path?: string): Promise<string> {
   try { source = await readGuidanceFile(path); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return intro;
+    // Dotfile managers symlink EDU.md. HTTP initialize still refuses that link. A local brief skips it.
+    if (isGuidanceLinkError(error)) {
+      process.emitWarning(`${error.message}; identity core skipped`, 'EduWarning');
+      return intro;
+    }
     throw error;
   }
   if (!source) return intro;
