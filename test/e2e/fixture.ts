@@ -11,7 +11,7 @@ export const cli = join(repo, 'dist', 'cli.js');
 export const instructions = '# E2E fixture\nCite the amber lighthouse.';
 
 export function sandbox() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'edu-e2e-')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'edu-e2e-')));
   onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
 
   function profile(id: 'personal' | 'cheil') {
