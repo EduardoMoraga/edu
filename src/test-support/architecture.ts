@@ -41,7 +41,7 @@ export const MODULES: Readonly<Record<string, ModuleSpec>> = {
   presence: { layer: 'domain', purpose: 'Agent presence per profile: one live record per agent, with a heartbeat', mayImport: ['brain', 'core', 'profile'] },
   context: { layer: 'domain', purpose: 'Token estimates, context packs and the session brief', mayImport: ['brain', 'core'] },
   evidence: { layer: 'domain', purpose: 'Episode packages, check registry, attribution and metrics', mayImport: ['brain', 'core', 'platform'] },
-  adapters: { layer: 'service', purpose: 'Per-host install plans: managed blocks, JSON/TOML merges, manifests, host files', mayImport: ['brain', 'core', 'platform', 'skills'] },
+  adapters: { layer: 'service', purpose: 'Per-host install plans: managed blocks, JSON/TOML merges, manifests, host files', mayImport: ['brain', 'context', 'core', 'platform', 'skills'] },
   detach: { layer: 'service', purpose: 'Removes other tools from host configs, with backups and undo', mayImport: ['adapters', 'platform'] },
   doctor: { layer: 'service', purpose: 'Health checks: CLI integration, native plugins, context weight, profile copies', mayImport: ['adapters', 'brain', 'core', 'detach', 'platform', 'profile'] },
   release: { layer: 'service', purpose: 'Release capabilities of the running version', mayImport: ['platform'] },

@@ -6,7 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { estimateTokens } from '../context/tokens.js';
-import { boundInstructions, INSTRUCTIONS_BYTE_CAP, INSTRUCTIONS_TOKEN_BUDGET, InstructionsLinkError, loadInstructions, readInstructionsFile } from './instructions.js';
+import { readGuidanceFile } from '../context/guidance.js';
+import { boundInstructions, INSTRUCTIONS_BYTE_CAP, INSTRUCTIONS_TOKEN_BUDGET, InstructionsLinkError, loadInstructions } from './instructions.js';
 import { createEduMcpServer } from './server.js';
 
 const roots: string[] = [];
@@ -45,7 +46,7 @@ describe('MCP instructions', () => {
     await expect(loadInstructions({ explicit: join(root, 'pipe.md') })).rejects.toThrow('--instructions file cannot be read');
     expect(await loadInstructions({ fallback: join(root, 'pipe.md') })).toBeUndefined();
     await writeFile(join(root, 'real.md'), 'Real rules');
-    const swapped = readInstructionsFile(join(root, 'real.md'), undefined, { afterCheck: async () => { await rm(join(root, 'real.md')); await rename(join(root, 'pipe.md'), join(root, 'real.md')); } });
+    const swapped = readGuidanceFile(join(root, 'real.md'), undefined, { afterCheck: async () => { await rm(join(root, 'real.md')); await rename(join(root, 'pipe.md'), join(root, 'real.md')); } });
     await expect(swapped).rejects.toBeInstanceOf(InstructionsLinkError);
   });
 
@@ -85,7 +86,7 @@ describe('MCP instructions', () => {
     expect(await loadInstructions({ fallback: folder })).toBeUndefined();
     const huge = join(root, 'huge.md');
     await writeFile(huge, `# Rules\n${'x'.repeat(INSTRUCTIONS_BYTE_CAP)}SENTINEL-PAST-CAP`);
-    const read = await readInstructionsFile(huge);
+    const read = await readGuidanceFile(huge);
     expect(Buffer.byteLength(read!)).toBe(INSTRUCTIONS_BYTE_CAP);
     expect(read).not.toContain('SENTINEL-PAST-CAP');
     expect(await loadInstructions({ fallback: join(root, 'missing.md') })).toBeUndefined();
@@ -100,8 +101,8 @@ describe('MCP instructions', () => {
     // Replace the checked file with another regular file: a swapped-in link target looks exactly like this.
     // The replacement exists before the original goes, so it can never reuse the original's inode.
     const swap = async () => { await writeFile(`${eduMd}.new`, 'SENTINEL-SWAPPED\n'); await rename(`${eduMd}.new`, eduMd); };
-    await expect(readInstructionsFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap })).rejects.toBeInstanceOf(InstructionsLinkError);
-    expect(await readInstructionsFile(eduMd)).toBe('SENTINEL-SWAPPED\n');
+    await expect(readGuidanceFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap })).rejects.toBeInstanceOf(InstructionsLinkError);
+    expect(await readGuidanceFile(eduMd)).toBe('SENTINEL-SWAPPED\n');
   });
 });
 describe('MCP instructions opened after a swap to a FIFO', () => {
@@ -113,7 +114,7 @@ describe('MCP instructions opened after a swap to a FIFO', () => {
     // The checked regular file is replaced by a named pipe nobody writes to.
     const swap = async () => { await rm(eduMd); execFileSync('mkfifo', [eduMd]); };
     const outcome = await Promise.race([
-      readInstructionsFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap }).then(() => 'read', error => error instanceof InstructionsLinkError ? 'refused' : String(error)),
+      readGuidanceFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap }).then(() => 'read', error => error instanceof InstructionsLinkError ? 'refused' : String(error)),
       new Promise(resolve => setTimeout(() => resolve('blocked'), 3000)),
     ]);
     // A blocked reader would hold a thread forever: connect a writer to release it before failing.
