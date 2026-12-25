@@ -1,12 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { request, type ClientRequest } from 'node:http';
-import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { noteCacheSavesSuspended } from '../brain/store.js';
+import type { CrewStore } from '../crew/store.js';
 import { loadSessionProfile } from '../profile/profile.js';
 import { profilePathGuard, resolveCorsFlag, resolveOAuthFlags } from '../cli/commands/mcp.js';
 import {
@@ -967,9 +969,68 @@ describe('OAuth store exclusivity and schema', () => {
     const store = await OAuthStore.open(eduHome, { isAlive: () => false });
     expect(JSON.parse(await readFile(lock, 'utf8')).pid).toBe(process.pid);
     await store.close();
-    // Garbage in the lock file is not a live holder either.
+    // A lock that does not parse may be mid-write: live while young, taken over once old.
     await writeFile(lock, 'not json', { mode: 0o600 });
+    await expect(OAuthStore.open(eduHome)).rejects.toThrow('already uses this Edu home');
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lock, old, old);
     await (await OAuthStore.open(eduHome)).close();
+    // So is a reclaim lock left by a process that died mid-reclaim.
+    await writeFile(lock, JSON.stringify({ pid: 4_000_001, generation: 'dead' }), { mode: 0o600 });
+    await writeFile(`${lock}.reclaim`, JSON.stringify({ pid: 4_000_002, generation: 'dead-reclaimer' }), { mode: 0o600 });
+    await (await OAuthStore.open(eduHome, { isAlive: pid => pid < 4_000_000 })).close();
+    expect((await readdir(eduHome)).filter(name => name.startsWith(OAUTH_LOCK_FILE))).toEqual([]);
+  });
+
+  it('of concurrent opens exactly one wins: in this process, across processes, and racing to reclaim a stale lock', async () => {
+    const { home: eduHome } = await home();
+    const lock = join(eduHome, OAUTH_LOCK_FILE);
+    const winners = async (opens: Promise<OAuthStore>[]) => {
+      const results = await Promise.allSettled(opens);
+      const won = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+      for (const result of results) if (result.status === 'rejected') expect(String(result.reason)).toContain('already uses this Edu home');
+      return won;
+    };
+    for (let round = 0; round < 30; round += 1) {
+      // Same process, no lock yet.
+      const local = await winners([OAuthStore.open(eduHome), OAuthStore.open(eduHome)]);
+      expect(local, `round ${round}`).toHaveLength(1);
+      await local[0]!.close();
+      // Other processes (distinct live pids), no lock yet.
+      const live = new Set([5_000_001, 5_000_002, 5_000_003]);
+      const isAlive = (pid: number) => live.has(pid);
+      const separate = await winners([...live].map(pid => OAuthStore.open(eduHome, { pid, isAlive })));
+      expect(separate, `round ${round}`).toHaveLength(1);
+      await separate[0]!.close();
+      // A stale lock (its process is gone) that every opener races to take over.
+      await writeFile(lock, JSON.stringify({ pid: 4_999_999, generation: `dead-${round}` }), { mode: 0o600 });
+      const pids = [5_000_011, 5_000_012, 5_000_013, 5_000_014, 5_000_015, 5_000_016];
+      // Staggered by a few milliseconds, so one opener's takeover lands between another's judgement and removal.
+      const reclaimers = await winners(pids.map((pid, index) => new Promise<void>(done => setTimeout(done, (index * 7 + round) % 5))
+        .then(() => OAuthStore.open(eduHome, { pid, isAlive: candidate => pids.includes(candidate) }))));
+      expect(reclaimers, `round ${round}`).toHaveLength(1);
+      // The winner's lock is the one on disk, and nothing else was left behind.
+      expect(JSON.parse(await readFile(lock, 'utf8')).pid).toBe((reclaimers[0] as unknown as { pid: number }).pid);
+      await reclaimers[0]!.close();
+      expect((await readdir(eduHome)).filter(name => name.startsWith(OAUTH_LOCK_FILE)), `round ${round}`).toEqual([]);
+    }
+  });
+
+  it('never removes a live lock: an opener that judged a lock stale and another took it over meanwhile is refused', async () => {
+    const { home: eduHome } = await home();
+    const lock = join(eduHome, OAUTH_LOCK_FILE);
+    await writeFile(lock, JSON.stringify({ pid: 4_999_999, generation: 'dead' }), { mode: 0o600 });
+    const isAlive = (pid: number) => pid !== 4_999_999;
+    let first!: Promise<OAuthStore>;
+    // The slow opener judges the dead lock stale, then waits until the fast one has taken it over and opened.
+    const slow = OAuthStore.open(eduHome, { pid: 5_100_001, isAlive, onStale: async () => { await first; } });
+    first = OAuthStore.open(eduHome, { pid: 5_100_002, isAlive });
+    const winner = await first;
+    await expect(slow).rejects.toThrow('already uses this Edu home (pid 5100002)');
+    expect(JSON.parse(await readFile(lock, 'utf8')).pid).toBe(5_100_002);
+    const record: TokenRecord = { kind: 'access', family: 'f', client_id: 'c', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+    await winner.addTokens([['edu_at_still_mine', record]]);
+    await winner.close();
   });
 
   it('a store whose lock was taken over stops writing, and its memory stays as its file', async () => {
@@ -1231,6 +1292,28 @@ describe('OAuth and HTTP hardening', () => {
       lookup: async () => [{ address: '93.184.216.34', family: 4 }], timeoutMs: 150, request: dripping,
     })).rejects.toThrow('timed out');
     expect(Date.now() - started).toBeLessThan(2_000);
+    // The deadline covers DNS too: a lookup that never answers cannot hold the request.
+    const hung = Date.now();
+    await expect(fetchClientMetadataDocument('https://hung-dns.example.com/client.json', { lookup: () => new Promise(() => undefined), timeoutMs: 100 })).rejects.toThrow('timed out');
+    expect(Date.now() - hung).toBeLessThan(2_000);
+  });
+
+  it('CIMD fetch drops a refused answer at once: the connection is destroyed, the body never drained', async () => {
+    const seen = { destroyed: false, drained: false };
+    const redirecting = ((_url: unknown, _options: unknown, onResponse: (res: EventEmitter & { statusCode: number; resume(): void }) => void) => {
+      const req = Object.assign(new EventEmitter(), {
+        destroy() { seen.destroyed = true; return this; },
+        end() {
+          onResponse(Object.assign(new EventEmitter(), { statusCode: 302, resume() { seen.drained = true; } }));
+          return this;
+        },
+      });
+      return req;
+    }) as unknown as typeof import('node:https').request;
+    await expect(fetchClientMetadataDocument('https://moved.example.com/client.json', {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }], request: redirecting,
+    })).rejects.toThrow('HTTP 302');
+    expect(seen).toEqual({ destroyed: true, drained: false });
   });
 
   it('--cors-origin: preflight answers 204, responses expose Mcp-Session-Id and WWW-Authenticate, other origins get nothing', async () => {
@@ -1264,5 +1347,107 @@ describe('OAuth and HTTP hardening', () => {
     const other = await send(running.url, { method: 'OPTIONS', headers: { origin: 'https://evil.example' } });
     expect(other.status).toBe(403);
     expect(other.headers['access-control-allow-origin']).toBeUndefined();
+  });
+});
+
+/** Opens a session's standalone SSE stream; resolves once it is open, with a promise for when the server ends it. */
+async function openStream(running: RunningHttpServer, id: string, bearer?: string): Promise<{ ended: Promise<void>; stop(): void }> {
+  const target = new URL(running.url);
+  let stream!: ClientRequest;
+  let ended!: Promise<void>;
+  await new Promise<void>((resolve, reject) => {
+    stream = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers: {
+      accept: 'text/event-stream', 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    } }, (res) => {
+      expect(res.statusCode).toBe(200);
+      ended = new Promise(done => { res.on('end', () => done()); res.on('close', () => done()); });
+      res.resume();
+      resolve();
+    });
+    stream.on('error', reject);
+    stream.end();
+  });
+  return { ended, stop: () => stream.destroy() };
+}
+
+const initialized = (running: RunningHttpServer, id: string, bearer?: string) =>
+  mcpPost(running, bearer, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), { 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18' });
+
+describe('OAuth grants on open sessions and streams', () => {
+  it('an expired grant closes its sessions and their open streams', async () => {
+    const { env, cwd } = await home();
+    let clock = Date.now();
+    const running = await start({ env, cwd, oauth: { now: () => clock }, revalidateMs: 20 });
+    const tokens = await authorize(running);
+    const id = await sessionOf(running, tokens.access_token);
+    await initialized(running, id, tokens.access_token);
+    const stream = await openStream(running, id, tokens.access_token);
+    cleanup.push(async () => stream.stop());
+    await new Promise(done => setTimeout(done, 80));
+    expect(running.sessionCount()).toBe(1);
+    clock += 60 * 60_000 + 1;
+    await stream.ended;
+    await vi.waitFor(() => expect(running.sessionCount()).toBe(0), { timeout: 2_000, interval: 20 });
+  });
+
+  it('a refresh keeps the session but ends streams opened with the token it replaced', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, revalidateMs: 60_000 });
+    const tokens = await authorize(running, { scope: 'edu:read offline_access' });
+    const id = await sessionOf(running, tokens.access_token);
+    await initialized(running, id, tokens.access_token);
+    const stream = await openStream(running, id, tokens.access_token);
+    cleanup.push(async () => stream.stop());
+    const refreshed = await token(running, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id });
+    expect(refreshed.status).toBe(200);
+    // The old access token was revoked by the rotation: its stream ends now, not at the next timer tick.
+    await stream.ended;
+    expect(running.sessionCount()).toBe(1);
+    const list = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    const headers = { 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18' };
+    expect((await mcpPost(running, refreshed.json.access_token as string, list, headers)).status).toBe(200);
+    expect((await mcpPost(running, tokens.access_token, list, headers)).status).toBe(401);
+  });
+
+  it('a grant revoked while its initialize is still running leaves no session behind', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const tokens = await authorize(running);
+    const target = new URL(running.url);
+    const half = Math.floor(initialize.length / 2);
+    let finish!: () => void;
+    const reply = new Promise<number>((resolve, reject) => {
+      const req = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers: {
+        ...MCP, authorization: `Bearer ${tokens.access_token}`, 'content-length': String(Buffer.byteLength(initialize)),
+      } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)); });
+      req.on('error', reject);
+      req.write(initialize.slice(0, half));
+      finish = () => req.end(initialize.slice(half));
+    });
+    await new Promise(done => setTimeout(done, 50));
+    expect((await revoke(running, { token: tokens.access_token, client_id: tokens.client_id })).status).toBe(200);
+    finish();
+    await reply;
+    expect(running.sessionCount()).toBe(0);
+  });
+
+  it('a read-only server keeps note-cache saves suspended until its last tool call ends, even past close()', async () => {
+    const { env, cwd } = await home();
+    expect(noteCacheSavesSuspended()).toBe(false);
+    let release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    let called!: () => void;
+    const started = new Promise<void>(done => { called = done; });
+    const store = { artifact: async () => { called(); await gate; return { content: 'x', nextOffset: null }; } } as unknown as CrewStore;
+    const running = await start({ env, cwd, oauth: false, drainMs: 50, crewOptions: { store } });
+    const client = await connect(running.url, 'unused');
+    // Never awaited: the server goes away under it, so the client's call never settles.
+    void client.callTool({ name: 'edu_crew_artifact', arguments: { jobId: 'job-1', kind: 'output' } }).catch(() => undefined);
+    await started;
+    await running.close();
+    // The call outlived the drain: saves stay suspended while it runs.
+    expect(noteCacheSavesSuspended()).toBe(true);
+    release();
+    await vi.waitFor(() => expect(noteCacheSavesSuspended()).toBe(false), { timeout: 2_000, interval: 10 });
   });
 });

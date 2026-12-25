@@ -23,7 +23,7 @@
  */
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { request as httpsRequest } from 'node:https';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { TOOL_ANNOTATIONS } from './tools/annotations.js';
@@ -316,46 +316,57 @@ export async function fetchClientMetadataDocument(clientId: string, opts: Metada
   const url = validateClientMetadataUrl(clientId);
   const resolveHost = opts.lookup ?? defaultLookup;
   const maxBytes = opts.maxBytes ?? CIMD_MAX_BYTES;
-  const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
-  if (isIP(hostname)) {
-    if (isBlockedAddress(hostname)) throw new OAuthError('invalid_client', 'client metadata host is not a public address');
-  } else {
-    // Resolve once up front so a blocked host fails before any socket opens.
-    const addresses = await resolveHost(hostname).catch(() => { throw new OAuthError('invalid_client', 'client metadata host cannot be resolved'); });
-    if (!addresses.length || addresses.some(entry => isBlockedAddress(entry.address))) throw new OAuthError('invalid_client', 'client metadata host is not a public address');
-  }
-  const guardedLookup: LookupFunction = (host, options, callback) => {
-    resolveHost(host).then((addresses) => {
-      if (!addresses.length || addresses.some(entry => isBlockedAddress(entry.address))) {
-        callback(new Error('blocked address'), '', 0);
-        return;
-      }
-      if ((options as { all?: boolean }).all) (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, addresses);
-      else callback(null, addresses[0]!.address, addresses[0]!.family);
-    }, (error: Error) => callback(error as NodeJS.ErrnoException, '', 0));
-  };
   const timeoutMs = opts.timeoutMs ?? CIMD_TIMEOUT_MS;
-  let deadline: NodeJS.Timeout | undefined;
-  const body = await new Promise<string>((done, fail) => {
-    const req = (opts.request ?? httpsRequest)(url, { method: 'GET', lookup: guardedLookup, headers: { accept: 'application/json' }, timeout: timeoutMs }, (res) => {
-      if (res.statusCode !== 200) { res.resume(); fail(new OAuthError('invalid_client', `client metadata answered HTTP ${res.statusCode ?? 0} (redirects are not followed)`)); return; }
-      let size = 0;
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > maxBytes) { req.destroy(); fail(new OAuthError('invalid_client', `client metadata is larger than ${maxBytes} bytes`)); return; }
-        chunks.push(chunk);
+  const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  // One wall-clock deadline for the whole operation: DNS, connect, headers and body. Whatever is in progress when it
+  // fires (a lookup that never answers, a server dripping one byte at a time) is abandoned and its request destroyed.
+  let req: ClientRequest | undefined;
+  let expire!: (error: OAuthError) => void;
+  const expired = new Promise<never>((_, fail) => { expire = fail; });
+  expired.catch(() => undefined);
+  const deadline = setTimeout(() => { req?.destroy(); expire(new OAuthError('invalid_client', 'client metadata fetch timed out')); }, timeoutMs);
+  const fetch = async (): Promise<string> => {
+    if (isIP(hostname)) {
+      if (isBlockedAddress(hostname)) throw new OAuthError('invalid_client', 'client metadata host is not a public address');
+    } else {
+      // Resolve once up front so a blocked host fails before any socket opens.
+      const addresses = await resolveHost(hostname).catch(() => { throw new OAuthError('invalid_client', 'client metadata host cannot be resolved'); });
+      if (!addresses.length || addresses.some(entry => isBlockedAddress(entry.address))) throw new OAuthError('invalid_client', 'client metadata host is not a public address');
+    }
+    const guardedLookup: LookupFunction = (host, options, callback) => {
+      resolveHost(host).then((addresses) => {
+        if (!addresses.length || addresses.some(entry => isBlockedAddress(entry.address))) {
+          callback(new Error('blocked address'), '', 0);
+          return;
+        }
+        if ((options as { all?: boolean }).all) (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, addresses);
+        else callback(null, addresses[0]!.address, addresses[0]!.family);
+      }, (error: Error) => callback(error as NodeJS.ErrnoException, '', 0));
+    };
+    return new Promise<string>((done, fail) => {
+      const request = (opts.request ?? httpsRequest)(url, { method: 'GET', lookup: guardedLookup, headers: { accept: 'application/json' }, timeout: timeoutMs }, (res) => {
+        // A refused answer is not read at all: its body is dropped with the connection, never drained.
+        if (res.statusCode !== 200) { request.destroy(); fail(new OAuthError('invalid_client', `client metadata answered HTTP ${res.statusCode ?? 0} (redirects are not followed)`)); return; }
+        let size = 0;
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > maxBytes) { request.destroy(); fail(new OAuthError('invalid_client', `client metadata is larger than ${maxBytes} bytes`)); return; }
+          chunks.push(chunk);
+        });
+        res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
+        res.on('error', () => fail(new OAuthError('invalid_client', 'client metadata could not be read')));
       });
-      res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
-      res.on('error', () => fail(new OAuthError('invalid_client', 'client metadata could not be read')));
+      req = request;
+      // `timeout` fires on an idle socket; the deadline above bounds the total.
+      request.on('timeout', () => { request.destroy(); fail(new OAuthError('invalid_client', 'client metadata fetch timed out')); });
+      request.on('error', (error) => fail(error instanceof OAuthError ? error : new OAuthError('invalid_client', 'client metadata could not be fetched')));
+      request.end();
     });
-    // `timeout` only fires on an idle socket; a server dripping one byte at a time is stopped by this total deadline.
-    const timedOut = () => { req.destroy(); fail(new OAuthError('invalid_client', 'client metadata fetch timed out')); };
-    deadline = setTimeout(timedOut, timeoutMs);
-    req.on('timeout', timedOut);
-    req.on('error', (error) => fail(error instanceof OAuthError ? error : new OAuthError('invalid_client', 'client metadata could not be fetched')));
-    req.end();
-  }).finally(() => clearTimeout(deadline));
+  };
+  let body: string;
+  try { body = await Promise.race([fetch(), expired]); }
+  finally { clearTimeout(deadline); req?.destroy(); }
   try { return JSON.parse(body); }
   catch { throw new OAuthError('invalid_client', 'client metadata is not JSON'); }
 }
@@ -613,6 +624,13 @@ export class OAuthServer {
     if (!record || record.kind !== 'access' || record.used) return undefined;
     if (record.resource !== this.resource || record.profile !== this.opts.profile.id) return undefined;
     return { family: record.family, clientId: record.client_id, scope: record.scope };
+  }
+
+  /** The scopes of the grant's live access tokens here: none once it is revoked or every token expired. */
+  liveScopes(family: string): (readonly string[])[] {
+    return this.opts.store.familyAccess(family)
+      .filter(record => record.resource === this.resource && record.profile === this.opts.profile.id)
+      .map(record => record.scope);
   }
 
   private sameResource(value: string): boolean {

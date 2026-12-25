@@ -12,10 +12,17 @@
  * - Expired tokens are pruned on every save. Used refresh tokens are kept until they expire, so a replay is
  *   recognized as reuse and revokes its whole family.
  *
- * One server owns a store. A lock file (`oauth-store.lock`, created exclusively, holding the owner's pid and a random
- * generation) refuses a second OAuth server on the same home, in this process or another; a lock left by a process
- * that is gone is taken over. Every write first checks the lock still holds this store's generation, so a store
- * whose lock was taken never overwrites the new owner's file.
+ * One server owns a store. A lock file (`oauth-store.lock`, holding the owner's pid and a random generation) refuses a
+ * second OAuth server on the same home, in this process or another:
+ * - it is published whole: the payload is written and flushed to a unique temporary file, then hard-linked to the
+ *   lock name, which fails if a lock exists (an exclusive create is the fallback where links are unsupported, and a
+ *   lock that does not parse counts as live until it is old);
+ * - a lock is never deleted in place. Removing one (a stale lock, or this store's own on close) first renames it to a
+ *   unique name and checks it is the very lock that was judged; anything else is put back;
+ * - taking over a stale lock (its process is gone) is serialized by a second lock, `oauth-store.lock.reclaim`, so two
+ *   openers cannot both judge the same lock stale and each remove what the other then published;
+ * - every write first checks the lock still holds this store's generation, so a store whose lock was taken never
+ *   overwrites the new owner's file.
  * - The persisted schema is checked in full on load: one malformed client or token refuses the whole file.
  * - After the rename the directory itself is flushed on POSIX, so the new file survives a power cut.
  *
@@ -23,7 +30,7 @@
  * and still writes no note, cache or ledger.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { chmod, link, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readOwnerOnlyFile, type SecretFileOptions } from './auth.js';
 
@@ -92,6 +99,10 @@ export interface OAuthStoreOptions extends Pick<SecretFileOptions, 'open' | 'uid
   io?: StoreIo;
   /** Whether the process holding a lock is still running (tests inject one). */
   isAlive?: (pid: number) => boolean;
+  /** The pid this store's lock names (tests stand in for other processes). Default: this process. */
+  pid?: number;
+  /** Tests: runs after a lock was judged stale and before it is taken over (to force the race in between). */
+  onStale?: () => Promise<void>;
 }
 
 /** Whether a process exists: signal 0 checks without signalling. EPERM means it exists under another user. */
@@ -100,16 +111,67 @@ function processAlive(pid: number): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
-/** Stores this process holds open, by lock path: a lock naming this pid but missing here was left by a failed start. */
-const HELD = new Set<string>();
+/** Generations of the stores open in this process: a lock naming this pid but none of these was left by a failed start. */
+const LIVE = new Set<string>();
+
+/** A lock that does not parse is live while it is this young (it may be mid-write where links are unsupported). */
+const UNPARSABLE_LOCK_GRACE_MS = 10_000;
+/** How long an opener waits for another opener's reclaim (a few file operations) before giving up. */
+const RECLAIM_WAIT_MS = 3_000;
 
 interface LockBody { pid: number; generation: string }
+/** A lock as read: its exact text (what removal verifies) and, when it parses, its owner. */
+interface LockFile { text: string; body?: LockBody; mtimeMs: number }
 
-async function readLock(path: string): Promise<LockBody | undefined> {
+async function readLock(path: string): Promise<LockFile | undefined> {
+  let text: string;
+  let mtimeMs: number;
+  try { [text, { mtimeMs }] = await Promise.all([readFile(path, 'utf8'), stat(path)]); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
   try {
-    const body = JSON.parse(await readFile(path, 'utf8')) as Partial<LockBody>;
-    return Number.isInteger(body.pid) && typeof body.generation === 'string' ? body as LockBody : undefined;
-  } catch { return undefined; }
+    const body = JSON.parse(text) as Partial<LockBody>;
+    if (Number.isInteger(body.pid) && typeof body.generation === 'string') return { text, body: body as LockBody, mtimeMs };
+  } catch { /* unparsable */ }
+  return { text, mtimeMs };
+}
+
+const LINK_UNSUPPORTED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EINVAL']);
+
+/**
+ * Publishes a lock whole, or returns false when one exists. The payload is flushed to a unique temporary file first
+ * and hard-linked to the lock name, so no reader ever sees a partial lock.
+ */
+async function publishLock(path: string, text: string): Promise<boolean> {
+  const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+  const handle = await open(temp, 'wx', 0o600);
+  try {
+    try { await handle.writeFile(text, 'utf8'); await handle.sync(); }
+    finally { await handle.close(); }
+    try { await link(temp, path); return true; }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (code === 'EEXIST') return false;
+      if (!LINK_UNSUPPORTED.has(code)) throw error;
+    }
+    // No hard links here (some network and FAT file systems): an exclusive create, written at once.
+    try { await writeFile(path, text, { flag: 'wx', mode: 0o600 }); return true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; }
+  } finally { await rm(temp, { force: true }).catch(() => undefined); }
+}
+
+/**
+ * Removes the lock at `path` only if it is still exactly `expected`: it is claimed first by an atomic rename to a
+ * unique name and checked there, so a lock that changed meanwhile is put back, never deleted.
+ */
+async function discardLock(path: string, expected: string): Promise<boolean> {
+  const claimed = `${path}.${randomBytes(8).toString('hex')}.stale`;
+  try { await rename(path, claimed); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+  try {
+    if ((await readLock(claimed))?.text === expected) return true;
+    await link(claimed, path).catch(() => undefined);
+    return false;
+  } finally { await rm(claimed, { force: true }).catch(() => undefined); }
 }
 
 const corrupt = (path: string, what: string) => new Error(`${path} is corrupt (${what}); move it aside to start with no clients and no tokens`);
@@ -170,12 +232,14 @@ export class OAuthStore {
   private readonly io: StoreIo;
   readonly lockPath: string;
   private readonly generation = randomBytes(16).toString('hex');
+  private readonly pid: number;
   private closed = false;
 
   private constructor(readonly path: string, private readonly options: OAuthStoreOptions & { platform: NodeJS.Platform; now: () => number }) {
     this.now = options.now;
     this.io = options.io ?? DEFAULT_IO;
     this.lockPath = join(dirname(path), OAUTH_LOCK_FILE);
+    this.pid = options.pid ?? process.pid;
   }
 
   /**
@@ -190,33 +254,68 @@ export class OAuthStore {
     return store;
   }
 
+  /** This store's lock payload: its pid and generation, the exact text removal later verifies. */
+  private get lockText(): string { return `${JSON.stringify({ pid: this.pid, generation: this.generation })}\n`; }
+
+  private stale(lock: LockFile, isAlive: (pid: number) => boolean): boolean {
+    if (!lock.body) return Date.now() - lock.mtimeMs > UNPARSABLE_LOCK_GRACE_MS;
+    return lock.body.pid === this.pid ? !LIVE.has(lock.body.generation) : !isAlive(lock.body.pid);
+  }
+
+  private refused(lock: LockFile | undefined): Error {
+    const holder = lock?.body ? ` (pid ${lock.body.pid})` : '';
+    return new Error(`Another edu mcp --http --oauth server already uses this Edu home${holder}. Stop it first; if none is running, delete ${this.lockPath}.`);
+  }
+
   private async acquire(isAlive: (pid: number) => boolean): Promise<void> {
     await mkdir(dirname(this.lockPath), { recursive: true, mode: 0o700 });
-    const body = JSON.stringify({ pid: process.pid, generation: this.generation });
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const handle = await open(this.lockPath, 'wx', 0o600);
-        try { await handle.writeFile(`${body}\n`, 'utf8'); await handle.sync(); }
-        finally { await handle.close(); }
-        HELD.add(this.lockPath);
-        return;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    // Live before published: an opener in this process that reads this lock sees it held, never stale.
+    LIVE.add(this.generation);
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (await publishLock(this.lockPath, this.lockText)) {
+          if ((await readLock(this.lockPath))?.text !== this.lockText) throw this.refused(await readLock(this.lockPath));
+          return;
+        }
+        const current = await readLock(this.lockPath);
+        if (!current) continue;
+        if (!this.stale(current, isAlive)) throw this.refused(current);
+        await this.options.onStale?.();
+        // A lock left by a process that is gone (or a failed start here): one opener at a time takes it over, and
+        // only if the lock is still the one judged stale.
+        await this.reclaiming(isAlive, async () => {
+          const again = await readLock(this.lockPath);
+          if (again?.text === current.text) await discardLock(this.lockPath, current.text);
+        });
       }
-      const holder = await readLock(this.lockPath);
-      const running = holder !== undefined && (holder.pid === process.pid ? HELD.has(this.lockPath) : isAlive(holder.pid));
-      if (running || attempt > 0) {
-        throw new Error(`Another edu mcp --http --oauth server already uses this Edu home${holder ? ` (pid ${holder.pid})` : ''}. Stop it first; if none is running, delete ${this.lockPath}.`);
-      }
-      // A lock left by a process that is gone (or by a start in this process that failed): take it over, once.
-      await rm(this.lockPath, { force: true });
+      throw this.refused(await readLock(this.lockPath));
+    } catch (error) {
+      LIVE.delete(this.generation);
+      throw error;
     }
+  }
+
+  /** Runs `step` holding the reclaim lock. A reclaim lock whose holder is gone is itself discarded (verified). */
+  private async reclaiming(isAlive: (pid: number) => boolean, step: () => Promise<void>): Promise<void> {
+    const path = `${this.lockPath}.reclaim`;
+    const text = `${JSON.stringify({ pid: this.pid, generation: randomBytes(16).toString('hex') })}\n`;
+    const deadline = Date.now() + RECLAIM_WAIT_MS;
+    while (!(await publishLock(path, text))) {
+      const holder = await readLock(path);
+      if (holder && (holder.body ? holder.body.pid !== this.pid && !isAlive(holder.body.pid) : Date.now() - holder.mtimeMs > UNPARSABLE_LOCK_GRACE_MS)) {
+        await discardLock(path, holder.text);
+        continue;
+      }
+      if (Date.now() > deadline) throw this.refused(await readLock(this.lockPath));
+      await new Promise(done => setTimeout(done, 5 + Math.floor(Math.random() * 10)));
+    }
+    try { await step(); }
+    finally { await discardLock(path, text); }
   }
 
   /** Throws unless this store still holds its lock: a store whose lock was taken must not overwrite the new owner. */
   private async assertLockHeld(): Promise<void> {
-    const holder = await readLock(this.lockPath);
-    if (this.closed || !holder || holder.pid !== process.pid || holder.generation !== this.generation) {
+    if (this.closed || (await readLock(this.lockPath))?.text !== this.lockText) {
       throw new Error(`${this.path} is now owned by another edu mcp --http --oauth server; this one stopped writing it`);
     }
   }
@@ -226,9 +325,9 @@ export class OAuthStore {
     if (this.closed) return;
     await this.lock;
     this.closed = true;
-    const holder = await readLock(this.lockPath);
-    if (holder?.pid === process.pid && holder.generation === this.generation) await rm(this.lockPath, { force: true }).catch(() => undefined);
-    HELD.delete(this.lockPath);
+    // Discarded while still live in this process, so no opener here can judge it stale in between.
+    if ((await readLock(this.lockPath).catch(() => undefined))?.text === this.lockText) await discardLock(this.lockPath, this.lockText).catch(() => undefined);
+    LIVE.delete(this.generation);
   }
 
   private async load(): Promise<void> {
@@ -322,6 +421,12 @@ export class OAuthStore {
     const record = this.state.tokens.get(hashSecret(value));
     if (!record || record.expires_at <= this.now()) return undefined;
     return record;
+  }
+
+  /** The family's live (unexpired) access tokens. */
+  familyAccess(family: string): TokenRecord[] {
+    const now = this.now();
+    return [...this.state.tokens.values()].filter(token => token.family === family && token.kind === 'access' && token.expires_at > now);
   }
 
   addTokens(entries: Entries): Promise<void> {

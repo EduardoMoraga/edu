@@ -195,6 +195,8 @@ export function suspendNoteCacheSaves(): () => void {
   let released = false;
   return () => { if (!released) { released = true; readOnlyHolds--; } };
 }
+/** Whether a read-only holder currently suspends note-cache saves. */
+export function noteCacheSavesSuspended(): boolean { return readOnlyHolds > 0; }
 export function noteCacheStats(): { entries: number; parses: number; listings: number } { return { entries: noteCache.size, parses: noteParses, listings: locationListings }; }
 
 // Callers spread and patch notes freely, so every hit hands out its own meta (including tags/links/usage).

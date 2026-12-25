@@ -50,6 +50,19 @@ describe('MCP instructions', () => {
     expect(await loadInstructions({ explicit: join(root, 'real.md') })).toBe('Real rules');
   });
 
+  it.skipIf(process.platform === 'win32')('without O_NOFOLLOW (Windows), checks the path with lstat before opening', async () => {
+    const root = await dir();
+    const windowsLike = { noFollowFlag: null };
+    await writeFile(join(root, 'real.md'), 'Real rules');
+    await symlink(join(root, 'real.md'), join(root, 'EDU.md'));
+    await expect(loadInstructions({ fallback: join(root, 'EDU.md'), ...windowsLike })).rejects.toThrow('EDU.md must not be a symlink');
+    await mkdir(join(root, 'folder.md'));
+    await expect(loadInstructions({ explicit: join(root, 'folder.md'), ...windowsLike })).rejects.toThrow('must be a regular file');
+    expect(await loadInstructions({ fallback: join(root, 'missing.md'), ...windowsLike })).toBeUndefined();
+    await expect(loadInstructions({ explicit: join(root, 'missing.md'), ...windowsLike })).rejects.toThrow('cannot be read');
+    expect(await loadInstructions({ explicit: join(root, 'real.md'), ...windowsLike })).toBe('Real rules');
+  });
+
   it('sends instructions on initialize only when given', async () => {
     const root = await dir();
     const instructionsOf = async (instructions?: string) => {

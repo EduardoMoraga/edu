@@ -15,7 +15,8 @@
  *   oauth.ts), EDU_OAUTH_ISSUER alone only points clients at an external one;
  * - with `oauth`, every `/mcp` request needs a Bearer token (an OAuth access token, or the configured static token),
  *   loopback included; an OAuth session runs with the grant's scopes, never wider than the server's policy, and is
- *   bound to that grant: another token's requests cannot join it, and revoking or narrowing the grant closes it;
+ *   bound to that grant: another token's requests cannot join it, and revoking, narrowing or letting the grant
+ *   expire closes it (each open stream also closes once the token it was opened with is no longer valid);
  * - Host and Origin must be a bare host (no credentials, path, query or fragment): `evil@127.0.0.1` is refused;
  * - CORS is off unless `corsOrigin` names the one browser origin allowed to call the endpoint.
  *
@@ -54,6 +55,8 @@ export const MAX_HTTP_SESSIONS = 16;
 export const SESSION_IDLE_MS = 30 * 60_000;
 /** How long `close()` waits for requests in flight before it cuts them off. */
 export const DRAIN_MS = 5_000;
+/** How often open OAuth sessions and streams are checked against their grant (expiry; revocation is immediate). */
+export const REVALIDATE_MS = 5_000;
 const MCP_METHODS = ['GET', 'POST', 'DELETE'];
 const CORS_ALLOW_HEADERS = 'authorization, content-type, mcp-session-id, mcp-protocol-version, last-event-id';
 const CORS_EXPOSE_HEADERS = 'Mcp-Session-Id, WWW-Authenticate';
@@ -93,6 +96,8 @@ export interface HttpServerOptions {
   corsOrigin?: string;
   /** Tests: how long `close()` waits for requests in flight. */
   drainMs?: number;
+  /** Tests: how often OAuth sessions and streams are checked for an expired grant. */
+  revalidateMs?: number;
 }
 
 export interface HttpOAuthOptions {
@@ -368,7 +373,7 @@ export async function assertBrainsBelongToProfile(
  * Who a request is (no auth configured, the static token, or one OAuth grant: all tokens of one authorization) and
  * the policy its token carries. `key` holds both, so a session answers only to tokens with the policy it runs.
  */
-interface Caller { key: string; policy: ToolPolicy; scope?: readonly string[] }
+interface Caller { key: string; policy: ToolPolicy; scope?: readonly string[]; family?: string; bearer?: string }
 
 /** A stable spelling of a policy, for session binding. */
 const policyKey = (policy: ToolPolicy) => JSON.stringify([policy.readonly, [...(policy.writeFolders ?? [])].sort()]);
@@ -380,6 +385,8 @@ interface Session {
   caller: string;
   /** Requests and streams of this session still open: a session in use is never idled out. */
   active: number;
+  /** Open responses (SSE streams included) and the OAuth token each was opened with. */
+  streams: Map<ServerResponse, string | undefined>;
 }
 
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
@@ -432,9 +439,19 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     const base = getCapabilities();
     return JSON.stringify({ ...base, toolProfile, limitations: [...base.limitations, `Served over HTTP, ${access}; MCP roots do not change the workspace`] });
   };
+  // Tool calls in progress. A read-only server keeps note-cache saves suspended until the last one ends, even past
+  // close(): a call still running after the drain must not write the cache.
+  let calls = 0;
+  let closing = false;
+  const releaseWhenIdle = () => { if (closing && calls === 0) releaseCache(); };
+  const trackCall = async <T>(call: () => Promise<T>): Promise<T> => {
+    calls += 1;
+    try { return await call(); }
+    finally { calls -= 1; releaseWhenIdle(); }
+  };
   const newServer = (policy: ToolPolicy) => createEduMcpServer({
     locations: served.locations, now: opts.now, env, workspace: served.workspace, capabilities, toolProfile,
-    policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath,
+    policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath, trackCall,
     ...(opts.crewOptions ? { crewOptions: opts.crewOptions } : {}),
   });
 
@@ -443,17 +460,33 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   let reserved = 0;
   /** Requests in flight (not idle SSE streams): `close()` lets them finish. */
   const inflight = new Set<ServerResponse>();
-  let closing = false;
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
   const closeSession = (id: string, session: Session) => {
     sessions.delete(id);
     void session.server.close().catch(() => undefined);
   };
-  /** A grant was revoked (scope undefined) or now carries `scope`: its sessions that no live token covers close. */
-  const grantChanged = (family: string, scope?: readonly string[]) => {
-    const keep = scope ? `oauth:${family}:${policyKey(grantPolicy(opts.policy, scope))}` : undefined;
-    for (const [id, session] of sessions) if (session.caller.startsWith(`oauth:${family}:`) && session.caller !== keep) closeSession(id, session);
+  const callerKey = (family: string, scope: readonly string[]) => `oauth:${family}:${policyKey(grantPolicy(opts.policy, scope))}`;
+  /** Whether an OAuth token still authenticates as this session's caller (not expired, revoked or narrowed). */
+  const stillCaller = (bearer: string, key: string) => {
+    const grant = authServer?.authenticate(bearer);
+    return grant !== undefined && callerKey(grant.family, grant.scope) === key;
   };
+  const familyOf = (key: string) => key.startsWith('oauth:') ? key.slice('oauth:'.length, key.indexOf(':', 'oauth:'.length)) : undefined;
+  /**
+   * Checks every open OAuth session against its grant: a stream whose token is no longer valid is ended, and a
+   * session no live token of its grant (with its policy) covers is closed. Runs on every grant change and on a timer
+   * (tokens expire without an event).
+   */
+  const revalidate = () => {
+    if (!authServer) return;
+    for (const [id, session] of sessions) {
+      const family = familyOf(session.caller);
+      if (family === undefined) continue;
+      for (const [res, bearer] of session.streams) if (bearer !== undefined && !stillCaller(bearer, session.caller)) res.end();
+      if (!authServer.liveScopes(family).some(scope => callerKey(family, scope) === session.caller)) closeSession(id, session);
+    }
+  };
+  const grantChanged = () => revalidate();
   let discovery: OAuthDiscovery | undefined;
   let authServer: OAuthServer | undefined;
   let issuerUrl: URL | undefined;
@@ -477,7 +510,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     // The policy comes from this very token on every request: a narrower refresh narrows the request, not only
     // sessions opened later.
     const policy = grantPolicy(opts.policy, grant.scope);
-    return { key: `oauth:${grant.family}:${policyKey(policy)}`, policy, scope: grant.scope };
+    return { key: callerKey(grant.family, grant.scope), policy, scope: grant.scope, family: grant.family, bearer: presented };
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -543,13 +576,18 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       }
     }
 
+    // Re-checked after the body read: the token may have been revoked meanwhile.
+    if (caller.bearer !== undefined && !stillCaller(caller.bearer, caller.key)) return rpcError(res, 401, 'Unauthorized', challenge('invalid_token'));
     if (session) {
-      // Re-checked after the body read: the session may have been closed (revoked grant, idle sweep) meanwhile.
+      // Re-checked too: the session may have been closed (revoked grant, idle sweep) meanwhile.
       if (sessions.get(sessionId!) !== session) return rpcError(res, 404, 'Session not found');
       const open = session;
       open.active += 1;
       open.lastSeen = Date.now();
-      res.once('close', () => { open.active -= 1; open.lastSeen = Date.now(); });
+      open.streams.set(res, caller.bearer);
+      // Writes after a stream was ended for an invalid token are dropped, not thrown.
+      res.on('error', () => undefined);
+      res.once('close', () => { open.active -= 1; open.lastSeen = Date.now(); open.streams.delete(res); });
       return open.transport.handleRequest(req, res, parsed?.body);
     }
     // The slot is taken before the first await, so concurrent initializes cannot overrun the cap.
@@ -563,15 +601,19 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
         onsessioninitialized: (id) => {
           initialized = true;
           reserved -= 1;
-          sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key, active: 0 });
+          sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key, active: 0, streams: new Map() });
         },
         onsessionclosed: (id) => { sessions.delete(id); },
       });
       transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
       await server.connect(transport);
       await transport.handleRequest(req, res, parsed?.body);
+      const id = transport.sessionId;
+      // A grant revoked while this initialize ran (its change event came before the session existed) leaves no
+      // orphan: the new session is checked against the grant once it exists.
+      if (id && caller.bearer !== undefined && !stillCaller(caller.bearer, caller.key)) sessions.delete(id);
       // Anything but a successful initialize leaves no session behind.
-      if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+      if (!id || !sessions.has(id)) await server.close();
     } finally {
       if (!initialized) reserved -= 1;
     }
@@ -616,6 +658,8 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     } else discovery = oauthDiscovery(env, url);
   } catch (error) { releaseCache(); await new Promise<void>(done => http.close(() => done())); await closeStore(); throw error; }
 
+  const revalidator = setInterval(revalidate, opts.revalidateMs ?? REVALIDATE_MS);
+  revalidator.unref();
   const sweep = setInterval(() => {
     const cutoff = Date.now() - idleMs;
     for (const [id, session] of sessions) {
@@ -635,18 +679,20 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       if (closing) return;
       closing = true;
       clearInterval(sweep);
+      clearInterval(revalidator);
       // No new connections; requests in flight may finish (up to drainMs) before sessions and connections are cut.
       const closed = new Promise<void>(done => http.close(() => done()));
       http.closeIdleConnections();
       const deadline = Date.now() + (opts.drainMs ?? DRAIN_MS);
       while (inflight.size && Date.now() < deadline) await new Promise(done => setTimeout(done, 20));
-      releaseCache();
       const open = [...sessions.values()];
       sessions.clear();
       await Promise.all(open.map(session => session.server.close().catch(() => undefined)));
       http.closeAllConnections();
       await closed;
       await closeStore();
+      // Now, or when the last tool call still running ends.
+      releaseWhenIdle();
     },
   };
 }

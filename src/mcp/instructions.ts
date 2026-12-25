@@ -4,10 +4,12 @@
  * workspace's `.edu/EDU.md`, bounded to a token budget and cut at a line boundary.
  *
  * The file is opened once, without following a symlink in its last component, and read only if that very handle is
- * a regular file: a FIFO, device or directory placed there cannot hang or redirect the server.
+ * a regular file: a FIFO, device or directory placed there cannot hang or redirect the server. Where the platform has
+ * no O_NOFOLLOW (Windows), the path is checked with lstat first (no symlink or junction, a regular file) and the
+ * opened handle must be that same file.
  */
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { estimateTokens, truncateToTokens } from '../context/tokens.js';
 
 /** Hosts put server instructions in the model's context on every turn; keep them short. */
@@ -39,6 +41,8 @@ export interface InstructionsSource {
   /** The workspace's EDU.md: optional. */
   fallback?: string;
   budget?: number;
+  /** Tests: the platform's O_NOFOLLOW flag; null stands for a platform without one (Windows). */
+  noFollowFlag?: number | null;
 }
 
 /** The bounded instructions, or undefined when there is no file or it is empty. A missing explicit file throws. */
@@ -46,19 +50,31 @@ export async function loadInstructions(source: InstructionsSource): Promise<stri
   const file = source.explicit ?? source.fallback;
   if (!file) return undefined;
   const label = source.explicit ? '--instructions file' : 'EDU.md';
+  const noFollow = source.noFollowFlag === undefined ? constants.O_NOFOLLOW : source.noFollowFlag ?? undefined;
+  const unreadable = (error: unknown) => {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') return new Error(`${label} must not be a symlink: ${file}`);
+    if (source.explicit) return new Error(`--instructions file cannot be read: ${source.explicit}`);
+    return code === 'ENOENT' ? undefined : error;
+  };
+  // Without O_NOFOLLOW the open would follow a link, so the path itself is checked first.
+  let checked: Awaited<ReturnType<typeof lstat>> | undefined;
+  if (noFollow === undefined) {
+    try { checked = await lstat(file); }
+    catch (error) { const refusal = unreadable(error); if (refusal === undefined) return undefined; throw refusal; }
+    if (checked.isSymbolicLink()) throw new Error(`${label} must not be a symlink: ${file}`);
+    if (!checked.isFile()) throw new Error(`${label} must be a regular file: ${file}`);
+  }
   let handle: Awaited<ReturnType<typeof open>>;
   // O_NONBLOCK: opening a FIFO must not wait for a writer; the regular-file check below then refuses it.
-  try { handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
-  catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ELOOP') throw new Error(`${label} must not be a symlink: ${file}`);
-    if (source.explicit) throw new Error(`--instructions file cannot be read: ${source.explicit}`);
-    if (code === 'ENOENT') return undefined;
-    throw error;
-  }
+  try { handle = await open(file, constants.O_RDONLY | (noFollow ?? 0) | (constants.O_NONBLOCK ?? 0)); }
+  catch (error) { const refusal = unreadable(error); if (refusal === undefined) return undefined; throw refusal; }
   let text: string;
   try {
-    if (!(await handle.stat()).isFile()) throw new Error(`${label} must be a regular file: ${file}`);
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new Error(`${label} must be a regular file: ${file}`);
+    // The file checked by path must be the file opened: a swap in between is refused.
+    if (checked && (opened.dev !== checked.dev || opened.ino !== checked.ino)) throw new Error(`${label} changed while it was opened: ${file}`);
     text = await handle.readFile({ encoding: 'utf8' });
   } finally { await handle.close().catch(() => undefined); }
   const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
