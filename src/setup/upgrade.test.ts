@@ -1,7 +1,7 @@
 import { cp, mkdtemp, mkdir, readFile, realpath, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, vi, expect, it } from 'vitest';
 import { applySetup, planSetup, type SetupRunner } from './index.js';
 import type { Runner } from '../update/update.js';
 import { migrateWorkspaces } from '../update/migrate.js';
@@ -9,6 +9,13 @@ import { registerProject } from '../brain/registry.js';
 import { packageTemplatesDir } from '../platform/package.js';
 import { captureContext, runCli } from '../test-support/cli.js';
 const dirs: string[] = [];
+// Exercise the defaults relative to each fixture's explicit home.
+beforeEach(() => {
+  vi.stubEnv('CODEX_HOME', undefined);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', undefined);
+  vi.stubEnv('PI_CODING_AGENT_DIR', undefined);
+});
+afterEach(() => vi.unstubAllEnvs());
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
 async function fixture() {
   const home = await realpath(await mkdtemp(join(tmpdir(), '09-setup-old-'))); dirs.push(home);

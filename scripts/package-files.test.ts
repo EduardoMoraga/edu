@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import spawn from 'cross-spawn';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { isolatedEnv } from '../src/test-support/isolation.js';
 
 // What `npm pack` would publish, from the committed dist/ (no build, no network, no real HOME).
 let files: string[] = [];
@@ -10,7 +11,7 @@ let home: string;
 function packFiles(cwd: string) {
   const result = spawn.sync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
     cwd, encoding: 'utf8',
-    env: { ...process.env, HOME: home, USERPROFILE: home, npm_config_cache: join(home, 'npm-cache'), npm_config_update_notifier: 'false' },
+    env: { ...process.env, ...isolatedEnv(home), npm_config_update_notifier: 'false' },
   });
   expect(result.status, result.stderr).toBe(0);
   return (JSON.parse(result.stdout) as Array<{ files: Array<{ path: string }> }>)[0]!.files.map(file => file.path);

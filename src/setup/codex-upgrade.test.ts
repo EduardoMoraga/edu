@@ -1,6 +1,6 @@
 import { cp, mkdir, mkdtemp, readFile, realpath, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applySetup, planSetup, type SetupRunner } from './index.js';
 import { codexMcpEntry } from '../platform/child-env.js';
@@ -12,6 +12,8 @@ const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function nativeFixture(platform: NodeJS.Platform = 'linux', baseline: string = '0.10.2') {
   const home = await realpath(await mkdtemp(join(tmpdir(), '09-codex-native-'))); roots.push(home);
+  // Provenance walks every ancestor of cwd, including the account home on developer checkouts.
+  vi.spyOn(process, 'cwd').mockReturnValue(parse(home).root);
   vi.stubEnv('CODEX_HOME', join(home, 'codex home'));
   const brainRoot = join(home, '.edu'); const packageRoot = join(home, 'node_modules/edu-agent');
   const source = join(packageRoot, 'plugins/codex'); const base = join(home, 'codex home/plugins/cache/edu/edu');
