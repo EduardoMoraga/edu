@@ -1,11 +1,12 @@
 {
-  "schema": "edu-v8-benchmark-results/2",
-  "generatedAt": "2026-12-25T05:26:45.843Z",
+  "schema": "edu-v8-benchmark-results/3",
+  "generatedAt": "2026-12-25T05:53:38.323Z",
   "pinnedEvaluationDate": "2026-12-25T00:00:00.000Z",
+  "runs": 5,
   "command": "npm run build && node --experimental-strip-types bench/run.ts",
   "environment": {
     "eduPackageVersion": "7.1.0",
-    "gitSha": "acdda9a",
+    "gitSha": "c195415",
     "os": "macOS 26.6.2 (arm64)",
     "cpu": "Apple M3 Pro",
     "ramGb": 18,
@@ -39,16 +40,125 @@
     "approxTokensCharsDiv4": 10461,
     "queriesCount": 30,
     "positiveQueriesCount": 16,
-    "originalNegativeQueriesCount": 4,
-    "heldOutNegativeQueriesCount": 10
+    "inSampleOriginalNegativeQueriesCount": 4,
+    "outOfSampleHeldOutNegativeQueriesCount": 10
   },
   "timeToFirstUse": {
-    "coldInitMs": 144.74,
-    "copyCorpus50NotesMs": 7.45,
-    "maintainIndexMs": 155.24,
-    "firstBriefMs": 132.17,
-    "firstRecallMs": 130.88,
-    "totalTimeToFirstUseMs": 570.52
+    "runs": 5,
+    "coldInitMs": {
+      "median": 134.5,
+      "min": 131.3,
+      "max": 220.8,
+      "perRun": [
+        220.8,
+        193.4,
+        131.3,
+        133,
+        134.5
+      ]
+    },
+    "copyCorpus50NotesMs": {
+      "median": 8.3,
+      "min": 7,
+      "max": 17.7,
+      "perRun": [
+        17.7,
+        13.7,
+        8.3,
+        7.1,
+        7
+      ]
+    },
+    "maintainIndexMs": {
+      "median": 165,
+      "min": 153.6,
+      "max": 207.6,
+      "perRun": [
+        196.6,
+        207.6,
+        165,
+        156,
+        153.6
+      ]
+    },
+    "firstBriefMs": {
+      "median": 135.2,
+      "min": 127.6,
+      "max": 169.4,
+      "perRun": [
+        156.7,
+        169.4,
+        127.6,
+        135.2,
+        130.9
+      ]
+    },
+    "firstRecallMs": {
+      "median": 133.1,
+      "min": 123.4,
+      "max": 140.6,
+      "perRun": [
+        133.7,
+        140.6,
+        123.4,
+        130.1,
+        133.1
+      ]
+    },
+    "totalTimeToFirstUseMs": {
+      "median": 561.3,
+      "min": 555.5,
+      "max": 725.4,
+      "perRun": [
+        725.4,
+        724.8,
+        555.5,
+        561.3,
+        559.1
+      ]
+    },
+    "perRun": [
+      {
+        "coldInitMs": 220.77,
+        "copyCorpus50NotesMs": 17.7,
+        "maintainIndexMs": 196.57,
+        "firstBriefMs": 156.68,
+        "firstRecallMs": 133.65,
+        "totalTimeToFirstUseMs": 725.41
+      },
+      {
+        "coldInitMs": 193.42,
+        "copyCorpus50NotesMs": 13.69,
+        "maintainIndexMs": 207.62,
+        "firstBriefMs": 169.42,
+        "firstRecallMs": 140.57,
+        "totalTimeToFirstUseMs": 724.77
+      },
+      {
+        "coldInitMs": 131.26,
+        "copyCorpus50NotesMs": 8.26,
+        "maintainIndexMs": 165.02,
+        "firstBriefMs": 127.58,
+        "firstRecallMs": 123.38,
+        "totalTimeToFirstUseMs": 555.52
+      },
+      {
+        "coldInitMs": 132.95,
+        "copyCorpus50NotesMs": 7.08,
+        "maintainIndexMs": 156.01,
+        "firstBriefMs": 135.19,
+        "firstRecallMs": 130.05,
+        "totalTimeToFirstUseMs": 561.29
+      },
+      {
+        "coldInitMs": 134.49,
+        "copyCorpus50NotesMs": 6.99,
+        "maintainIndexMs": 153.64,
+        "firstBriefMs": 130.88,
+        "firstRecallMs": 133.08,
+        "totalTimeToFirstUseMs": 559.09
+      }
+    ]
   },
   "installSteps": {
     "eduV8DesktopMcpb": {
@@ -96,13 +206,13 @@
         "maxPossiblePrecisionAt5": 0.2625,
         "recallAt5": 0.9375,
         "mrr": 1,
-        "originalNegative": {
+        "inSampleOriginalNegative": {
           "queries": 4,
           "rejectedCount": 4,
           "rejectionRate": 1,
           "falsePositiveHits": 0
         },
-        "heldOutNegative": {
+        "outOfSampleHeldOutNegative": {
           "queries": 10,
           "rejectedCount": 9,
           "rejectionRate": 0.9,
@@ -116,9 +226,9 @@
         },
         "supersededLeakQueries": 0,
         "latencyMs": {
-          "p50": 1.8,
-          "p95": 2.79,
-          "mean": 1.91
+          "p50": 1.99,
+          "p95": 3.7,
+          "mean": 2.25
         }
       },
       "byCategory": {
@@ -238,7 +348,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.13
+          "latencyMs": 2.35
         },
         {
           "id": "q02",
@@ -311,7 +421,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.64
+          "latencyMs": 2.94
         },
         {
           "id": "q03",
@@ -361,7 +471,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.01
+          "latencyMs": 2.86
         },
         {
           "id": "q04",
@@ -438,7 +548,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.27
+          "latencyMs": 2.34
         },
         {
           "id": "q05",
@@ -498,7 +608,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.17
+          "latencyMs": 2.11
         },
         {
           "id": "q06",
@@ -571,7 +681,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.79
+          "latencyMs": 3.12
         },
         {
           "id": "q07",
@@ -639,7 +749,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.4
+          "latencyMs": 3.42
         },
         {
           "id": "q08",
@@ -693,7 +803,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.89
+          "latencyMs": 2.17
         },
         {
           "id": "q09",
@@ -752,7 +862,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.11
+          "latencyMs": 2.85
         },
         {
           "id": "q10",
@@ -823,7 +933,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.85
+          "latencyMs": 1.98
         },
         {
           "id": "q11",
@@ -887,7 +997,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.16
+          "latencyMs": 2.21
         },
         {
           "id": "q12",
@@ -955,7 +1065,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.87
+          "latencyMs": 2.03
         },
         {
           "id": "q13",
@@ -1033,7 +1143,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.8
+          "latencyMs": 1.91
         },
         {
           "id": "q14",
@@ -1103,7 +1213,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.64
+          "latencyMs": 1.84
         },
         {
           "id": "q15",
@@ -1171,7 +1281,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.84
+          "latencyMs": 2.19
         },
         {
           "id": "q16",
@@ -1247,7 +1357,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.64
+          "latencyMs": 1.78
         },
         {
           "id": "q17",
@@ -1261,7 +1371,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.41
+          "latencyMs": 1.59
         },
         {
           "id": "q18",
@@ -1275,7 +1385,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.44
+          "latencyMs": 1.64
         },
         {
           "id": "q19",
@@ -1289,7 +1399,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 4.3
+          "latencyMs": 4.61
         },
         {
           "id": "q20",
@@ -1303,7 +1413,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 2.79
+          "latencyMs": 3.7
         },
         {
           "id": "q21",
@@ -1317,7 +1427,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.5
+          "latencyMs": 1.81
         },
         {
           "id": "q22",
@@ -1331,7 +1441,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.49
+          "latencyMs": 1.83
         },
         {
           "id": "q23",
@@ -1378,7 +1488,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 1.69
+          "latencyMs": 1.99
         },
         {
           "id": "q24",
@@ -1392,7 +1502,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.39
+          "latencyMs": 2.38
         },
         {
           "id": "q25",
@@ -1406,7 +1516,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.4
+          "latencyMs": 1.81
         },
         {
           "id": "q26",
@@ -1420,7 +1530,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.4
+          "latencyMs": 1.61
         },
         {
           "id": "q27",
@@ -1434,7 +1544,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.28
+          "latencyMs": 1.46
         },
         {
           "id": "q28",
@@ -1448,7 +1558,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.51
+          "latencyMs": 1.66
         },
         {
           "id": "q29",
@@ -1462,7 +1572,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.2
+          "latencyMs": 1.76
         },
         {
           "id": "q30",
@@ -1476,48 +1586,410 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.23
+          "latencyMs": 1.69
         }
+      ],
+      "multiRunLatencyMs": {
+        "runs": 5,
+        "p50": {
+          "median": 1.95,
+          "min": 1.81,
+          "max": 2.95,
+          "perRun": [
+            2.18,
+            2.95,
+            1.91,
+            1.81,
+            1.95
+          ]
+        },
+        "p95": {
+          "median": 4.61,
+          "min": 2.89,
+          "max": 7.59,
+          "perRun": [
+            4.61,
+            7.59,
+            4.69,
+            2.89,
+            4.2
+          ]
+        },
+        "mean": {
+          "median": 2.32,
+          "min": 2.03,
+          "max": 3.65,
+          "perRun": [
+            2.47,
+            3.65,
+            2.15,
+            2.03,
+            2.32
+          ]
+        }
+      },
+      "perRunRawSamplesMs": [
+        [
+          2.346,
+          2.922,
+          2.172,
+          2.399,
+          2.534,
+          3.21,
+          4.781,
+          2.359,
+          3.175,
+          2.168,
+          2.992,
+          2.033,
+          2.233,
+          1.854,
+          2.226,
+          2.177,
+          2.574,
+          2.865,
+          4.61,
+          4.26,
+          2.107,
+          1.683,
+          1.991,
+          1.969,
+          2.062,
+          1.812,
+          1.458,
+          1.62,
+          1.89,
+          1.69
+        ],
+        [
+          2.659,
+          3.228,
+          7.697,
+          5.634,
+          3.682,
+          5.614,
+          5.527,
+          2.567,
+          2.851,
+          2.087,
+          3.41,
+          2.437,
+          3.552,
+          5.687,
+          4.69,
+          3.941,
+          2.953,
+          2.909,
+          7.589,
+          3.696,
+          2.106,
+          1.918,
+          2.237,
+          3.541,
+          2.607,
+          2.513,
+          2.948,
+          2.771,
+          2.563,
+          4.019
+        ],
+        [
+          2.299,
+          2.937,
+          2.154,
+          1.874,
+          2.039,
+          2.433,
+          3.425,
+          1.831,
+          2.614,
+          1.982,
+          2.071,
+          2.22,
+          1.909,
+          1.725,
+          2.185,
+          1.784,
+          1.587,
+          1.467,
+          4.686,
+          4.977,
+          1.815,
+          2.225,
+          1.988,
+          1.456,
+          1.761,
+          1.606,
+          1.458,
+          1.46,
+          1.254,
+          1.274
+        ],
+        [
+          2.154,
+          2.89,
+          2.858,
+          2.02,
+          2.054,
+          2.625,
+          2.555,
+          1.884,
+          2.614,
+          1.867,
+          1.977,
+          1.758,
+          1.81,
+          1.695,
+          1.982,
+          1.665,
+          1.504,
+          1.641,
+          3.976,
+          2.853,
+          1.633,
+          1.606,
+          1.713,
+          2.378,
+          1.637,
+          1.456,
+          1.334,
+          1.688,
+          1.759,
+          1.31
+        ],
+        [
+          2.406,
+          3.013,
+          4.619,
+          2.344,
+          2.112,
+          3.119,
+          3.009,
+          2.166,
+          4.204,
+          1.952,
+          2.212,
+          1.786,
+          1.692,
+          1.842,
+          1.968,
+          1.659,
+          1.38,
+          1.357,
+          4.094,
+          3.093,
+          1.8,
+          1.829,
+          2.378,
+          3.617,
+          1.81,
+          1.463,
+          1.715,
+          1.664,
+          1.355,
+          1.937
+        ]
       ]
     },
     "eduV8ColdCliLatencyMs": {
-      "samples": 30,
-      "p50": 119.67,
-      "p95": 142.01,
-      "mean": 121.92,
-      "min": 113.03,
-      "max": 155.61,
-      "rawSamplesMs": [
-        127.175,
-        115.25,
-        126.192,
-        119.667,
-        155.606,
-        122.573,
-        120.778,
-        121.334,
-        115.414,
-        119.555,
-        115.78,
-        115.617,
-        124.315,
-        121.279,
-        115.391,
-        121.682,
-        123.257,
-        131.01,
-        126.581,
-        127.816,
-        124.251,
-        117.308,
-        116.032,
-        115.075,
-        117.297,
-        116.043,
-        114.322,
-        113.034,
-        115.982,
-        142.007
+      "runs": 5,
+      "p50": {
+        "median": 123.99,
+        "min": 121.08,
+        "max": 129.96,
+        "perRun": [
+          129.96,
+          121.08,
+          123.99,
+          124.55,
+          123.74
+        ]
+      },
+      "p95": {
+        "median": 167.58,
+        "min": 157.49,
+        "max": 180.19,
+        "perRun": [
+          167.58,
+          157.49,
+          163.62,
+          180.19,
+          173.17
+        ]
+      },
+      "mean": {
+        "median": 129.7,
+        "min": 124.45,
+        "max": 136.05,
+        "perRun": [
+          136.05,
+          124.45,
+          129.46,
+          131.85,
+          129.7
+        ]
+      },
+      "perRunRawSamplesMs": [
+        [
+          136.326,
+          118.789,
+          117.452,
+          114.039,
+          118.136,
+          121.203,
+          127.813,
+          134.219,
+          110.89,
+          131.995,
+          133.629,
+          123.034,
+          158.136,
+          123.642,
+          127.581,
+          153.17,
+          122.327,
+          120.927,
+          129.961,
+          123.488,
+          122.411,
+          155.813,
+          143.243,
+          155.486,
+          137.892,
+          167.577,
+          131.272,
+          160.45,
+          139.789,
+          220.86
+        ],
+        [
+          136.614,
+          123.155,
+          122.231,
+          118.756,
+          122.167,
+          157.49,
+          136.771,
+          123.217,
+          112.59,
+          121.323,
+          127.938,
+          112.57,
+          120.818,
+          127.365,
+          125.109,
+          128.608,
+          117.255,
+          169.112,
+          114.812,
+          116.645,
+          129.234,
+          115.635,
+          114.584,
+          116.913,
+          116.091,
+          114.944,
+          121.084,
+          116.901,
+          119.666,
+          133.86
+        ],
+        [
+          130.744,
+          119.497,
+          116.93,
+          115.673,
+          124.056,
+          158.246,
+          163.62,
+          122.257,
+          125.936,
+          212.38,
+          131.191,
+          122.814,
+          137.409,
+          127.421,
+          119.141,
+          125.858,
+          118.031,
+          117.024,
+          120.772,
+          119.686,
+          129.083,
+          115.599,
+          112.817,
+          115.313,
+          114.933,
+          128.151,
+          123.991,
+          137.673,
+          130.196,
+          147.271
+        ],
+        [
+          130.317,
+          168.114,
+          151.407,
+          180.193,
+          189.857,
+          120.434,
+          130.241,
+          129.321,
+          123.827,
+          123.426,
+          121.953,
+          129.783,
+          141.988,
+          124.552,
+          117.884,
+          126.212,
+          113.9,
+          119.039,
+          124.138,
+          136.322,
+          117.634,
+          118.819,
+          128.76,
+          121.192,
+          121.644,
+          119.939,
+          115.944,
+          152.09,
+          128.849,
+          127.855
+        ],
+        [
+          126.497,
+          122.093,
+          121.353,
+          175.27,
+          173.165,
+          121.656,
+          126.822,
+          127.304,
+          118.341,
+          136.215,
+          122.227,
+          128.681,
+          136.004,
+          123.519,
+          121.02,
+          130.191,
+          124.931,
+          122.807,
+          131.437,
+          146.05,
+          123.739,
+          122.263,
+          120.639,
+          128.117,
+          123.685,
+          119.813,
+          127.226,
+          145.095,
+          122.638,
+          122.222
+        ]
       ]
     },
     "naiveSubstringBaseline": {
@@ -1528,13 +2000,13 @@
         "maxPossiblePrecisionAt5": 0.2625,
         "recallAt5": 0.9063,
         "mrr": 0.8438,
-        "originalNegative": {
+        "inSampleOriginalNegative": {
           "queries": 4,
           "rejectedCount": 2,
           "rejectionRate": 0.5,
           "falsePositiveHits": 10
         },
-        "heldOutNegative": {
+        "outOfSampleHeldOutNegative": {
           "queries": 10,
           "rejectedCount": 0,
           "rejectionRate": 0,
@@ -1548,9 +2020,9 @@
         },
         "supersededLeakQueries": 6,
         "latencyMs": {
-          "p50": 2.92,
-          "p95": 5.53,
-          "mean": 3.32
+          "p50": 3.59,
+          "p95": 4.86,
+          "mean": 3.81
         }
       },
       "byCategory": {
@@ -1669,7 +2141,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 5.53
+          "latencyMs": 4.51
         },
         {
           "id": "q02",
@@ -1742,7 +2214,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 7.22
+          "latencyMs": 3.5
         },
         {
           "id": "q03",
@@ -1810,7 +2282,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.92
+          "latencyMs": 3.4
         },
         {
           "id": "q04",
@@ -1892,7 +2364,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.9
+          "latencyMs": 3.57
         },
         {
           "id": "q05",
@@ -1974,7 +2446,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.96
+          "latencyMs": 3.53
         },
         {
           "id": "q06",
@@ -2056,7 +2528,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.2
+          "latencyMs": 3.7
         },
         {
           "id": "q07",
@@ -2131,7 +2603,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.7
+          "latencyMs": 3.68
         },
         {
           "id": "q08",
@@ -2203,7 +2675,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.74
+          "latencyMs": 6.17
         },
         {
           "id": "q09",
@@ -2268,7 +2740,7 @@
           "reciprocalRank": 0.5,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.67
+          "latencyMs": 3.61
         },
         {
           "id": "q10",
@@ -2305,7 +2777,7 @@
           "reciprocalRank": 0,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.64
+          "latencyMs": 3.41
         },
         {
           "id": "q11",
@@ -2372,7 +2844,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.94
+          "latencyMs": 4.34
         },
         {
           "id": "q12",
@@ -2450,7 +2922,7 @@
           "supersededLeaked": [
             "D-use-timescaledb-for-harbor-rollups"
           ],
-          "latencyMs": 2.84
+          "latencyMs": 4.04
         },
         {
           "id": "q13",
@@ -2532,7 +3004,7 @@
           "supersededLeaked": [
             "D-hs256-shared-secret-tokens"
           ],
-          "latencyMs": 2.76
+          "latencyMs": 3.84
         },
         {
           "id": "q14",
@@ -2604,7 +3076,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 2.89
+          "latencyMs": 3.54
         },
         {
           "id": "q15",
@@ -2672,7 +3144,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.73
+          "latencyMs": 4.36
         },
         {
           "id": "q16",
@@ -2744,7 +3216,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.93
+          "latencyMs": 4.02
         },
         {
           "id": "q17",
@@ -2805,7 +3277,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 2.91
+          "latencyMs": 4.12
         },
         {
           "id": "q18",
@@ -2866,7 +3338,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 2.6
+          "latencyMs": 3.66
         },
         {
           "id": "q19",
@@ -2880,7 +3352,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 2.62
+          "latencyMs": 3.45
         },
         {
           "id": "q20",
@@ -2894,7 +3366,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 2.57
+          "latencyMs": 3.31
         },
         {
           "id": "q21",
@@ -2957,7 +3429,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 2.92
+          "latencyMs": 4.86
         },
         {
           "id": "q22",
@@ -3022,7 +3494,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.03
+          "latencyMs": 4.56
         },
         {
           "id": "q23",
@@ -3092,7 +3564,7 @@
           "supersededLeaked": [
             "D-use-timescaledb-for-harbor-rollups"
           ],
-          "latencyMs": 2.65
+          "latencyMs": 3.22
         },
         {
           "id": "q24",
@@ -3158,7 +3630,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 2.9
+          "latencyMs": 3.38
         },
         {
           "id": "q25",
@@ -3230,7 +3702,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 2.83
+          "latencyMs": 3.42
         },
         {
           "id": "q26",
@@ -3294,7 +3766,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.41
+          "latencyMs": 3.28
         },
         {
           "id": "q27",
@@ -3361,7 +3833,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 4.08
+          "latencyMs": 3.59
         },
         {
           "id": "q28",
@@ -3430,7 +3902,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.85
+          "latencyMs": 3.65
         },
         {
           "id": "q29",
@@ -3464,7 +3936,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.24
+          "latencyMs": 3.16
         },
         {
           "id": "q30",
@@ -3527,186 +3999,1326 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.45
+          "latencyMs": 3.29
         }
+      ],
+      "multiRunLatencyMs": {
+        "runs": 5,
+        "p50": {
+          "median": 3.54,
+          "min": 3.13,
+          "max": 6.85,
+          "perRun": [
+            6.85,
+            3.54,
+            4.02,
+            3.34,
+            3.13
+          ]
+        },
+        "p95": {
+          "median": 5.42,
+          "min": 4.17,
+          "max": 12.14,
+          "perRun": [
+            12.14,
+            5.19,
+            6.82,
+            5.42,
+            4.17
+          ]
+        },
+        "mean": {
+          "median": 3.82,
+          "min": 3.2,
+          "max": 7.68,
+          "perRun": [
+            7.68,
+            3.82,
+            4.42,
+            3.57,
+            3.2
+          ]
+        }
+      },
+      "perRunRawSamplesMs": [
+        [
+          6.495,
+          8.891,
+          12.141,
+          9.926,
+          6.851,
+          10.262,
+          6.714,
+          6.829,
+          6.615,
+          9.982,
+          9.241,
+          6.615,
+          8.653,
+          4.607,
+          5.479,
+          5.621,
+          9.824,
+          9.647,
+          6.447,
+          5.659,
+          6.904,
+          7.521,
+          5.977,
+          6.09,
+          7.968,
+          13.825,
+          8.221,
+          3.785,
+          6.198,
+          7.442
+        ],
+        [
+          4.511,
+          3.503,
+          3.396,
+          3.573,
+          3.11,
+          3.125,
+          3.683,
+          6.173,
+          4.535,
+          4.797,
+          4.337,
+          4.042,
+          5.186,
+          3.544,
+          3.576,
+          3.821,
+          4.116,
+          3.661,
+          3.448,
+          3.307,
+          3.462,
+          3.458,
+          4.39,
+          4.048,
+          3.422,
+          3.281,
+          3.349,
+          3.345,
+          3.109,
+          3.289
+        ],
+        [
+          8.218,
+          6.445,
+          6.536,
+          6.821,
+          4.653,
+          4.813,
+          5.84,
+          6.548,
+          3.364,
+          3.257,
+          3.438,
+          4.141,
+          3.03,
+          5.148,
+          4.361,
+          4.022,
+          3.547,
+          3.431,
+          3.286,
+          3.094,
+          5.068,
+          4.559,
+          3.224,
+          3.38,
+          3.365,
+          2.589,
+          3.591,
+          3.853,
+          4.438,
+          4.446
+        ],
+        [
+          2.64,
+          2.549,
+          2.667,
+          2.707,
+          3.2,
+          2.684,
+          2.869,
+          3.239,
+          3.608,
+          3.41,
+          2.817,
+          3.344,
+          3.843,
+          2.952,
+          4.82,
+          4.051,
+          5.776,
+          3.769,
+          3.759,
+          3.417,
+          4.857,
+          4.56,
+          3.099,
+          3.124,
+          5.421,
+          5.38,
+          3.726,
+          3.652,
+          2.417,
+          2.684
+        ],
+        [
+          3.171,
+          2.799,
+          3.1,
+          3.063,
+          3.533,
+          3.697,
+          3.568,
+          3.344,
+          3.509,
+          3.147,
+          4.377,
+          2.801,
+          3.258,
+          3.106,
+          4.167,
+          2.88,
+          2.838,
+          2.576,
+          2.408,
+          2.795,
+          3.209,
+          3.365,
+          3.106,
+          3.068,
+          3.281,
+          3.111,
+          3.122,
+          3.294,
+          3.159,
+          3.13
+        ]
       ]
     }
   },
   "mcpTransportOverhead": {
     "eduRecall": {
-      "querySubset": "q01-q20 (2 passes = 40 calls)",
+      "querySubset": "q01-q20 (2 passes = 40 calls per run)",
       "stdio": {
-        "samples": 40,
-        "p50": 1.89,
-        "p95": 2.69,
-        "mean": 1.95,
-        "min": 1.26,
-        "max": 2.93,
-        "rawSamplesMs": [
-          2.191,
-          2.688,
-          2.217,
-          1.682,
-          1.868,
-          1.948,
-          1.876,
-          1.855,
-          1.842,
-          2.061,
-          2.201,
-          1.981,
-          2.197,
-          2.043,
-          1.917,
-          1.888,
-          1.461,
-          1.485,
-          2.928,
-          2.793,
-          2.308,
-          1.978,
-          2.168,
-          1.715,
-          1.602,
-          2.127,
-          1.951,
-          1.656,
-          1.717,
-          1.804,
-          1.667,
-          1.64,
-          1.986,
-          1.642,
-          1.671,
-          1.588,
-          1.696,
-          1.255,
-          2.148,
-          2.461
-        ]
+        "runs": 5,
+        "p50": {
+          "median": 2.18,
+          "min": 1.94,
+          "max": 4.2,
+          "perRun": [
+            4.2,
+            1.94,
+            2.26,
+            2.02,
+            2.18
+          ]
+        },
+        "p95": {
+          "median": 3.77,
+          "min": 2.9,
+          "max": 10.01,
+          "perRun": [
+            10.01,
+            2.9,
+            3.77,
+            3.19,
+            4.47
+          ]
+        },
+        "mean": {
+          "median": 2.45,
+          "min": 2.07,
+          "max": 5.02,
+          "perRun": [
+            5.02,
+            2.07,
+            2.45,
+            2.16,
+            2.48
+          ]
+        }
       },
       "http": {
-        "samples": 40,
-        "p50": 2.76,
-        "p95": 4.46,
-        "mean": 2.94,
-        "min": 1.82,
-        "max": 5.34,
-        "rawSamplesMs": [
-          4.462,
-          5.059,
-          3.861,
-          3.998,
-          2.674,
-          2.826,
-          3.309,
-          2.578,
-          2.642,
-          2.981,
-          3.211,
-          2.87,
-          3.082,
-          2.582,
-          2.845,
-          2.411,
-          2.427,
-          2.094,
-          5.344,
-          4.333,
-          2.787,
-          2.961,
-          3.61,
-          2.492,
-          2.276,
-          2.828,
-          2.763,
-          2.6,
-          2.77,
-          2.735,
-          2.208,
-          2.365,
-          2.484,
-          2.316,
-          2.375,
-          2.284,
-          1.908,
-          1.825,
-          3.109,
-          3.464
-        ]
+        "runs": 5,
+        "p50": {
+          "median": 2.78,
+          "min": 2.48,
+          "max": 5.97,
+          "perRun": [
+            5.97,
+            2.48,
+            3.01,
+            2.76,
+            2.78
+          ]
+        },
+        "p95": {
+          "median": 4.63,
+          "min": 3.73,
+          "max": 15.21,
+          "perRun": [
+            15.21,
+            3.73,
+            4.75,
+            4.48,
+            4.63
+          ]
+        },
+        "mean": {
+          "median": 2.99,
+          "min": 2.7,
+          "max": 7.11,
+          "perRun": [
+            7.11,
+            2.7,
+            3.36,
+            2.99,
+            2.99
+          ]
+        }
       },
       "overheadMs": {
-        "p50": 0.87,
-        "p95": 1.77,
-        "mean": 0.99
-      }
+        "runs": 5,
+        "p50": {
+          "median": 0.74,
+          "min": 0.54,
+          "max": 1.77,
+          "perRun": [
+            1.77,
+            0.54,
+            0.75,
+            0.74,
+            0.6
+          ]
+        },
+        "p95": {
+          "median": 0.98,
+          "min": 0.16,
+          "max": 5.2,
+          "perRun": [
+            5.2,
+            0.83,
+            0.98,
+            1.29,
+            0.16
+          ]
+        },
+        "mean": {
+          "median": 0.83,
+          "min": 0.51,
+          "max": 2.09,
+          "perRun": [
+            2.09,
+            0.63,
+            0.91,
+            0.83,
+            0.51
+          ]
+        }
+      },
+      "perRun": [
+        {
+          "stdio": {
+            "samples": 40,
+            "p50": 4.2,
+            "p95": 10.01,
+            "mean": 5.02,
+            "min": 2.82,
+            "max": 11.98,
+            "rawSamplesMs": [
+              5.071,
+              3.496,
+              3.519,
+              3.4,
+              4.8,
+              5.001,
+              4.756,
+              4.344,
+              4.917,
+              4.357,
+              3.769,
+              6.016,
+              3.254,
+              5.497,
+              8.483,
+              4.103,
+              3.236,
+              3.39,
+              6.557,
+              10.805,
+              9.605,
+              3.048,
+              11.984,
+              3.065,
+              4.007,
+              10.011,
+              8.939,
+              6.531,
+              3.226,
+              4.838,
+              2.921,
+              3.343,
+              3.011,
+              3.899,
+              2.822,
+              3.6,
+              5.57,
+              2.984,
+              4.199,
+              4.258
+            ]
+          },
+          "http": {
+            "samples": 40,
+            "p50": 5.97,
+            "p95": 15.21,
+            "mean": 7.11,
+            "min": 3.07,
+            "max": 17.58,
+            "rawSamplesMs": [
+              6.73,
+              5.973,
+              6.18,
+              5.811,
+              5.281,
+              4.414,
+              7.73,
+              4.525,
+              4.944,
+              7.394,
+              3.934,
+              5.942,
+              5.631,
+              5.838,
+              6.19,
+              6.337,
+              5.005,
+              3.326,
+              10.24,
+              15.212,
+              9.276,
+              11.076,
+              7.925,
+              16.829,
+              8.137,
+              7.299,
+              17.583,
+              7.576,
+              3.725,
+              4.152,
+              5.224,
+              13.743,
+              3.401,
+              5.14,
+              7.749,
+              9.627,
+              5.542,
+              3.07,
+              6.29,
+              4.455
+            ]
+          },
+          "overheadMs": {
+            "p50": 1.77,
+            "p95": 5.2,
+            "mean": 2.09
+          }
+        },
+        {
+          "stdio": {
+            "samples": 40,
+            "p50": 1.94,
+            "p95": 2.9,
+            "mean": 2.07,
+            "min": 1.38,
+            "max": 3.13,
+            "rawSamplesMs": [
+              2.628,
+              2.064,
+              2.902,
+              1.806,
+              1.669,
+              2.57,
+              1.955,
+              3.133,
+              1.96,
+              2.223,
+              2.027,
+              2.002,
+              2.059,
+              1.925,
+              2.077,
+              2.001,
+              1.529,
+              1.377,
+              2.987,
+              2.674,
+              2.635,
+              1.945,
+              1.988,
+              1.841,
+              1.878,
+              1.872,
+              1.808,
+              1.745,
+              1.624,
+              1.932,
+              1.786,
+              1.746,
+              1.775,
+              1.715,
+              1.82,
+              2.878,
+              1.562,
+              1.412,
+              2.278,
+              2.851
+            ]
+          },
+          "http": {
+            "samples": 40,
+            "p50": 2.48,
+            "p95": 3.73,
+            "mean": 2.7,
+            "min": 1.88,
+            "max": 4.74,
+            "rawSamplesMs": [
+              3.446,
+              3.48,
+              2.704,
+              2.871,
+              2.327,
+              2.539,
+              2.525,
+              2.218,
+              2.303,
+              2.668,
+              2.626,
+              2.364,
+              2.414,
+              2.316,
+              2.44,
+              2.414,
+              2.211,
+              1.875,
+              4.745,
+              3.651,
+              2.792,
+              2.707,
+              3.645,
+              2.8,
+              2.38,
+              2.458,
+              2.643,
+              2.35,
+              2.448,
+              2.551,
+              2.457,
+              2.456,
+              2.478,
+              2.309,
+              2.588,
+              2.752,
+              2.387,
+              2.093,
+              3.99,
+              3.728
+            ]
+          },
+          "overheadMs": {
+            "p50": 0.54,
+            "p95": 0.83,
+            "mean": 0.63
+          }
+        },
+        {
+          "stdio": {
+            "samples": 40,
+            "p50": 2.26,
+            "p95": 3.77,
+            "mean": 2.45,
+            "min": 1.42,
+            "max": 4.54,
+            "rawSamplesMs": [
+              2.217,
+              3.347,
+              2.117,
+              3.337,
+              2.708,
+              3.196,
+              3.522,
+              3.057,
+              2.801,
+              2.173,
+              2.344,
+              2.388,
+              2.656,
+              2.748,
+              2.287,
+              2.467,
+              1.625,
+              1.423,
+              3.767,
+              3.259,
+              3.05,
+              2.261,
+              4.536,
+              1.851,
+              1.798,
+              1.902,
+              1.7,
+              1.578,
+              1.583,
+              1.93,
+              1.902,
+              1.961,
+              2.143,
+              1.978,
+              1.891,
+              2.286,
+              1.475,
+              1.623,
+              4.121,
+              3.146
+            ]
+          },
+          "http": {
+            "samples": 40,
+            "p50": 3.01,
+            "p95": 4.75,
+            "mean": 3.36,
+            "min": 2.29,
+            "max": 7.93,
+            "rawSamplesMs": [
+              4.136,
+              4.755,
+              4.071,
+              4.216,
+              3.023,
+              3.229,
+              3.565,
+              3.014,
+              4.642,
+              2.926,
+              3.381,
+              3.039,
+              3.195,
+              2.609,
+              2.878,
+              2.986,
+              2.333,
+              2.312,
+              7.303,
+              7.928,
+              3.22,
+              3.296,
+              3.192,
+              2.715,
+              2.467,
+              2.438,
+              2.467,
+              2.41,
+              2.65,
+              2.959,
+              2.979,
+              2.613,
+              3.034,
+              2.612,
+              2.835,
+              3.541,
+              2.293,
+              2.321,
+              4.518,
+              4.218
+            ]
+          },
+          "overheadMs": {
+            "p50": 0.75,
+            "p95": 0.98,
+            "mean": 0.91
+          }
+        },
+        {
+          "stdio": {
+            "samples": 40,
+            "p50": 2.02,
+            "p95": 3.19,
+            "mean": 2.16,
+            "min": 1.53,
+            "max": 3.44,
+            "rawSamplesMs": [
+              3.442,
+              2.187,
+              2.136,
+              1.975,
+              1.957,
+              2.255,
+              2.807,
+              2.027,
+              2,
+              2.198,
+              2.947,
+              3.187,
+              2.173,
+              2.371,
+              3.077,
+              2.141,
+              1.705,
+              1.526,
+              3.233,
+              3.182,
+              2.23,
+              2.026,
+              1.884,
+              2.025,
+              1.952,
+              1.744,
+              1.819,
+              1.613,
+              1.542,
+              1.748,
+              1.616,
+              1.671,
+              1.753,
+              1.647,
+              1.77,
+              1.794,
+              1.703,
+              2.751,
+              2.409,
+              2.238
+            ]
+          },
+          "http": {
+            "samples": 40,
+            "p50": 2.76,
+            "p95": 4.48,
+            "mean": 2.99,
+            "min": 2.01,
+            "max": 5.5,
+            "rawSamplesMs": [
+              4.008,
+              3.76,
+              3.386,
+              3.205,
+              2.641,
+              4.48,
+              3.206,
+              2.973,
+              2.443,
+              2.881,
+              3.509,
+              2.909,
+              2.852,
+              2.62,
+              2.714,
+              2.598,
+              2.559,
+              2.012,
+              5.178,
+              5.497,
+              2.864,
+              2.695,
+              3.432,
+              3.588,
+              2.36,
+              2.758,
+              2.448,
+              2.346,
+              2.243,
+              2.531,
+              2.174,
+              2.269,
+              2.364,
+              2.355,
+              2.781,
+              3.005,
+              2.233,
+              2.407,
+              3.66,
+              3.46
+            ]
+          },
+          "overheadMs": {
+            "p50": 0.74,
+            "p95": 1.29,
+            "mean": 0.83
+          }
+        },
+        {
+          "stdio": {
+            "samples": 40,
+            "p50": 2.18,
+            "p95": 4.47,
+            "mean": 2.48,
+            "min": 1.45,
+            "max": 4.78,
+            "rawSamplesMs": [
+              3.469,
+              4.226,
+              4.547,
+              3.057,
+              4.468,
+              2.467,
+              2.209,
+              1.908,
+              2.077,
+              4.778,
+              2.094,
+              2.176,
+              2.059,
+              4.189,
+              2.299,
+              2.44,
+              1.565,
+              1.45,
+              3.032,
+              3.263,
+              2.607,
+              2.428,
+              3.773,
+              1.938,
+              1.651,
+              1.94,
+              1.875,
+              1.611,
+              1.708,
+              1.766,
+              2.183,
+              1.801,
+              2.27,
+              2.136,
+              1.762,
+              1.575,
+              1.567,
+              1.47,
+              2.302,
+              3.154
+            ]
+          },
+          "http": {
+            "samples": 40,
+            "p50": 2.78,
+            "p95": 4.63,
+            "mean": 2.99,
+            "min": 2.18,
+            "max": 5.27,
+            "rawSamplesMs": [
+              3.804,
+              5.274,
+              3.919,
+              3.901,
+              2.962,
+              3.098,
+              2.989,
+              3.15,
+              2.572,
+              2.772,
+              2.843,
+              2.504,
+              2.472,
+              2.877,
+              2.784,
+              2.887,
+              2.42,
+              2.235,
+              4.933,
+              4.626,
+              3.296,
+              3.352,
+              3.775,
+              2.93,
+              2.328,
+              2.538,
+              2.385,
+              2.357,
+              2.331,
+              2.735,
+              2.505,
+              2.474,
+              2.875,
+              2.495,
+              2.414,
+              2.642,
+              2.186,
+              2.185,
+              3.073,
+              3.646
+            ]
+          },
+          "overheadMs": {
+            "p50": 0.6,
+            "p95": 0.16,
+            "mean": 0.51
+          }
+        }
+      ]
     },
     "eduBrief": {
+      "samplesPerRun": 20,
       "stdio": {
-        "samples": 20,
-        "p50": 7.59,
-        "p95": 9.04,
-        "mean": 7.9,
-        "min": 7.23,
-        "max": 10.91,
-        "rawSamplesMs": [
-          10.91,
-          7.866,
-          7.777,
-          7.443,
-          7.319,
-          7.613,
-          7.26,
-          7.234,
-          7.3,
-          7.275,
-          7.49,
-          8.6,
-          7.69,
-          7.357,
-          7.476,
-          7.586,
-          8.43,
-          7.996,
-          8.301,
-          9.042
-        ]
+        "runs": 5,
+        "p50": {
+          "median": 7.63,
+          "min": 7.36,
+          "max": 11.42,
+          "perRun": [
+            11.42,
+            7.63,
+            7.66,
+            7.36,
+            7.59
+          ]
+        },
+        "p95": {
+          "median": 9.29,
+          "min": 8.74,
+          "max": 15.98,
+          "perRun": [
+            15.98,
+            9.1,
+            9.69,
+            8.74,
+            9.29
+          ]
+        },
+        "mean": {
+          "median": 7.96,
+          "min": 7.62,
+          "max": 11.74,
+          "perRun": [
+            11.74,
+            7.85,
+            8.15,
+            7.62,
+            7.96
+          ]
+        }
       },
       "http": {
-        "samples": 20,
-        "p50": 14.11,
-        "p95": 18.6,
-        "mean": 14.69,
-        "min": 13.26,
-        "max": 18.69,
-        "rawSamplesMs": [
-          18.687,
-          14.867,
-          14.864,
-          14.252,
-          13.876,
-          15.217,
-          14.107,
-          14.004,
-          14.097,
-          14.276,
-          13.99,
-          13.896,
-          14.109,
-          13.257,
-          13.411,
-          15.13,
-          14.043,
-          18.599,
-          15.048,
-          13.978
-        ]
+        "runs": 5,
+        "p50": {
+          "median": 14.32,
+          "min": 14.12,
+          "max": 16.97,
+          "perRun": [
+            16.97,
+            14.32,
+            14.26,
+            14.12,
+            14.43
+          ]
+        },
+        "p95": {
+          "median": 16.67,
+          "min": 15.63,
+          "max": 21.84,
+          "perRun": [
+            21.84,
+            18.73,
+            16.67,
+            15.63,
+            16.46
+          ]
+        },
+        "mean": {
+          "median": 14.55,
+          "min": 14.15,
+          "max": 17.83,
+          "perRun": [
+            17.83,
+            14.87,
+            14.55,
+            14.15,
+            14.55
+          ]
+        }
       },
       "overheadMs": {
-        "p50": 6.52,
-        "p95": 9.56,
-        "mean": 6.79
-      }
+        "runs": 5,
+        "p50": {
+          "median": 6.69,
+          "min": 5.55,
+          "max": 6.84,
+          "perRun": [
+            5.55,
+            6.69,
+            6.6,
+            6.76,
+            6.84
+          ]
+        },
+        "p95": {
+          "median": 6.98,
+          "min": 5.86,
+          "max": 9.63,
+          "perRun": [
+            5.86,
+            9.63,
+            6.98,
+            6.89,
+            7.17
+          ]
+        },
+        "mean": {
+          "median": 6.53,
+          "min": 6.09,
+          "max": 7.02,
+          "perRun": [
+            6.09,
+            7.02,
+            6.4,
+            6.53,
+            6.59
+          ]
+        }
+      },
+      "perRun": [
+        {
+          "stdio": {
+            "samples": 20,
+            "p50": 11.42,
+            "p95": 15.98,
+            "mean": 11.74,
+            "min": 9.05,
+            "max": 16.05,
+            "rawSamplesMs": [
+              16.046,
+              14.755,
+              15.979,
+              9.118,
+              12.079,
+              14.765,
+              11.917,
+              12.773,
+              9.588,
+              11.507,
+              11.299,
+              13.23,
+              9.706,
+              12.223,
+              11.419,
+              10.231,
+              9.047,
+              10.092,
+              9.152,
+              9.947
+            ]
+          },
+          "http": {
+            "samples": 20,
+            "p50": 16.97,
+            "p95": 21.84,
+            "mean": 17.83,
+            "min": 14.78,
+            "max": 26.79,
+            "rawSamplesMs": [
+              26.787,
+              18.577,
+              17.26,
+              20.311,
+              20.305,
+              18.479,
+              18.888,
+              16.024,
+              18.335,
+              16.972,
+              17.551,
+              21.844,
+              15.4,
+              16.527,
+              15.823,
+              15.919,
+              14.776,
+              15.093,
+              15.819,
+              15.992
+            ]
+          },
+          "overheadMs": {
+            "p50": 5.55,
+            "p95": 5.86,
+            "mean": 6.09
+          }
+        },
+        {
+          "stdio": {
+            "samples": 20,
+            "p50": 7.63,
+            "p95": 9.1,
+            "mean": 7.85,
+            "min": 6.96,
+            "max": 11.21,
+            "rawSamplesMs": [
+              11.215,
+              7.917,
+              8.088,
+              8.043,
+              7.658,
+              7.942,
+              9.097,
+              7.77,
+              7.634,
+              7.572,
+              7.452,
+              7.641,
+              8.342,
+              6.991,
+              7.028,
+              7.562,
+              6.958,
+              7.492,
+              7.289,
+              7.374
+            ]
+          },
+          "http": {
+            "samples": 20,
+            "p50": 14.32,
+            "p95": 18.73,
+            "mean": 14.87,
+            "min": 12.58,
+            "max": 24.95,
+            "rawSamplesMs": [
+              18.732,
+              14.822,
+              14.82,
+              15.315,
+              14.654,
+              24.952,
+              14.811,
+              14.523,
+              14.287,
+              14.576,
+              14.316,
+              14.274,
+              14.336,
+              12.73,
+              13.406,
+              13.832,
+              12.578,
+              13.58,
+              13.607,
+              13.161
+            ]
+          },
+          "overheadMs": {
+            "p50": 6.69,
+            "p95": 9.63,
+            "mean": 7.02
+          }
+        },
+        {
+          "stdio": {
+            "samples": 20,
+            "p50": 7.66,
+            "p95": 9.69,
+            "mean": 8.15,
+            "min": 7.16,
+            "max": 14.28,
+            "rawSamplesMs": [
+              14.282,
+              8.14,
+              7.675,
+              7.659,
+              7.434,
+              7.452,
+              8.584,
+              8.053,
+              7.655,
+              7.255,
+              7.551,
+              8.016,
+              7.156,
+              8.144,
+              7.631,
+              9.687,
+              8.387,
+              7.355,
+              7.697,
+              7.199
+            ]
+          },
+          "http": {
+            "samples": 20,
+            "p50": 14.26,
+            "p95": 16.67,
+            "mean": 14.55,
+            "min": 13.29,
+            "max": 18.57,
+            "rawSamplesMs": [
+              18.566,
+              14.481,
+              14.674,
+              14.732,
+              14.097,
+              14.435,
+              15.215,
+              14,
+              14.28,
+              14.261,
+              14.498,
+              13.949,
+              14.449,
+              14.03,
+              13.415,
+              16.67,
+              13.659,
+              14.122,
+              14.108,
+              13.291
+            ]
+          },
+          "overheadMs": {
+            "p50": 6.6,
+            "p95": 6.98,
+            "mean": 6.4
+          }
+        },
+        {
+          "stdio": {
+            "samples": 20,
+            "p50": 7.36,
+            "p95": 8.74,
+            "mean": 7.62,
+            "min": 6.91,
+            "max": 10.87,
+            "rawSamplesMs": [
+              10.871,
+              7.611,
+              8.151,
+              7.977,
+              7.021,
+              7.462,
+              7.288,
+              7.202,
+              7.524,
+              7.852,
+              7.396,
+              8.745,
+              7.276,
+              7.53,
+              7.015,
+              6.963,
+              7.355,
+              7.214,
+              7.049,
+              6.913
+            ]
+          },
+          "http": {
+            "samples": 20,
+            "p50": 14.12,
+            "p95": 15.63,
+            "mean": 14.15,
+            "min": 12.68,
+            "max": 19.16,
+            "rawSamplesMs": [
+              19.158,
+              14.584,
+              15.629,
+              14.351,
+              13.858,
+              13.888,
+              13.817,
+              14.221,
+              14.192,
+              14.803,
+              14.463,
+              14.37,
+              14.118,
+              13.1,
+              12.796,
+              14.13,
+              12.837,
+              13.1,
+              12.973,
+              12.684
+            ]
+          },
+          "overheadMs": {
+            "p50": 6.76,
+            "p95": 6.89,
+            "mean": 6.53
+          }
+        },
+        {
+          "stdio": {
+            "samples": 20,
+            "p50": 7.59,
+            "p95": 9.29,
+            "mean": 7.96,
+            "min": 6.87,
+            "max": 11.19,
+            "rawSamplesMs": [
+              11.192,
+              7.589,
+              7.59,
+              8.812,
+              8.088,
+              9.285,
+              8.765,
+              7.933,
+              7.4,
+              7.147,
+              6.865,
+              8.073,
+              7.243,
+              8.008,
+              7.269,
+              7.224,
+              7.563,
+              7.866,
+              7.405,
+              7.856
+            ]
+          },
+          "http": {
+            "samples": 20,
+            "p50": 14.43,
+            "p95": 16.46,
+            "mean": 14.55,
+            "min": 13.07,
+            "max": 17.26,
+            "rawSamplesMs": [
+              17.259,
+              14.599,
+              14.88,
+              15.81,
+              16.458,
+              15.775,
+              14.452,
+              14.315,
+              14.457,
+              13.866,
+              14.067,
+              15.325,
+              14.427,
+              13.07,
+              13.274,
+              15.339,
+              13.392,
+              13.33,
+              13.433,
+              13.446
+            ]
+          },
+          "overheadMs": {
+            "p50": 6.84,
+            "p95": 7.17,
+            "mean": 6.59
+          }
+        }
+      ]
     }
   }
 }
