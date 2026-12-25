@@ -1,0 +1,30 @@
+{
+  "name": "edu",
+  "version": "8.0.0",
+  "description": "Edu — a portable Markdown second brain over MCP with native skills for Gemini CLI.",
+  "contextFileName": "EDU.md",
+  "mcpServers": {
+    "edu": {
+      "command": "edu",
+      "args": [
+        "mcp"
+      ]
+    }
+  },
+  "skills": [
+    "skills/edu-brain",
+    "skills/edu-brief",
+    "skills/edu-cli",
+    "skills/edu-crew",
+    "skills/edu-recall",
+    "skills/edu-reflect",
+    "skills/edu-remember",
+    "skills/edu-review",
+    "skills/edu-run",
+    "skills/edu-security-review",
+    "skills/edu-security-scan",
+    "skills/edu-status",
+    "skills/edu-tdd",
+    "skills/edu-vault"
+  ]
+}
