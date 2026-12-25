@@ -1,0 +1,183 @@
+{
+  "schema": "edu-v8-benchmark-queries/1",
+  "corpus": "Northwind Telemetry (50 synthetic notes)",
+  "queries": [
+    {
+      "id": "q01",
+      "category": "exact_keyword",
+      "query": "ClickHouse Keeper dedicated nodes split-brain",
+      "relevantIds": [
+        "D-disable-autoscaling-on-clickhouse-keepers"
+      ],
+      "notes": "Direct technical terms matching title and body"
+    },
+    {
+      "id": "q02",
+      "category": "exact_keyword",
+      "query": "Stripe idempotency key double-billing retry",
+      "relevantIds": [
+        "D-stripe-idempotency-keys-per-billing-day"
+      ],
+      "notes": "Exact service and mechanism keywords"
+    },
+    {
+      "id": "q03",
+      "category": "exact_keyword",
+      "query": "HashiCorp Vault dynamic credentials rotation",
+      "relevantIds": [
+        "K-secrets-and-key-management"
+      ],
+      "notes": "Exact security standard keywords"
+    },
+    {
+      "id": "q04",
+      "category": "exact_keyword",
+      "query": "Beacon Kafka zstd compression cross-AZ egress",
+      "relevantIds": [
+        "D-kafka-zstd-compression-for-beacon"
+      ],
+      "notes": "Exact compression decision terms"
+    },
+    {
+      "id": "q05",
+      "category": "exact_keyword",
+      "query": "Priya Nair security SOC2 audit log export",
+      "relevantIds": [
+        "K-priya-nair-security-lead",
+        "C-deliver-soc2-audit-log-export"
+      ],
+      "notes": "Multi-note person + commitment query"
+    },
+    {
+      "id": "q06",
+      "category": "conceptual_synonym",
+      "query": "how to prevent client retries from overwhelming ingestion after an outage",
+      "relevantIds": [
+        "L-postmortem-2026-04-beacon-retry-storm"
+      ],
+      "notes": "Paraphrases thundering herd / retry storm / jitter"
+    },
+    {
+      "id": "q07",
+      "category": "conceptual_synonym",
+      "query": "why did dashboard aggregation run out of RAM from unique IDs",
+      "relevantIds": [
+        "L-postmortem-2026-06-harbor-oom-high-cardinality"
+      ],
+      "notes": "Paraphrases OOM / high-cardinality request_id label"
+    },
+    {
+      "id": "q08",
+      "category": "conceptual_synonym",
+      "query": "keeping European customer telemetry inside Germany for privacy compliance",
+      "relevantIds": [
+        "D-regional-eu-data-residency-bucket-isolation",
+        "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
+      ],
+      "notes": "Conceptual paraphrase of EU GDPR / Frankfurt eu-central-1 residency"
+    },
+    {
+      "id": "q09",
+      "category": "conceptual_synonym",
+      "query": "stopping noisy pages when network packets briefly drop",
+      "relevantIds": [
+        "L-postmortem-2026-09-cinder-alert-fatigue"
+      ],
+      "notes": "Paraphrases alert fatigue / packet loss / hysteresis"
+    },
+    {
+      "id": "q10",
+      "category": "conceptual_synonym",
+      "query": "que decidimos sobre almacenamiento columnar para consultas rapidas",
+      "relevantIds": [
+        "D-use-clickhouse-for-harbor-rollups",
+        "K-harbor-query-engine"
+      ],
+      "notes": "Cross-language Spanish query targeting English architecture/decision notes"
+    },
+    {
+      "id": "q11",
+      "category": "conceptual_synonym",
+      "query": "avoiding slow disk stalls when purging expired analytics rows",
+      "relevantIds": [
+        "L-clickhouse-mutations-stall-background-merges",
+        "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
+      ],
+      "notes": "Paraphrases ClickHouse ALTER TABLE DELETE mutations and partition TTLs"
+    },
+    {
+      "id": "q12",
+      "category": "decision_history",
+      "query": "what database did we decide to use for Harbor rollups",
+      "relevantIds": [
+        "D-use-clickhouse-for-harbor-rollups"
+      ],
+      "notes": "Tests active decision ranking over superseded TimescaleDB decision"
+    },
+    {
+      "id": "q13",
+      "category": "decision_history",
+      "query": "what JWT signing algorithm did we choose for Kestrel service tokens",
+      "relevantIds": [
+        "D-ed25519-jwt-signing-in-kestrel"
+      ],
+      "notes": "Tests active Ed25519 decision over superseded HS256 decision"
+    },
+    {
+      "id": "q14",
+      "category": "decision_history",
+      "query": "what did we decide about ingestion buffering and message brokers",
+      "relevantIds": [
+        "K-beacon-ingestion-architecture",
+        "D-kafka-zstd-compression-for-beacon"
+      ],
+      "notes": "Tests active Kafka architecture over reverted Redis Streams decision"
+    },
+    {
+      "id": "q15",
+      "category": "decision_history",
+      "query": "what lessons did we learn about billing invoice cutoffs and timezones",
+      "relevantIds": [
+        "L-postmortem-2026-08-loom-timezone-invoice-drift"
+      ],
+      "notes": "Lesson kind cue + billing timezone postmortem"
+    },
+    {
+      "id": "q16",
+      "category": "decision_history",
+      "query": "what commitments are pending for enterprise customers migrating off v1",
+      "relevantIds": [
+        "C-migrate-legacy-v1-ingest-customers"
+      ],
+      "notes": "Commitment kind cue + pending v1 migration"
+    },
+    {
+      "id": "q17",
+      "category": "negative_out_of_scope",
+      "query": "Kubernetes Cilium eBPF CNI network policy",
+      "relevantIds": [],
+      "notes": "Out-of-scope topic not in corpus"
+    },
+    {
+      "id": "q18",
+      "category": "negative_out_of_scope",
+      "query": "Salesforce CRM Apex trigger webhook quota",
+      "relevantIds": [],
+      "notes": "Out-of-scope topic not in corpus"
+    },
+    {
+      "id": "q19",
+      "category": "negative_out_of_scope",
+      "query": "SwiftUI visionOS RealityKit spatial anchoring",
+      "relevantIds": [],
+      "notes": "Out-of-scope topic not in corpus"
+    },
+    {
+      "id": "q20",
+      "category": "negative_out_of_scope",
+      "query": "Apollo GraphQL federation subgraph caching",
+      "relevantIds": [],
+      "notes": "Out-of-scope topic not in corpus"
+    }
+  ]
+}

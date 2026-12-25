@@ -1,0 +1,1073 @@
+{
+  "schema": "edu-v8-benchmark-results/1",
+  "generatedAt": "2026-12-25T02:20:38.951Z",
+  "command": "npm run build && node --experimental-strip-types bench/run.ts",
+  "environment": {
+    "eduPackageVersion": "7.1.0",
+    "gitSha": "1f60190",
+    "os": "macOS 26.6.2 (arm64)",
+    "cpu": "Apple M3 Pro",
+    "ramGb": 18,
+    "node": "v22.22.3"
+  },
+  "corpus": {
+    "name": "Northwind Telemetry (50 synthetic notes)",
+    "notesCount": 50,
+    "byTier": {
+      "canonical": 18,
+      "episodic": 8,
+      "transitive": 24
+    },
+    "byKind": {
+      "domain": 6,
+      "identity": 2,
+      "lexicon": 1,
+      "person": 3,
+      "preference": 2,
+      "standard": 4,
+      "session": 8,
+      "commitment": 3,
+      "decision": 10,
+      "hypothesis": 3,
+      "lesson": 8
+    },
+    "supersededOrRevertedCount": 3,
+    "totalBytes": 41867,
+    "totalChars": 41843,
+    "totalWords": 4894,
+    "estimatedTokens": 10461,
+    "queriesCount": 20
+  },
+  "timeToFirstUse": {
+    "coldInitMs": 151.42,
+    "copyCorpus50NotesMs": 7.5,
+    "maintainIndexMs": 161.01,
+    "firstBriefMs": 124.13,
+    "firstRecallMs": 126.41,
+    "totalTimeToFirstUseMs": 570.51
+  },
+  "installSteps": {
+    "eduV8DesktopMcpb": {
+      "steps": 1,
+      "description": "Double-click edu.mcpb desktop extension bundle (zero manual JSON editing)"
+    },
+    "eduV8CliQuickstart": {
+      "steps": 1,
+      "description": "Single verified installer command (curl ... | bash) running edu setup across detected CLIs"
+    },
+    "eduV8ProjectInit": {
+      "steps": 1,
+      "description": "edu init inside any workspace (zero database/container setup)"
+    }
+  },
+  "briefCompression": {
+    "fullCorpus": {
+      "chars": 41843,
+      "words": 4894,
+      "estimatedTokens": 10461
+    },
+    "defaultBrief": {
+      "chars": 8565,
+      "words": 1093,
+      "estimatedTokens": 2142,
+      "compressionRatio": 4.88,
+      "tokenReductionPct": 79.5
+    },
+    "goalFocusedBrief": {
+      "query": "ClickHouse Keeper split-brain",
+      "chars": 9164,
+      "words": 1148,
+      "estimatedTokens": 2291,
+      "compressionRatio": 4.57,
+      "tokenReductionPct": 78.1
+    }
+  },
+  "recall": {
+    "eduV8McpStdio": {
+      "overall": {
+        "positiveQueries": 16,
+        "negativeQueries": 4,
+        "precisionAt5": 0.2375,
+        "maxPossiblePrecisionAt5": 0.2625,
+        "recallAt5": 0.9375,
+        "mrr": 1,
+        "negativeRejectionRate": 0.25,
+        "negativeFalsePositiveHits": 14,
+        "supersededLeakQueries": 0,
+        "latencyMs": {
+          "p50": 1.79,
+          "p95": 3.64,
+          "mean": 2.1
+        }
+      },
+      "byCategory": {
+        "exact_keyword": {
+          "count": 5,
+          "precisionAt5": 0.24,
+          "recallAt5": 1,
+          "mrr": 1,
+          "negativeRejectionRate": null,
+          "supersededLeakQueries": 0
+        },
+        "conceptual_synonym": {
+          "count": 6,
+          "precisionAt5": 0.2333,
+          "recallAt5": 0.8333,
+          "mrr": 1,
+          "negativeRejectionRate": null,
+          "supersededLeakQueries": 0
+        },
+        "decision_history": {
+          "count": 5,
+          "precisionAt5": 0.24,
+          "recallAt5": 1,
+          "mrr": 1,
+          "negativeRejectionRate": null,
+          "supersededLeakQueries": 0
+        },
+        "negative_out_of_scope": {
+          "count": 4,
+          "precisionAt5": null,
+          "recallAt5": null,
+          "mrr": null,
+          "negativeRejectionRate": 0.25,
+          "supersededLeakQueries": 0
+        }
+      },
+      "perQuery": [
+        {
+          "id": "q01",
+          "category": "exact_keyword",
+          "query": "ClickHouse Keeper dedicated nodes split-brain",
+          "relevantIds": [
+            "D-disable-autoscaling-on-clickhouse-keepers"
+          ],
+          "returnedIds": [
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "L-postmortem-2026-06-harbor-oom-high-cardinality",
+            "K-northwind-glossary",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+            "K-oncall-escalation-protocol"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.64
+        },
+        {
+          "id": "q02",
+          "category": "exact_keyword",
+          "query": "Stripe idempotency key double-billing retry",
+          "relevantIds": [
+            "D-stripe-idempotency-keys-per-billing-day"
+          ],
+          "returnedIds": [
+            "D-stripe-idempotency-keys-per-billing-day",
+            "K-loom-billing-metering",
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "K-secrets-and-key-management",
+            "L-postmortem-2026-04-beacon-retry-storm"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 2.72
+        },
+        {
+          "id": "q03",
+          "category": "exact_keyword",
+          "query": "HashiCorp Vault dynamic credentials rotation",
+          "relevantIds": [
+            "K-secrets-and-key-management"
+          ],
+          "returnedIds": [
+            "K-secrets-and-key-management",
+            "H-connection-pooling-reduces-kestrel-tail-latency",
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "D-ed25519-jwt-signing-in-kestrel"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.97
+        },
+        {
+          "id": "q04",
+          "category": "exact_keyword",
+          "query": "Beacon Kafka zstd compression cross-AZ egress",
+          "relevantIds": [
+            "D-kafka-zstd-compression-for-beacon"
+          ],
+          "returnedIds": [
+            "D-kafka-zstd-compression-for-beacon",
+            "K-hannah-sato-staff-engineer",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+            "D-regional-eu-data-residency-bucket-isolation",
+            "D-adopt-opentelemetry-otlp-http-default"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 2
+        },
+        {
+          "id": "q05",
+          "category": "exact_keyword",
+          "query": "Priya Nair security SOC2 audit log export",
+          "relevantIds": [
+            "K-priya-nair-security-lead",
+            "C-deliver-soc2-audit-log-export"
+          ],
+          "returnedIds": [
+            "C-deliver-soc2-audit-log-export",
+            "K-priya-nair-security-lead",
+            "H-connection-pooling-reduces-kestrel-tail-latency",
+            "L-protobuf-unknown-fields-dropped-by-json-gateway",
+            "L-postmortem-2026-06-harbor-oom-high-cardinality"
+          ],
+          "precisionAt5": 0.4,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.95
+        },
+        {
+          "id": "q06",
+          "category": "conceptual_synonym",
+          "query": "how to prevent client retries from overwhelming ingestion after an outage",
+          "relevantIds": [
+            "L-postmortem-2026-04-beacon-retry-storm"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-04-beacon-retry-storm",
+            "2026-11-04-beacon-backpressure-load-test-d4e5f6a7",
+            "K-cinder-alerting-pipeline",
+            "K-beacon-ingestion-architecture",
+            "K-oncall-escalation-protocol"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 2.46
+        },
+        {
+          "id": "q07",
+          "category": "conceptual_synonym",
+          "query": "why did dashboard aggregation run out of RAM from unique IDs",
+          "relevantIds": [
+            "L-postmortem-2026-06-harbor-oom-high-cardinality"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-06-harbor-oom-high-cardinality",
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "K-harbor-query-engine",
+            "D-stripe-idempotency-keys-per-billing-day"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 2.24
+        },
+        {
+          "id": "q08",
+          "category": "conceptual_synonym",
+          "query": "keeping European customer telemetry inside Germany for privacy compliance",
+          "relevantIds": [
+            "D-regional-eu-data-residency-bucket-isolation",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
+          ],
+          "returnedIds": [
+            "D-regional-eu-data-residency-bucket-isolation",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+            "K-engineering-writing-style",
+            "K-harbor-query-engine",
+            "D-disable-autoscaling-on-clickhouse-keepers"
+          ],
+          "precisionAt5": 0.4,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.77
+        },
+        {
+          "id": "q09",
+          "category": "conceptual_synonym",
+          "query": "stopping noisy pages when network packets briefly drop",
+          "relevantIds": [
+            "L-postmortem-2026-09-cinder-alert-fatigue"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-09-cinder-alert-fatigue",
+            "K-cinder-alerting-pipeline",
+            "2026-11-18-cinder-oncall-retrospective-f6a7b8c9",
+            "K-hannah-sato-staff-engineer",
+            "K-engineering-writing-style"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.51
+        },
+        {
+          "id": "q10",
+          "category": "conceptual_synonym",
+          "query": "que decidimos sobre almacenamiento columnar para consultas rapidas",
+          "relevantIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-harbor-query-engine"
+          ],
+          "returnedIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-northwind-engineering-charter",
+            "H-parquet-cold-archive-cuts-s3-cost",
+            "H-adaptive-sampling-preserves-error-traces",
+            "D-ed25519-jwt-signing-in-kestrel"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 0.5,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 2
+        },
+        {
+          "id": "q11",
+          "category": "conceptual_synonym",
+          "query": "avoiding slow disk stalls when purging expired analytics rows",
+          "relevantIds": [
+            "L-clickhouse-mutations-stall-background-merges",
+            "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
+          ],
+          "returnedIds": [
+            "L-clickhouse-mutations-stall-background-merges",
+            "K-harbor-query-engine",
+            "H-adaptive-sampling-preserves-error-traces",
+            "D-use-clickhouse-for-harbor-rollups",
+            "D-disable-autoscaling-on-clickhouse-keepers"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 0.5,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.79
+        },
+        {
+          "id": "q12",
+          "category": "decision_history",
+          "query": "what database did we decide to use for Harbor rollups",
+          "relevantIds": [
+            "D-use-clickhouse-for-harbor-rollups"
+          ],
+          "returnedIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-database-migration-playbook",
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "K-harbor-query-engine",
+            "C-publish-harbor-query-cost-calculator"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.58
+        },
+        {
+          "id": "q13",
+          "category": "decision_history",
+          "query": "what JWT signing algorithm did we choose for Kestrel service tokens",
+          "relevantIds": [
+            "D-ed25519-jwt-signing-in-kestrel"
+          ],
+          "returnedIds": [
+            "D-ed25519-jwt-signing-in-kestrel",
+            "K-kestrel-auth-gateway",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+            "K-northwind-engineering-charter",
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.67
+        },
+        {
+          "id": "q14",
+          "category": "decision_history",
+          "query": "what did we decide about ingestion buffering and message brokers",
+          "relevantIds": [
+            "K-beacon-ingestion-architecture",
+            "D-kafka-zstd-compression-for-beacon"
+          ],
+          "returnedIds": [
+            "D-kafka-zstd-compression-for-beacon",
+            "K-beacon-ingestion-architecture",
+            "D-regional-eu-data-residency-bucket-isolation",
+            "D-use-clickhouse-for-harbor-rollups",
+            "L-postmortem-2026-09-cinder-alert-fatigue"
+          ],
+          "precisionAt5": 0.4,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.52
+        },
+        {
+          "id": "q15",
+          "category": "decision_history",
+          "query": "what lessons did we learn about billing invoice cutoffs and timezones",
+          "relevantIds": [
+            "L-postmortem-2026-08-loom-timezone-invoice-drift"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "K-mateo-ruiz-product-lead",
+            "K-loom-billing-metering",
+            "K-oncall-escalation-protocol",
+            "D-stripe-idempotency-keys-per-billing-day"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.63
+        },
+        {
+          "id": "q16",
+          "category": "decision_history",
+          "query": "what commitments are pending for enterprise customers migrating off v1",
+          "relevantIds": [
+            "C-migrate-legacy-v1-ingest-customers"
+          ],
+          "returnedIds": [
+            "C-migrate-legacy-v1-ingest-customers",
+            "C-deliver-soc2-audit-log-export",
+            "C-publish-harbor-query-cost-calculator",
+            "K-mateo-ruiz-product-lead",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 1.45
+        },
+        {
+          "id": "q17",
+          "category": "negative_out_of_scope",
+          "query": "Kubernetes Cilium eBPF CNI network policy",
+          "relevantIds": [],
+          "returnedIds": [
+            "K-hannah-sato-staff-engineer",
+            "K-release-and-rollback-policy",
+            "K-api-versioning-and-deprecation",
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "K-secrets-and-key-management"
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 1.51
+        },
+        {
+          "id": "q18",
+          "category": "negative_out_of_scope",
+          "query": "Salesforce CRM Apex trigger webhook quota",
+          "relevantIds": [],
+          "returnedIds": [
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+            "K-cinder-alerting-pipeline",
+            "C-publish-harbor-query-cost-calculator",
+            "K-release-and-rollback-policy",
+            "K-mateo-ruiz-product-lead"
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 1.58
+        },
+        {
+          "id": "q19",
+          "category": "negative_out_of_scope",
+          "query": "SwiftUI visionOS RealityKit spatial anchoring",
+          "relevantIds": [],
+          "returnedIds": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 3.93
+        },
+        {
+          "id": "q20",
+          "category": "negative_out_of_scope",
+          "query": "Apollo GraphQL federation subgraph caching",
+          "relevantIds": [],
+          "returnedIds": [
+            "H-connection-pooling-reduces-kestrel-tail-latency",
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+            "K-northwind-engineering-charter",
+            "L-postmortem-2026-08-loom-timezone-invoice-drift"
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3
+        }
+      ]
+    },
+    "eduV8ColdCliLatencyMs": {
+      "samples": 20,
+      "p50": 113.14,
+      "p95": 125.05,
+      "mean": 114.64,
+      "min": 108.34,
+      "max": 133.46
+    },
+    "naiveSubstringBaseline": {
+      "overall": {
+        "positiveQueries": 16,
+        "negativeQueries": 4,
+        "precisionAt5": 0.225,
+        "maxPossiblePrecisionAt5": 0.2625,
+        "recallAt5": 0.9063,
+        "mrr": 0.8438,
+        "negativeRejectionRate": 0.5,
+        "negativeFalsePositiveHits": 10,
+        "supersededLeakQueries": 5,
+        "latencyMs": {
+          "p50": 3.48,
+          "p95": 3.94,
+          "mean": 3.55
+        }
+      },
+      "byCategory": {
+        "exact_keyword": {
+          "count": 5,
+          "precisionAt5": 0.24,
+          "recallAt5": 1,
+          "mrr": 1,
+          "negativeRejectionRate": null,
+          "supersededLeakQueries": 1
+        },
+        "conceptual_synonym": {
+          "count": 6,
+          "precisionAt5": 0.2,
+          "recallAt5": 0.75,
+          "mrr": 0.75,
+          "negativeRejectionRate": null,
+          "supersededLeakQueries": 1
+        },
+        "decision_history": {
+          "count": 5,
+          "precisionAt5": 0.24,
+          "recallAt5": 1,
+          "mrr": 0.8,
+          "negativeRejectionRate": null,
+          "supersededLeakQueries": 3
+        },
+        "negative_out_of_scope": {
+          "count": 4,
+          "precisionAt5": null,
+          "recallAt5": null,
+          "mrr": null,
+          "negativeRejectionRate": 0.5,
+          "supersededLeakQueries": 0
+        }
+      },
+      "perQuery": [
+        {
+          "id": "q01",
+          "category": "exact_keyword",
+          "query": "ClickHouse Keeper dedicated nodes split-brain",
+          "relevantIds": [
+            "D-disable-autoscaling-on-clickhouse-keepers"
+          ],
+          "returnedIds": [
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+            "K-northwind-glossary",
+            "L-postmortem-2026-06-harbor-oom-high-cardinality",
+            "D-use-clickhouse-for-harbor-rollups"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 4.17
+        },
+        {
+          "id": "q02",
+          "category": "exact_keyword",
+          "query": "Stripe idempotency key double-billing retry",
+          "relevantIds": [
+            "D-stripe-idempotency-keys-per-billing-day"
+          ],
+          "returnedIds": [
+            "D-stripe-idempotency-keys-per-billing-day",
+            "K-loom-billing-metering",
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "K-secrets-and-key-management",
+            "K-beacon-ingestion-architecture"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.63
+        },
+        {
+          "id": "q03",
+          "category": "exact_keyword",
+          "query": "HashiCorp Vault dynamic credentials rotation",
+          "relevantIds": [
+            "K-secrets-and-key-management"
+          ],
+          "returnedIds": [
+            "K-secrets-and-key-management",
+            "H-connection-pooling-reduces-kestrel-tail-latency",
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry",
+            "2026-10-19-kestrel-key-rotation-drill-b2c3d4e5",
+            "D-disable-autoscaling-on-clickhouse-keepers"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.48
+        },
+        {
+          "id": "q04",
+          "category": "exact_keyword",
+          "query": "Beacon Kafka zstd compression cross-AZ egress",
+          "relevantIds": [
+            "D-kafka-zstd-compression-for-beacon"
+          ],
+          "returnedIds": [
+            "D-kafka-zstd-compression-for-beacon",
+            "K-hannah-sato-staff-engineer",
+            "K-beacon-ingestion-architecture",
+            "D-use-redis-streams-instead-of-kafka",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [
+            "D-use-redis-streams-instead-of-kafka"
+          ],
+          "latencyMs": 3.51
+        },
+        {
+          "id": "q05",
+          "category": "exact_keyword",
+          "query": "Priya Nair security SOC2 audit log export",
+          "relevantIds": [
+            "K-priya-nair-security-lead",
+            "C-deliver-soc2-audit-log-export"
+          ],
+          "returnedIds": [
+            "C-deliver-soc2-audit-log-export",
+            "K-priya-nair-security-lead",
+            "H-connection-pooling-reduces-kestrel-tail-latency",
+            "K-kestrel-auth-gateway",
+            "K-secrets-and-key-management"
+          ],
+          "precisionAt5": 0.4,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.63
+        },
+        {
+          "id": "q06",
+          "category": "conceptual_synonym",
+          "query": "how to prevent client retries from overwhelming ingestion after an outage",
+          "relevantIds": [
+            "L-postmortem-2026-04-beacon-retry-storm"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-04-beacon-retry-storm",
+            "2026-11-04-beacon-backpressure-load-test-d4e5f6a7",
+            "K-beacon-ingestion-architecture",
+            "K-oncall-escalation-protocol",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.8
+        },
+        {
+          "id": "q07",
+          "category": "conceptual_synonym",
+          "query": "why did dashboard aggregation run out of RAM from unique IDs",
+          "relevantIds": [
+            "L-postmortem-2026-06-harbor-oom-high-cardinality"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-06-harbor-oom-high-cardinality",
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "D-use-redis-streams-instead-of-kafka",
+            "K-northwind-engineering-charter",
+            "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [
+            "D-use-redis-streams-instead-of-kafka"
+          ],
+          "latencyMs": 3.94
+        },
+        {
+          "id": "q08",
+          "category": "conceptual_synonym",
+          "query": "keeping European customer telemetry inside Germany for privacy compliance",
+          "relevantIds": [
+            "D-regional-eu-data-residency-bucket-isolation",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
+          ],
+          "returnedIds": [
+            "D-regional-eu-data-residency-bucket-isolation",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8",
+            "C-migrate-legacy-v1-ingest-customers",
+            "D-adopt-opentelemetry-otlp-http-default",
+            "K-beacon-ingestion-architecture"
+          ],
+          "precisionAt5": 0.4,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.53
+        },
+        {
+          "id": "q09",
+          "category": "conceptual_synonym",
+          "query": "stopping noisy pages when network packets briefly drop",
+          "relevantIds": [
+            "L-postmortem-2026-09-cinder-alert-fatigue"
+          ],
+          "returnedIds": [
+            "2026-11-18-cinder-oncall-retrospective-f6a7b8c9",
+            "L-postmortem-2026-09-cinder-alert-fatigue",
+            "D-use-clickhouse-for-harbor-rollups",
+            "L-protobuf-unknown-fields-dropped-by-json-gateway",
+            "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 0.5,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.58
+        },
+        {
+          "id": "q10",
+          "category": "conceptual_synonym",
+          "query": "que decidimos sobre almacenamiento columnar para consultas rapidas",
+          "relevantIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-harbor-query-engine"
+          ],
+          "returnedIds": [
+            "H-parquet-cold-archive-cuts-s3-cost",
+            "K-northwind-engineering-charter"
+          ],
+          "precisionAt5": 0,
+          "recallAt5": 0,
+          "reciprocalRank": 0,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.44
+        },
+        {
+          "id": "q11",
+          "category": "conceptual_synonym",
+          "query": "avoiding slow disk stalls when purging expired analytics rows",
+          "relevantIds": [
+            "L-clickhouse-mutations-stall-background-merges",
+            "2026-11-25-harbor-partition-ttl-migration-a7b8c9d0"
+          ],
+          "returnedIds": [
+            "L-clickhouse-mutations-stall-background-merges",
+            "H-adaptive-sampling-preserves-error-traces",
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "D-kafka-zstd-compression-for-beacon"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 0.5,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.47
+        },
+        {
+          "id": "q12",
+          "category": "decision_history",
+          "query": "what database did we decide to use for Harbor rollups",
+          "relevantIds": [
+            "D-use-clickhouse-for-harbor-rollups"
+          ],
+          "returnedIds": [
+            "D-use-clickhouse-for-harbor-rollups",
+            "K-cinder-alerting-pipeline",
+            "D-use-timescaledb-for-harbor-rollups",
+            "K-harbor-query-engine",
+            "K-kestrel-auth-gateway"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [
+            "D-use-timescaledb-for-harbor-rollups"
+          ],
+          "latencyMs": 3.47
+        },
+        {
+          "id": "q13",
+          "category": "decision_history",
+          "query": "what JWT signing algorithm did we choose for Kestrel service tokens",
+          "relevantIds": [
+            "D-ed25519-jwt-signing-in-kestrel"
+          ],
+          "returnedIds": [
+            "D-hs256-shared-secret-tokens",
+            "D-ed25519-jwt-signing-in-kestrel",
+            "K-kestrel-auth-gateway",
+            "K-northwind-engineering-charter",
+            "L-postmortem-2026-10-kestrel-jwks-cache-expiry"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 0.5,
+          "negativeRejected": null,
+          "supersededLeaked": [
+            "D-hs256-shared-secret-tokens"
+          ],
+          "latencyMs": 3.46
+        },
+        {
+          "id": "q14",
+          "category": "decision_history",
+          "query": "what did we decide about ingestion buffering and message brokers",
+          "relevantIds": [
+            "K-beacon-ingestion-architecture",
+            "D-kafka-zstd-compression-for-beacon"
+          ],
+          "returnedIds": [
+            "2026-10-12-q4-capacity-planning-review-a1b2c3d4",
+            "K-beacon-ingestion-architecture",
+            "K-hannah-sato-staff-engineer",
+            "D-kafka-zstd-compression-for-beacon",
+            "D-use-redis-streams-instead-of-kafka"
+          ],
+          "precisionAt5": 0.4,
+          "recallAt5": 1,
+          "reciprocalRank": 0.5,
+          "negativeRejected": null,
+          "supersededLeaked": [
+            "D-use-redis-streams-instead-of-kafka"
+          ],
+          "latencyMs": 3.48
+        },
+        {
+          "id": "q15",
+          "category": "decision_history",
+          "query": "what lessons did we learn about billing invoice cutoffs and timezones",
+          "relevantIds": [
+            "L-postmortem-2026-08-loom-timezone-invoice-drift"
+          ],
+          "returnedIds": [
+            "L-postmortem-2026-08-loom-timezone-invoice-drift",
+            "K-loom-billing-metering",
+            "K-mateo-ruiz-product-lead",
+            "K-kestrel-auth-gateway",
+            "D-use-clickhouse-for-harbor-rollups"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.38
+        },
+        {
+          "id": "q16",
+          "category": "decision_history",
+          "query": "what commitments are pending for enterprise customers migrating off v1",
+          "relevantIds": [
+            "C-migrate-legacy-v1-ingest-customers"
+          ],
+          "returnedIds": [
+            "C-migrate-legacy-v1-ingest-customers",
+            "K-api-versioning-and-deprecation",
+            "D-adopt-opentelemetry-otlp-http-default",
+            "2026-10-28-loom-enterprise-pricing-workshop-c3d4e5f6",
+            "2026-11-11-eu-gdpr-readiness-checkpoint-e5f6a7b8"
+          ],
+          "precisionAt5": 0.2,
+          "recallAt5": 1,
+          "reciprocalRank": 1,
+          "negativeRejected": null,
+          "supersededLeaked": [],
+          "latencyMs": 3.42
+        },
+        {
+          "id": "q17",
+          "category": "negative_out_of_scope",
+          "query": "Kubernetes Cilium eBPF CNI network policy",
+          "relevantIds": [],
+          "returnedIds": [
+            "K-release-and-rollback-policy",
+            "C-migrate-legacy-v1-ingest-customers",
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "K-api-versioning-and-deprecation",
+            "K-hannah-sato-staff-engineer"
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.52
+        },
+        {
+          "id": "q18",
+          "category": "negative_out_of_scope",
+          "query": "Salesforce CRM Apex trigger webhook quota",
+          "relevantIds": [],
+          "returnedIds": [
+            "C-publish-harbor-query-cost-calculator",
+            "D-disable-autoscaling-on-clickhouse-keepers",
+            "K-beacon-ingestion-architecture",
+            "K-cinder-alerting-pipeline",
+            "K-mateo-ruiz-product-lead"
+          ],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": false,
+          "supersededLeaked": [],
+          "latencyMs": 3.37
+        },
+        {
+          "id": "q19",
+          "category": "negative_out_of_scope",
+          "query": "SwiftUI visionOS RealityKit spatial anchoring",
+          "relevantIds": [],
+          "returnedIds": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 3.4
+        },
+        {
+          "id": "q20",
+          "category": "negative_out_of_scope",
+          "query": "Apollo GraphQL federation subgraph caching",
+          "relevantIds": [],
+          "returnedIds": [],
+          "precisionAt5": null,
+          "recallAt5": null,
+          "reciprocalRank": null,
+          "negativeRejected": true,
+          "supersededLeaked": [],
+          "latencyMs": 3.41
+        }
+      ]
+    }
+  },
+  "mcpTransportOverhead": {
+    "eduRecall": {
+      "stdio": {
+        "samples": 40,
+        "p50": 1.71,
+        "p95": 2.3,
+        "mean": 1.81,
+        "min": 1.36,
+        "max": 2.8
+      },
+      "http": {
+        "samples": 40,
+        "p50": 2.29,
+        "p95": 4,
+        "mean": 2.55,
+        "min": 1.97,
+        "max": 4.28
+      },
+      "overheadMs": {
+        "p50": 0.58,
+        "p95": 1.7,
+        "mean": 0.74
+      }
+    },
+    "eduBrief": {
+      "stdio": {
+        "samples": 20,
+        "p50": 6.93,
+        "p95": 7.57,
+        "mean": 7.17,
+        "min": 6.71,
+        "max": 10.35
+      },
+      "http": {
+        "samples": 20,
+        "p50": 12.91,
+        "p95": 14.64,
+        "mean": 13.23,
+        "min": 12.07,
+        "max": 16.87
+      },
+      "overheadMs": {
+        "p50": 5.98,
+        "p95": 7.07,
+        "mean": 6.06
+      }
+    }
+  }
+}
