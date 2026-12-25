@@ -42,7 +42,12 @@ describe('Bearer token', () => {
     await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { readError: true }))).rejects.toThrow('cannot be read');
     await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { uid: UID + 1 }))).rejects.toThrow('owned by the user');
     await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { file: false }))).rejects.toThrow('regular file');
-    expect(await loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN, 0o100644), platform: 'win32' })).toBe(TOKEN);
+    // Windows: mode bits mean nothing there; the access control list decides, and an unreadable one refuses.
+    const ownerOnly = async () => [{ path: '/t', owner: 'S-1-5-21-9', user: 'S-1-5-21-9', rules: [{ sid: 'S-1-5-21-9', type: 'Allow' as const }, { sid: 'S-1-5-18', type: 'Allow' as const }] }];
+    const shared = async () => [{ path: '/t', owner: 'S-1-5-21-9', user: 'S-1-5-21-9', rules: [{ sid: 'S-1-5-21-9', type: 'Allow' as const }, { sid: 'S-1-5-32-545', type: 'Allow' as const }] }];
+    expect(await loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN, 0o100644), platform: 'win32', acl: ownerOnly })).toBe(TOKEN);
+    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN, 0o100600), platform: 'win32', acl: shared })).rejects.toThrow('EDU_MCP_TOKEN_FILE grants access to other accounts (S-1-5-32-545)');
+    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN, 0o100600), platform: 'win32', acl: async () => { throw new Error('no PowerShell'); } })).rejects.toThrow('cannot verify its Windows access rules');
   });
 
   it('matches only the exact Bearer token', () => {

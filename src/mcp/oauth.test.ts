@@ -19,7 +19,8 @@ import {
   basicCredentials, fetchClientMetadataDocument, scopeAllowsTool, grantPolicy, grantScopes, isBlockedAddress, MAX_CLIENTS, parseClientMetadataDocument, parseScopes,
   pkceMatches, redirectMatches, scopesSupported, validateApprovalSecret, validateClientMetadataUrl, validateRedirectUri,
 } from './oauth.js';
-import { hashSecret, OAUTH_LOCK_FILE, OAUTH_STORE_FILE, OAuthStore, type StoreIo, type TokenRecord } from './oauth-store.js';
+import { hashSecret, OAUTH_LOCK_FILE, OAUTH_STORE_FILE, OAuthStore, StoreDurabilityError, type StoreIo, type TokenRecord } from './oauth-store.js';
+import type { AclInfo } from './acl.js';
 import type { ToolPolicy } from './policy.js';
 
 const SECRET = 'owner-approval-secret-0123456789';
@@ -1449,5 +1450,81 @@ describe('OAuth grants on open sessions and streams', () => {
     expect(noteCacheSavesSuspended()).toBe(true);
     release();
     await vi.waitFor(() => expect(noteCacheSavesSuspended()).toBe(false), { timeout: 2_000, interval: 10 });
+  });
+});
+
+describe('OAuth store durability and Windows access rules', () => {
+  const record: TokenRecord = { kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+  const flushing = (fail: { open?: string; sync?: string }): StoreIo => ({
+    open: async (path, flag, mode) => {
+      const handle = await openFile(path, flag, mode);
+      return { writeFile: data => handle.writeFile(data, 'utf8'), sync: () => handle.sync(), close: () => handle.close() };
+    },
+    rename,
+    openDir: async (path) => {
+      if (fail.open) throw Object.assign(new Error(fail.open), { code: fail.open });
+      const handle = await openFile(path, 'r');
+      return { sync: async () => { if (fail.sync) throw Object.assign(new Error(fail.sync), { code: fail.sync }); return handle.sync(); }, close: () => handle.close() };
+    },
+  });
+
+  it.skipIf(process.platform === 'win32')('skips a directory flush the file system cannot do', async () => {
+    for (const fail of [{ sync: 'EINVAL' }, { sync: 'ENOTSUP' }, { sync: 'EPERM' }, { sync: 'EBADF' }, { open: 'EISDIR' }, {}]) {
+      const { home: eduHome } = await home();
+      const store = await OAuthStore.open(eduHome, { io: flushing(fail) });
+      await store.addTokens([['edu_at_one', record]]);
+      await store.revokeToken('edu_at_one');
+      expect(store.token('edu_at_one'), JSON.stringify(fail)).toBeUndefined();
+      await store.close();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses to acknowledge a change whose directory flush failed; memory still matches the file', async () => {
+    for (const code of ['EIO', 'ENOSPC', 'EROFS']) {
+      const { home: eduHome } = await home();
+      const fail: { sync?: string } = {};
+      const store = await OAuthStore.open(eduHome, { io: flushing(fail) });
+      await store.addTokens([['edu_at_one', record]]);
+      fail.sync = code;
+      const revoked = store.revokeToken('edu_at_one');
+      await expect(revoked, code).rejects.toBeInstanceOf(StoreDurabilityError);
+      await expect(revoked, code).rejects.toThrow(`could not be flushed (${code})`);
+      // The file already says revoked, and so does memory: nothing revoked can come back.
+      expect(store.token('edu_at_one'), code).toBeUndefined();
+      expect(JSON.parse(await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8')).tokens).toEqual({});
+      fail.sync = undefined;
+      await store.close();
+    }
+  });
+
+  it('on Windows, refuses a home or store file that other accounts can reach, and fails closed when unverifiable', async () => {
+    const user = 'S-1-5-21-7-7-7-1001';
+    const ownerOnly = (path: string): AclInfo => ({ path, owner: user, user, rules: [{ sid: user, type: 'Allow' }, { sid: 'S-1-5-18', type: 'Allow' }, { sid: 'S-1-5-32-544', type: 'Allow' }] });
+    const reachable = (path: string): AclInfo => ({ ...ownerOnly(path), rules: [...ownerOnly(path).rules, { sid: 'S-1-5-32-545', type: 'Allow', inheritOnly: true }] });
+    const { home: eduHome } = await home();
+    const asked: string[] = [];
+    const reader = (judge: (path: string) => AclInfo) => async (paths: readonly string[]) => { asked.push(...paths); return paths.map(judge); };
+    const lockFiles = async () => (await readdir(eduHome)).filter(name => name.startsWith(OAUTH_LOCK_FILE));
+
+    // An Edu home whose new files would inherit access for Users: refused before any lock or store file exists.
+    await expect(OAuthStore.open(eduHome, { platform: 'win32', acl: reader(reachable) })).rejects.toThrow('The Edu home that holds the OAuth store grants access to other accounts (S-1-5-32-545)');
+    expect(asked).toEqual([eduHome]);
+    expect(await lockFiles()).toEqual([]);
+    await expect(OAuthStore.open(eduHome, { platform: 'win32', acl: async () => { throw new Error('no PowerShell'); } })).rejects.toThrow('cannot verify its Windows access rules');
+    expect(await lockFiles()).toEqual([]);
+
+    // A store file with its own wider rules is refused too (and its lock released).
+    await writeFile(join(eduHome, OAUTH_STORE_FILE), JSON.stringify({ version: 1, clients: {}, tokens: {} }));
+    const file = join(eduHome, OAUTH_STORE_FILE);
+    await expect(OAuthStore.open(eduHome, { platform: 'win32', acl: reader(path => path === file ? { ...ownerOnly(path), rules: [...ownerOnly(path).rules, { sid: 'S-1-1-0', type: 'Allow' }] } : ownerOnly(path)) }))
+      .rejects.toThrow('grants access to other accounts (S-1-1-0)');
+    expect(await lockFiles()).toEqual([]);
+
+    asked.length = 0;
+    const store = await OAuthStore.open(eduHome, { platform: 'win32', acl: reader(ownerOnly) });
+    expect(asked).toEqual([eduHome, file]);
+    await store.addTokens([['edu_at_one', record]]);
+    expect(store.token('edu_at_one')).toBeDefined();
+    await store.close();
   });
 });

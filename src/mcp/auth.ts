@@ -5,6 +5,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { assertOwnerOnlyAcl, type AclReader } from './acl.js';
 
 export const MIN_TOKEN_LENGTH = 32;
 
@@ -23,6 +24,8 @@ export interface SecretFileOptions {
   uid?: number;
   /** Refuse a symlink as the last path component (files Edu writes itself). */
   noFollow?: boolean;
+  /** Windows: reads access control lists (tests inject one); default PowerShell Get-Acl. */
+  acl?: AclReader;
 }
 
 const openReadOnly = (file: string, noFollow: boolean) => open(file, constants.O_RDONLY | (noFollow ? (constants.O_NOFOLLOW ?? 0) : 0));
@@ -30,7 +33,9 @@ const openReadOnly = (file: string, noFollow: boolean) => open(file, constants.O
 /**
  * Reads a secret file through one handle: the type, owner and mode checked (fstat) are those of the very file that
  * is read, so swapping the path between check and read changes nothing. On POSIX the file must be a regular file
- * owned by this user and readable only by them. Returns undefined when the file does not exist.
+ * owned by this user and readable only by them. On Windows its access control list must grant access only to the
+ * user, SYSTEM and Administrators (checked by path: Windows offers no handle-based check here); a list that cannot
+ * be read refuses the file. Returns undefined when the file does not exist.
  */
 export async function readOwnerOnlyFile(file: string, label: string, opts: SecretFileOptions = {}): Promise<string | undefined> {
   let handle: SecretFileHandle;
@@ -50,7 +55,7 @@ export async function readOwnerOnlyFile(file: string, label: string, opts: Secre
       const uid = opts.uid ?? process.getuid?.();
       if (uid !== undefined && info.uid !== uid) throw new Error(`${label} must be owned by the user running edu`);
       if (info.mode & 0o077) throw new Error(`${label} must be readable only by its owner (chmod 600)`);
-    }
+    } else await assertOwnerOnlyAcl([{ path: file, label, directory: false }], opts.acl);
     try { return await handle.readFile({ encoding: 'utf8' }); }
     catch { throw new Error(`${label} cannot be read`); }
   } finally {

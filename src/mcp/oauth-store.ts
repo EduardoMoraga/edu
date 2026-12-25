@@ -24,7 +24,11 @@
  * - every write first checks the lock still holds this store's generation, so a store whose lock was taken never
  *   overwrites the new owner's file.
  * - The persisted schema is checked in full on load: one malformed client or token refuses the whole file.
- * - After the rename the directory itself is flushed on POSIX, so the new file survives a power cut.
+ * - After the rename the directory itself is flushed on POSIX, so the new file survives a power cut. A flush the
+ *   platform or file system does not support is skipped; a real I/O failure fails the change (memory still matches
+ *   the file, which is already in place), so a rotation or revocation is never acknowledged when it may be lost.
+ * - On Windows, where mode bits mean nothing, the Edu home (and through inheritance every file Edu creates there)
+ *   and the store file must grant access only to the user, SYSTEM and Administrators.
  *
  * This file lives in the Edu home, beside `profile.json`, never inside a brain: a read-only server still writes it,
  * and still writes no note, cache or ledger.
@@ -32,6 +36,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, link, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { assertOwnerOnlyAcl } from './acl.js';
 import { readOwnerOnlyFile, type SecretFileOptions } from './auth.js';
 
 export const OAUTH_STORE_FILE = 'oauth-store.json';
@@ -83,6 +88,8 @@ export interface StoreIo {
   /** Opens the temporary file; called with flag 'wx' (O_CREAT|O_EXCL) and mode 0600. */
   open(path: string, flag: 'wx', mode: number): Promise<{ writeFile(data: string): Promise<void>; sync(): Promise<void>; close(): Promise<void> }>;
   rename(from: string, to: string): Promise<void>;
+  /** Opens a directory to flush it (POSIX). */
+  openDir?(path: string): Promise<{ sync(): Promise<void>; close(): Promise<void> }>;
 }
 
 const DEFAULT_IO: StoreIo = {
@@ -91,9 +98,23 @@ const DEFAULT_IO: StoreIo = {
     return { writeFile: data => handle.writeFile(data, 'utf8'), sync: () => handle.sync(), close: () => handle.close() };
   },
   rename,
+  openDir: path => open(path, 'r'),
 };
 
-export interface OAuthStoreOptions extends Pick<SecretFileOptions, 'open' | 'uid'> {
+/**
+ * Errors that mean a directory cannot be flushed here at all (the platform or file system has no such operation),
+ * not that a flush failed: skipped. Anything else (EIO, ENOSPC, EROFS, …) leaves the rename's durability unknown.
+ */
+const FLUSH_UNSUPPORTED = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EISDIR', 'EBADF', 'ENOSYS']);
+
+/** The new file is in place, but flushing its directory failed: the change may not survive a crash. */
+export class StoreDurabilityError extends Error {
+  constructor(readonly path: string, readonly code: string) {
+    super(`${path} was written, but its folder could not be flushed (${code}); the change may not survive a crash, so it is not acknowledged`);
+  }
+}
+
+export interface OAuthStoreOptions extends Pick<SecretFileOptions, 'open' | 'uid' | 'acl'> {
   platform?: NodeJS.Platform;
   now?: () => number;
   io?: StoreIo;
@@ -248,6 +269,12 @@ export class OAuthStore {
    */
   static async open(home: string, options: OAuthStoreOptions = {}): Promise<OAuthStore> {
     const store = new OAuthStore(join(home, OAUTH_STORE_FILE), { ...options, platform: options.platform ?? process.platform, now: options.now ?? Date.now });
+    if (store.options.platform === 'win32') {
+      // Every file Edu creates here (store, temporary files, locks) inherits this folder's rules: they must be the
+      // user's alone before anything is written. The store file itself is checked again when it is read.
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      await assertOwnerOnlyAcl([{ path: home, label: 'The Edu home that holds the OAuth store', directory: true }], options.acl);
+    }
     await store.acquire(options.isAlive ?? processAlive);
     try { await store.load(); }
     catch (error) { await store.close(); throw error; }
@@ -365,7 +392,12 @@ export class OAuthStore {
       const draft = stage(this.state);
       const { result, changed } = change(draft);
       if (changed) {
-        await this.write(draft);
+        try { await this.write(draft); }
+        catch (error) {
+          // The file already holds the draft: memory follows it, and the caller still sees the failure.
+          if (error instanceof StoreDurabilityError) this.state = draft;
+          throw error;
+        }
         this.state = draft;
       }
       return result;
@@ -400,8 +432,7 @@ export class OAuthStore {
       throw error;
     }
     // The rename is durable only once the directory entry is: flush the directory (POSIX; Windows has no such call).
-    // The file is already in place, so a failure here is not a failed write.
-    if (this.options.platform !== 'win32') await syncDirectory(dirname(this.path));
+    if (this.options.platform !== 'win32') await syncDirectory(dirname(this.path), this.io.openDir ?? DEFAULT_IO.openDir!);
   }
 
   clientCount(): number { return this.state.clients.size; }
@@ -469,11 +500,13 @@ export class OAuthStore {
   }
 }
 
-async function syncDirectory(dir: string): Promise<void> {
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  try { handle = await open(dir, 'r'); await handle.sync(); }
-  catch { /* some file systems cannot flush a directory; the rename itself already happened */ }
-  finally { await handle?.close().catch(() => undefined); }
+async function syncDirectory(dir: string, openDir: NonNullable<StoreIo['openDir']>): Promise<void> {
+  let handle: Awaited<ReturnType<typeof openDir>> | undefined;
+  try { handle = await openDir(dir); await handle.sync(); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+    if (!FLUSH_UNSUPPORTED.has(code)) throw new StoreDurabilityError(join(dir, OAUTH_STORE_FILE), code);
+  } finally { await handle?.close().catch(() => undefined); }
 }
 
 function dropFamily(draft: State, family: string): boolean {

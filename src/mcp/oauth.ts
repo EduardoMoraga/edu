@@ -956,9 +956,9 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     if (record && record.client_id === client.id) {
       if (record.kind === 'refresh') await this.revokeGrant(record.family);
       else {
-        await this.opts.store.revokeToken(value);
         // The sessions this token opened belong to its grant: they close with it.
-        this.opts.onGrantChanged?.(record.family);
+        try { await this.opts.store.revokeToken(value); }
+        finally { this.opts.onGrantChanged?.(record.family); }
       }
     }
     res.writeHead(200, NO_STORE);
@@ -967,8 +967,9 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
 
   /** Revokes every token of a grant, then lets the HTTP server close its sessions. */
   private async revokeGrant(family: string): Promise<void> {
-    await this.opts.store.revokeFamily(family);
-    this.opts.onGrantChanged?.(family);
+    // Even when the save's durability is uncertain the revocation is live in memory: sessions close either way.
+    try { await this.opts.store.revokeFamily(family); }
+    finally { this.opts.onGrantChanged?.(family); }
   }
 
   private async register(req: IncomingMessage, res: ServerResponse): Promise<void> {

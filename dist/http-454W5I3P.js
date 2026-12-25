@@ -75,6 +75,73 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createHash, timingSafeEqual } from "crypto";
 import { constants } from "fs";
 import { open } from "fs/promises";
+
+// src/mcp/acl.ts
+import { execFile } from "child_process";
+var SID_SYSTEM = "S-1-5-18";
+var SID_ADMINISTRATORS = "S-1-5-32-544";
+var SID_CREATOR_OWNER = "S-1-3-0";
+var SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
+  "$sid = [System.Security.Principal.SecurityIdentifier]",
+  "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "$inheritOnly = [System.Security.AccessControl.PropagationFlags]::InheritOnly",
+  "$out = foreach ($p in @($env:EDU_ACL_PATHS | ConvertFrom-Json)) {",
+  "  $acl = Get-Acl -LiteralPath $p",
+  "  $rules = foreach ($r in $acl.GetAccessRules($true, $true, $sid)) {",
+  "    @{ sid = $r.IdentityReference.Value; type = $r.AccessControlType.ToString(); inheritOnly = (($r.PropagationFlags -band $inheritOnly) -ne 0) }",
+  "  }",
+  "  @{ path = $p; owner = $acl.GetOwner($sid).Value; user = $user; rules = @($rules) }",
+  "}",
+  "ConvertTo-Json -InputObject @($out) -Compress -Depth 5"
+].join("; ");
+var asArray = (value) => value == null ? [] : Array.isArray(value) ? value : [value];
+var readWindowsAcls = (paths) => new Promise((resolve2, reject) => {
+  execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT], {
+    env: { ...process.env, EDU_ACL_PATHS: JSON.stringify(paths) },
+    timeout: 2e4,
+    windowsHide: true,
+    maxBuffer: 1024 * 1024
+  }, (error, stdout) => {
+    if (error) {
+      reject(new Error("PowerShell Get-Acl failed"));
+      return;
+    }
+    try {
+      const infos = asArray(JSON.parse(stdout)).map((info) => ({ ...info, rules: asArray(info.rules) }));
+      if (infos.length !== paths.length || infos.some((info) => typeof info.owner !== "string" || typeof info.user !== "string")) throw new Error("unexpected");
+      resolve2(infos);
+    } catch {
+      reject(new Error("PowerShell Get-Acl returned unreadable output"));
+    }
+  });
+});
+function aclProblem(info, directory) {
+  const trusted = [info.user, SID_SYSTEM, SID_ADMINISTRATORS];
+  if (!trusted.includes(info.owner)) return `is owned by another account (${info.owner})`;
+  const allowed = /* @__PURE__ */ new Set([...trusted, ...directory ? [SID_CREATOR_OWNER] : []]);
+  const foreign = [...new Set(info.rules.filter((rule) => rule.type === "Allow" && (directory || !rule.inheritOnly) && !allowed.has(rule.sid)).map((rule) => rule.sid))];
+  return foreign.length ? `grants access to other accounts (${foreign.join(", ")})` : void 0;
+}
+async function assertOwnerOnlyAcl(targets, reader = readWindowsAcls) {
+  if (!targets.length) return;
+  let infos;
+  try {
+    infos = await reader(targets.map((target) => target.path));
+  } catch (error) {
+    throw new Error(`${targets.map((target) => target.label).join(" and ")}: cannot verify its Windows access rules (${error.message}); refusing to use it unverified`);
+  }
+  targets.forEach((target, index) => {
+    const info = infos[index];
+    const problem = info ? aclProblem(info, target.directory) : "has no readable access rules";
+    if (problem) {
+      const perm = target.directory ? "(OI)(CI)F" : "F";
+      throw new Error(`${target.label} ${problem}; on Windows it must be accessible only to you, SYSTEM and Administrators. Fix: icacls "${target.path}" /inheritance:r /grant:r "%USERNAME%:${perm}" "*${SID_SYSTEM}:${perm}" "*${SID_ADMINISTRATORS}:${perm}"`);
+    }
+  });
+}
+
+// src/mcp/auth.ts
 var MIN_TOKEN_LENGTH = 32;
 var openReadOnly = (file, noFollow) => open(file, constants.O_RDONLY | (noFollow ? constants.O_NOFOLLOW ?? 0 : 0));
 async function readOwnerOnlyFile(file, label, opts = {}) {
@@ -99,7 +166,7 @@ async function readOwnerOnlyFile(file, label, opts = {}) {
       const uid = opts.uid ?? process.getuid?.();
       if (uid !== void 0 && info.uid !== uid) throw new Error(`${label} must be owned by the user running edu`);
       if (info.mode & 63) throw new Error(`${label} must be readable only by its owner (chmod 600)`);
-    }
+    } else await assertOwnerOnlyAcl([{ path: file, label, directory: false }], opts.acl);
     try {
       return await handle.readFile({ encoding: "utf8" });
     } catch {
@@ -155,7 +222,18 @@ var DEFAULT_IO = {
     const handle = await open2(path, flag, mode);
     return { writeFile: (data) => handle.writeFile(data, "utf8"), sync: () => handle.sync(), close: () => handle.close() };
   },
-  rename
+  rename,
+  openDir: (path) => open2(path, "r")
+};
+var FLUSH_UNSUPPORTED = /* @__PURE__ */ new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EPERM", "EISDIR", "EBADF", "ENOSYS"]);
+var StoreDurabilityError = class extends Error {
+  constructor(path, code) {
+    super(`${path} was written, but its folder could not be flushed (${code}); the change may not survive a crash, so it is not acknowledged`);
+    this.path = path;
+    this.code = code;
+  }
+  path;
+  code;
 };
 function processAlive(pid) {
   try {
@@ -285,6 +363,10 @@ var OAuthStore = class _OAuthStore {
    */
   static async open(home, options = {}) {
     const store = new _OAuthStore(join(home, OAUTH_STORE_FILE), { ...options, platform: options.platform ?? process.platform, now: options.now ?? Date.now });
+    if (store.options.platform === "win32") {
+      await mkdir(home, { recursive: true, mode: 448 });
+      await assertOwnerOnlyAcl([{ path: home, label: "The Edu home that holds the OAuth store", directory: true }], options.acl);
+    }
     await store.acquire(options.isAlive ?? processAlive);
     try {
       await store.load();
@@ -399,7 +481,12 @@ var OAuthStore = class _OAuthStore {
       const draft = stage(this.state);
       const { result, changed } = change(draft);
       if (changed) {
-        await this.write(draft);
+        try {
+          await this.write(draft);
+        } catch (error) {
+          if (error instanceof StoreDurabilityError) this.state = draft;
+          throw error;
+        }
         this.state = draft;
       }
       return result;
@@ -431,7 +518,7 @@ var OAuthStore = class _OAuthStore {
       await rm(temp, { force: true }).catch(() => void 0);
       throw error;
     }
-    if (this.options.platform !== "win32") await syncDirectory(dirname(this.path));
+    if (this.options.platform !== "win32") await syncDirectory(dirname(this.path), this.io.openDir ?? DEFAULT_IO.openDir);
   }
   clientCount() {
     return this.state.clients.size;
@@ -494,12 +581,14 @@ var OAuthStore = class _OAuthStore {
     return this.exclusive((draft) => ({ result: void 0, changed: dropFamily(draft, family) }));
   }
 };
-async function syncDirectory(dir) {
+async function syncDirectory(dir, openDir) {
   let handle;
   try {
-    handle = await open2(dir, "r");
+    handle = await openDir(dir);
     await handle.sync();
-  } catch {
+  } catch (error) {
+    const code = error.code ?? "unknown error";
+    if (!FLUSH_UNSUPPORTED.has(code)) throw new StoreDurabilityError(join(dir, OAUTH_STORE_FILE), code);
   } finally {
     await handle?.close().catch(() => void 0);
   }
@@ -1361,8 +1450,11 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     if (record && record.client_id === client.id) {
       if (record.kind === "refresh") await this.revokeGrant(record.family);
       else {
-        await this.opts.store.revokeToken(value);
-        this.opts.onGrantChanged?.(record.family);
+        try {
+          await this.opts.store.revokeToken(value);
+        } finally {
+          this.opts.onGrantChanged?.(record.family);
+        }
       }
     }
     res.writeHead(200, NO_STORE);
@@ -1370,8 +1462,11 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
   }
   /** Revokes every token of a grant, then lets the HTTP server close its sessions. */
   async revokeGrant(family) {
-    await this.opts.store.revokeFamily(family);
-    this.opts.onGrantChanged?.(family);
+    try {
+      await this.opts.store.revokeFamily(family);
+    } finally {
+      this.opts.onGrantChanged?.(family);
+    }
   }
   async register(req, res) {
     if (!isJson(req)) throw new OAuthError("invalid_client_metadata", "send application/json");
@@ -1947,4 +2042,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-2DHCSFQB.js.map
+//# sourceMappingURL=http-454W5I3P.js.map
