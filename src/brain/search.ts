@@ -35,6 +35,7 @@ const KIND_CUES: ReadonlyArray<readonly [kind: string, words: readonly string[]]
   ['hypothesis', ['hypothesis', 'hypotheses', 'suspect', 'suspicion', 'hipotesis', 'sospecha', 'sospechamos', 'theory', 'teoria']],
 ];
 const KIND_BOOST = 0.15;
+const CUE_WORDS = new Set(KIND_CUES.flatMap(([, words]) => words));
 /**
  * Score × EPISODE_WEIGHT for episodic notes (session logs). A session mentions many topics in passing; the
  * decision, lesson or canonical note distilled from it is the better answer when both match a question.
@@ -60,7 +61,19 @@ export interface SearchOptions {
   similarity?: boolean;
   /** How many hits to return when it differs from `limit` (which still decides when the typo fallback runs). */
   depth?: number;
+  /**
+   * Answer-coverage floor (see `answerCoverage`): when the best hit covers less of the question, there is no answer
+   * and the result is empty; hits under half the floor are dropped. 0 or unset: no floor. `brain.recall` uses
+   * ANSWER_COVERAGE_FLOOR. A note named by id or alias skips it.
+   */
+  minAnswerCoverage?: number;
 }
+
+/** Default answer-coverage floor of `brain.recall`: the best note must cover 30% of the question's information. */
+export const ANSWER_COVERAGE_FLOOR = 0.3;
+/** Below this many notes IDF is noise: the floor becomes a third of the question's content words, unweighted. */
+const SMALL_BRAIN = 20;
+const SMALL_BRAIN_SHARE = 1 / 3;
 
 export function isOperationalNote(note: Note): boolean {
   return !note.meta.superseded_by && !['retired', 'reverted', 'superseded'].includes(note.meta.status ?? '')
@@ -257,6 +270,37 @@ function addFuzzyFeatures(units: QueryUnit[], docs: Doc[]): boolean {
   return added;
 }
 
+/**
+ * How much of the question a note answers, for the answer floor. Each query unit weighs its IDF, and a word no note
+ * contains keeps the highest IDF: an unknown word is the strongest sign the brain has no answer. A matched unit
+ * counts its feature weight (exact 1, bridge, typo). Kind words ("what did we decide") count only when the note
+ * also matches a content word. In a small brain the share of content units matched replaces the IDF weighting.
+ */
+function answerCoverage(units: QueryUnit[], docs: Doc[], floor: number): { of: (vector: DocVector) => number; floor: number } {
+  const idf = (df: number) => Math.log(1 + (docs.length - df + 0.5) / (df + 0.5));
+  const unitIdf = units.map(unit => {
+    const dfs = unit.features.filter(({ weight }) => weight === 1)
+      .map(({ term }) => docs.reduce((count, doc) => count + (doc.vector.tf.has(term) ? 1 : 0), 0)).filter(Boolean);
+    return idf(dfs.length ? Math.min(...dfs) : 0);
+  });
+  const total = unitIdf.reduce((sum, value) => sum + value, 0);
+  // A question made only of kind words ("Theory", "decisions") names its topic with them: they count as content.
+  const kindOnly = units.every(unit => unit.words.every(word => CUE_WORDS.has(word)));
+  const cue = units.map(unit => !kindOnly && unit.words.every(word => CUE_WORDS.has(word)));
+  const content = cue.filter(isCue => !isCue).length;
+  const small = docs.length < SMALL_BRAIN && content > 0;
+  return {
+    floor: small ? SMALL_BRAIN_SHARE : floor,
+    of: vector => {
+      const weight = units.map(unit => Math.max(0, ...unit.features.filter(({ term }) => vector.tf.has(term)).map(feature => feature.weight)));
+      const matched = weight.filter((value, index) => value && !cue[index]).length;
+      if (small) return matched / content;
+      if (!total) return 0;
+      return weight.reduce((sum, value, index) => sum + (cue[index] && !matched ? 0 : value * unitIdf[index]!), 0) / total;
+    },
+  };
+}
+
 /** The score of a note named by its exact id, alias or legacy id: above any lexical score. */
 export const NAMED_SCORE = 1_000_000;
 
@@ -289,7 +333,14 @@ export function rankNotes(query: string, notes: Note[], now = new Date(), limit 
       * (note.meta.tier === 'episodic' ? EPISODE_WEIGHT : 1);
     return { note, score: bm25 * shape * (0.5 + w), why: `Matched ${matched.join(', ')}; learned weight ${w.toFixed(2)}.`, reason: { matched, weight: w } };
   });
-  return ranked.sort((a, b) => b.score - a.score || a.note.meta.id.localeCompare(b.note.meta.id)).slice(0, Math.max(0, options.depth ?? limit)).map(hit => {
+  let ordered = ranked.sort((a, b) => b.score - a.score || a.note.meta.id.localeCompare(b.note.meta.id));
+  // The floor filters, it never reorders: a query that passes ranks exactly as without it.
+  if ((options.minAnswerCoverage ?? 0) > 0 && ordered.length && !ordered.some(hit => hit.score >= NAMED_SCORE)) {
+    const coverage = answerCoverage(units, docs, options.minAnswerCoverage!);
+    if (coverage.of(docVector(ordered[0]!.note)) < coverage.floor) return [];
+    ordered = ordered.filter(hit => coverage.of(docVector(hit.note)) >= coverage.floor / 2);
+  }
+  return ordered.slice(0, Math.max(0, options.depth ?? limit)).map(hit => {
     if (options.includePassages === false) return hit;
     return withPassage(hit, passageFor(hit.note.body, units, 480));
   });

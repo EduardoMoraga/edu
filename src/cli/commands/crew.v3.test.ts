@@ -74,4 +74,13 @@ describe('edu crew approval commands', () => {
     await runCli(captured, ['crew', 'approve', gate.job.id]);
     expect(await gate.decision()).toMatchObject({ requestId: gate.requestId, approve: true });
   });
+
+  it('keeps strict CLI name matching in crew dispatch', async () => {
+    for (const bad of ['Codex', ' codex ']) {
+      const captured = await captureContext();
+      await runCli(captured, ['crew', 'dispatch', bad, 'check']);
+      expect(captured.exitCode).toBe(1);
+      expect(err(captured)).toContain(`Unknown CLI "${bad}"`);
+    }
+  });
 });

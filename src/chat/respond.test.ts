@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,5 +82,26 @@ describe('respond', () => {
   it('classifies only an exact TASK line as a task', async () => {
     const { deps } = await setup(['TASK: Create a file named note.txt containing hello']);
     await expect(respond({ ...deps, message: 'create a file…' })).resolves.toEqual({ kind: 'task', goal: 'Create a file named note.txt containing hello' });
+  });
+
+  it('warns once when EDU.md is a symlink and keeps the target out of the system prompt', async () => {
+    const { deps, requests } = await setup(['Hola', 'Sigo']);
+    const contractPath = join(deps.cwd, '.edu', 'EDU.md');
+    const target = join(deps.cwd, 'secret-target.md');
+    await writeFile(target, 'SECRET-CHAT-TARGET\n');
+    await rm(contractPath);
+    await symlink(target, contractPath);
+    const warnings: string[] = [];
+    const emit = process.emitWarning;
+    process.emitWarning = ((warning: string | Error) => { warnings.push(String(warning)); }) as typeof process.emitWarning;
+    try {
+      await respond({ ...deps, message: 'Hola' });
+      await respond({ ...deps, message: 'Sigo' });
+    } finally {
+      process.emitWarning = emit;
+    }
+    expect(requests[0]?.systemPrompt).not.toContain('SECRET-CHAT-TARGET');
+    expect(requests[1]?.systemPrompt).not.toContain('SECRET-CHAT-TARGET');
+    expect(warnings.filter(warning => warning.includes('chat contract skipped'))).toHaveLength(1);
   });
 });

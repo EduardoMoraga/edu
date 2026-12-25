@@ -19,7 +19,7 @@ export function createEduMcpServer(opts: EduMcpOptions): McpServer {
   const profile = opts.toolProfile ?? 'full';
   if (profile !== 'full' && profile !== 'memory') throw new Error('Unknown MCP tool profile; use full or memory');
   const version = packageVersion();
-  const server = new McpServer({ name: 'edu', version });
+  const server = new McpServer({ name: 'edu', version }, opts.instructions ? { instructions: opts.instructions } : undefined);
   const { context, listed } = createToolContext(server, opts, profile, version);
 
   // Registration order is the tools/list order. The memory profile drops the crew and orchestration tools.

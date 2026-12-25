@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { join, parse } from 'node:path';
+import { afterEach, beforeEach, vi, describe, expect, it } from 'vitest';
 import { applySetup, planSetup, uninstallSetup, type SetupCommand, type SetupRunner } from './index.js';
 import { captureNativeProvenance } from './native-provenance.js';
 import { eduOwnedRoot, resolvesInPlace, samePath, tree } from './native-files.js';
@@ -9,6 +9,12 @@ import { eduOwnedRoot, resolvesInPlace, samePath, tree } from './native-files.js
 const packageRoot = process.cwd();
 const templatesDir = join(packageRoot, 'templates');
 const dirs: string[] = [];
+// Exercise the defaults relative to each fixture's explicit home.
+beforeEach(() => {
+  vi.stubEnv('EDU_HOME', undefined);
+  vi.stubEnv('CODEX_HOME', undefined);
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 async function tempDir(): Promise<string> { const dir = await mkdtemp(join(tmpdir(), 'edu-registration-')); dirs.push(dir); return dir; }
 const record = async (home: string) => JSON.parse(await readFile(join(home, '.edu/plugin-setup.json'), 'utf8')) as { native: string[] };
@@ -65,6 +71,8 @@ describe('symlinked ancestors (macOS /var → /private/var)', () => {
     await mkdir(join(base, 'real/home/.codex'), { recursive: true });
     await symlink(join(base, 'real'), join(base, 'alias'));
     const home = join(base, 'alias/home');
+    // Provenance walks every ancestor of cwd, including the account home on developer checkouts.
+    vi.spyOn(process, 'cwd').mockReturnValue(parse(home).root);
     await writeFile(join(home, '.codex/config.toml'), 'model = "x"\n');
     const listing = JSON.stringify({ installed: [{ pluginId: 'edu@edu' }] });
     const runner: SetupRunner = async () => ({ exitCode: 0, stdout: listing });
