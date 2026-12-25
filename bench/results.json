@@ -1,11 +1,11 @@
 {
   "schema": "edu-v8-benchmark-results/2",
-  "generatedAt": "2026-12-25T04:51:46.839Z",
+  "generatedAt": "2026-12-25T05:12:58.336Z",
   "pinnedEvaluationDate": "2026-12-25T00:00:00.000Z",
   "command": "npm run build && node --experimental-strip-types bench/run.ts",
   "environment": {
     "eduPackageVersion": "7.1.0",
-    "gitSha": "bb45bc5",
+    "gitSha": "3073685",
     "os": "macOS 26.6.2 (arm64)",
     "cpu": "Apple M3 Pro",
     "ramGb": 18,
@@ -43,12 +43,12 @@
     "heldOutNegativeQueriesCount": 10
   },
   "timeToFirstUse": {
-    "coldInitMs": 134.85,
-    "copyCorpus50NotesMs": 7.35,
-    "maintainIndexMs": 140.87,
-    "firstBriefMs": 119.76,
-    "firstRecallMs": 137.77,
-    "totalTimeToFirstUseMs": 540.65
+    "coldInitMs": 149.49,
+    "copyCorpus50NotesMs": 8.36,
+    "maintainIndexMs": 154.8,
+    "firstBriefMs": 133.95,
+    "firstRecallMs": 128.59,
+    "totalTimeToFirstUseMs": 575.23
   },
   "installSteps": {
     "eduV8DesktopMcpb": {
@@ -116,9 +116,9 @@
         },
         "supersededLeakQueries": 0,
         "latencyMs": {
-          "p50": 1.62,
-          "p95": 2.73,
-          "mean": 1.75
+          "p50": 1.82,
+          "p95": 3.08,
+          "mean": 1.95
         }
       },
       "byCategory": {
@@ -238,7 +238,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.01
+          "latencyMs": 2.04
         },
         {
           "id": "q02",
@@ -311,7 +311,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.64
+          "latencyMs": 2.78
         },
         {
           "id": "q03",
@@ -361,7 +361,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.9
+          "latencyMs": 2.03
         },
         {
           "id": "q04",
@@ -438,7 +438,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.9
+          "latencyMs": 2.29
         },
         {
           "id": "q05",
@@ -498,7 +498,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.89
+          "latencyMs": 1.96
         },
         {
           "id": "q06",
@@ -571,7 +571,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.33
+          "latencyMs": 3.04
         },
         {
           "id": "q07",
@@ -639,7 +639,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.31
+          "latencyMs": 2.97
         },
         {
           "id": "q08",
@@ -693,7 +693,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.77
+          "latencyMs": 1.95
         },
         {
           "id": "q09",
@@ -752,7 +752,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.84
+          "latencyMs": 2.15
         },
         {
           "id": "q10",
@@ -823,7 +823,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.62
+          "latencyMs": 1.82
         },
         {
           "id": "q11",
@@ -887,7 +887,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.77
+          "latencyMs": 2.13
         },
         {
           "id": "q12",
@@ -955,7 +955,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.63
+          "latencyMs": 1.87
         },
         {
           "id": "q13",
@@ -1033,7 +1033,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.68
+          "latencyMs": 1.84
         },
         {
           "id": "q14",
@@ -1103,7 +1103,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.52
+          "latencyMs": 1.72
         },
         {
           "id": "q15",
@@ -1171,7 +1171,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.67
+          "latencyMs": 1.78
         },
         {
           "id": "q16",
@@ -1247,7 +1247,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.59
+          "latencyMs": 1.65
         },
         {
           "id": "q17",
@@ -1261,7 +1261,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.33
+          "latencyMs": 1.37
         },
         {
           "id": "q18",
@@ -1275,7 +1275,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.29
+          "latencyMs": 1.44
         },
         {
           "id": "q19",
@@ -1289,7 +1289,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.66
+          "latencyMs": 4.04
         },
         {
           "id": "q20",
@@ -1303,7 +1303,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 2.73
+          "latencyMs": 3.08
         },
         {
           "id": "q21",
@@ -1317,7 +1317,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.32
+          "latencyMs": 1.87
         },
         {
           "id": "q22",
@@ -1331,7 +1331,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.38
+          "latencyMs": 1.51
         },
         {
           "id": "q23",
@@ -1378,7 +1378,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 1.56
+          "latencyMs": 1.66
         },
         {
           "id": "q24",
@@ -1392,7 +1392,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.28
+          "latencyMs": 1.4
         },
         {
           "id": "q25",
@@ -1420,7 +1420,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.34
+          "latencyMs": 1.48
         },
         {
           "id": "q27",
@@ -1434,7 +1434,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.26
+          "latencyMs": 1.34
         },
         {
           "id": "q28",
@@ -1448,7 +1448,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.36
+          "latencyMs": 1.39
         },
         {
           "id": "q29",
@@ -1462,7 +1462,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.18
+          "latencyMs": 1.33
         },
         {
           "id": "q30",
@@ -1476,48 +1476,48 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 1.25
+          "latencyMs": 1.39
         }
       ]
     },
     "eduV8ColdCliLatencyMs": {
       "samples": 30,
-      "p50": 108.21,
-      "p95": 120.84,
-      "mean": 110.63,
-      "min": 103.33,
-      "max": 149.18,
+      "p50": 118.39,
+      "p95": 147.56,
+      "mean": 122.48,
+      "min": 114.88,
+      "max": 163.14,
       "rawSamplesMs": [
-        119.147,
-        109.415,
-        106.506,
-        105.296,
-        106.489,
-        108.627,
-        120.837,
-        149.18,
-        114.162,
-        112.129,
-        107.793,
-        108.21,
-        112.003,
-        106.134,
-        111.081,
-        110.857,
-        116.796,
-        104.873,
-        105.74,
-        109.306,
-        106.079,
-        103.331,
-        104.432,
-        107.21,
-        113.434,
-        114.57,
-        106.063,
-        105.221,
-        105.021,
-        108.932
+        126.494,
+        115.386,
+        114.882,
+        118.388,
+        147.56,
+        121.428,
+        120.699,
+        126.443,
+        121.082,
+        122.326,
+        127.71,
+        133.015,
+        121.389,
+        116.689,
+        117.116,
+        117.124,
+        116.712,
+        116.843,
+        117.371,
+        125.635,
+        163.14,
+        117.75,
+        117.942,
+        115.754,
+        117.208,
+        119.176,
+        117.857,
+        115.835,
+        123.052,
+        122.514
       ]
     },
     "naiveSubstringBaseline": {
@@ -1548,9 +1548,9 @@
         },
         "supersededLeakQueries": 6,
         "latencyMs": {
-          "p50": 3.39,
-          "p95": 3.65,
-          "mean": 3.39
+          "p50": 3.04,
+          "p95": 3.79,
+          "mean": 3.1
         }
       },
       "byCategory": {
@@ -1669,7 +1669,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.71
+          "latencyMs": 3.13
         },
         {
           "id": "q02",
@@ -1742,7 +1742,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.54
+          "latencyMs": 3.34
         },
         {
           "id": "q03",
@@ -1810,7 +1810,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.41
+          "latencyMs": 3.01
         },
         {
           "id": "q04",
@@ -1892,7 +1892,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.34
+          "latencyMs": 2.77
         },
         {
           "id": "q05",
@@ -1974,7 +1974,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.51
+          "latencyMs": 3.11
         },
         {
           "id": "q06",
@@ -2056,7 +2056,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.57
+          "latencyMs": 3.27
         },
         {
           "id": "q07",
@@ -2131,7 +2131,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.65
+          "latencyMs": 3.5
         },
         {
           "id": "q08",
@@ -2203,7 +2203,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.31
+          "latencyMs": 2.83
         },
         {
           "id": "q09",
@@ -2268,7 +2268,7 @@
           "reciprocalRank": 0.5,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.4
+          "latencyMs": 2.73
         },
         {
           "id": "q10",
@@ -2305,7 +2305,7 @@
           "reciprocalRank": 0,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.3
+          "latencyMs": 2.77
         },
         {
           "id": "q11",
@@ -2372,7 +2372,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.39
+          "latencyMs": 3.04
         },
         {
           "id": "q12",
@@ -2450,7 +2450,7 @@
           "supersededLeaked": [
             "D-use-timescaledb-for-harbor-rollups"
           ],
-          "latencyMs": 3.41
+          "latencyMs": 3.32
         },
         {
           "id": "q13",
@@ -2532,7 +2532,7 @@
           "supersededLeaked": [
             "D-hs256-shared-secret-tokens"
           ],
-          "latencyMs": 3.41
+          "latencyMs": 2.86
         },
         {
           "id": "q14",
@@ -2604,7 +2604,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.41
+          "latencyMs": 3.14
         },
         {
           "id": "q15",
@@ -2672,7 +2672,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.28
+          "latencyMs": 2.88
         },
         {
           "id": "q16",
@@ -2744,7 +2744,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.29
+          "latencyMs": 3.16
         },
         {
           "id": "q17",
@@ -2805,7 +2805,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.34
+          "latencyMs": 2.94
         },
         {
           "id": "q18",
@@ -2866,7 +2866,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.25
+          "latencyMs": 2.81
         },
         {
           "id": "q19",
@@ -2880,7 +2880,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.3
+          "latencyMs": 2.63
         },
         {
           "id": "q20",
@@ -2894,7 +2894,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.19
+          "latencyMs": 2.69
         },
         {
           "id": "q21",
@@ -2957,7 +2957,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.57
+          "latencyMs": 3.79
         },
         {
           "id": "q22",
@@ -3022,7 +3022,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.38
+          "latencyMs": 3.23
         },
         {
           "id": "q23",
@@ -3092,7 +3092,7 @@
           "supersededLeaked": [
             "D-use-timescaledb-for-harbor-rollups"
           ],
-          "latencyMs": 3.43
+          "latencyMs": 2.8
         },
         {
           "id": "q24",
@@ -3158,7 +3158,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.24
+          "latencyMs": 2.83
         },
         {
           "id": "q25",
@@ -3230,7 +3230,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.4
+          "latencyMs": 2.98
         },
         {
           "id": "q26",
@@ -3294,7 +3294,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.22
+          "latencyMs": 3.33
         },
         {
           "id": "q27",
@@ -3361,7 +3361,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.43
+          "latencyMs": 3.06
         },
         {
           "id": "q28",
@@ -3430,7 +3430,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.65
+          "latencyMs": 3.37
         },
         {
           "id": "q29",
@@ -3464,7 +3464,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.15
+          "latencyMs": 3.13
         },
         {
           "id": "q30",
@@ -3527,7 +3527,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.36
+          "latencyMs": 4.49
         }
       ]
     }
@@ -3537,175 +3537,175 @@
       "querySubset": "q01-q20 (2 passes = 40 calls)",
       "stdio": {
         "samples": 40,
-        "p50": 1.88,
-        "p95": 2.66,
+        "p50": 1.86,
+        "p95": 2.68,
         "mean": 1.97,
-        "min": 1.22,
-        "max": 2.76,
+        "min": 1.19,
+        "max": 3.37,
         "rawSamplesMs": [
-          1.833,
-          1.98,
-          1.736,
-          1.707,
-          1.729,
-          1.929,
-          1.884,
-          1.912,
-          1.677,
-          1.654,
-          1.778,
-          1.701,
-          1.75,
-          1.549,
+          2.071,
+          2.283,
+          2.522,
+          1.86,
+          2.149,
+          3.37,
+          2.098,
+          1.738,
+          1.753,
+          1.892,
+          1.836,
+          1.99,
+          2.201,
+          1.905,
+          2.077,
+          2.042,
+          1.781,
+          1.458,
+          2.896,
+          2.677,
+          2.365,
+          1.872,
+          2.442,
+          1.658,
+          1.711,
+          1.854,
+          1.777,
+          1.801,
+          1.643,
           1.847,
-          2.763,
-          1.606,
-          1.222,
-          2.678,
-          2.475,
-          2.074,
-          2.147,
-          2.133,
-          1.83,
-          2.014,
-          2.107,
-          2.123,
-          1.797,
-          1.793,
-          2.017,
-          1.796,
-          1.73,
-          2.094,
-          2.155,
-          2.197,
-          2.282,
-          1.795,
-          2.054,
-          2.658,
-          2.403
+          1.559,
+          1.622,
+          2.272,
+          1.605,
+          1.475,
+          1.653,
+          1.189,
+          1.287,
+          2.154,
+          2.443
         ]
       },
       "http": {
         "samples": 40,
-        "p50": 2.83,
-        "p95": 3.85,
-        "mean": 2.91,
+        "p50": 2.66,
+        "p95": 4.64,
+        "mean": 2.83,
         "min": 1.72,
-        "max": 4.35,
+        "max": 5.11,
         "rawSamplesMs": [
-          3.854,
-          3.831,
-          2.974,
-          2.829,
-          2.404,
-          2.545,
-          2.537,
-          2.153,
-          2.057,
-          2.302,
-          2.429,
-          2.155,
-          2.18,
-          2.085,
-          2.402,
-          2.312,
-          2.057,
-          1.717,
-          4.347,
-          3.607,
-          3.15,
-          3.059,
-          4.15,
-          3.742,
-          2.786,
-          3.017,
-          2.909,
-          2.645,
-          3.471,
-          3.103,
-          2.403,
-          3.044,
-          3.564,
-          3.545,
-          3.369,
-          2.72,
-          3.079,
-          2.61,
-          3.555,
-          3.681
+          4.644,
+          4.741,
+          3.828,
+          3.767,
+          2.658,
+          2.746,
+          2.941,
+          2.435,
+          2.291,
+          2.796,
+          2.756,
+          2.693,
+          3.12,
+          2.526,
+          2.903,
+          2.658,
+          2.182,
+          2.126,
+          5.109,
+          3.771,
+          2.699,
+          2.551,
+          2.866,
+          2.523,
+          2.321,
+          2.533,
+          2.758,
+          2.51,
+          2.838,
+          2.985,
+          2.152,
+          2.224,
+          2.458,
+          2.16,
+          2.319,
+          2.064,
+          1.765,
+          1.718,
+          3.519,
+          3.742
         ]
       },
       "overheadMs": {
-        "p50": 0.95,
-        "p95": 1.19,
-        "mean": 0.94
+        "p50": 0.8,
+        "p95": 1.96,
+        "mean": 0.86
       }
     },
     "eduBrief": {
       "stdio": {
         "samples": 20,
-        "p50": 6.72,
-        "p95": 11.6,
-        "mean": 7.58,
-        "min": 6.53,
-        "max": 15.44,
+        "p50": 7.64,
+        "p95": 8.93,
+        "mean": 7.91,
+        "min": 6.92,
+        "max": 11.47,
         "rawSamplesMs": [
-          15.44,
-          11.601,
-          9.537,
-          7.366,
-          6.939,
-          6.796,
-          6.901,
-          6.76,
-          6.659,
-          6.717,
-          6.551,
-          6.962,
-          6.662,
-          6.694,
-          6.526,
-          6.649,
-          6.666,
-          6.949,
-          6.627,
-          6.598
+          11.474,
+          7.937,
+          7.285,
+          7.669,
+          7.673,
+          8.069,
+          8.929,
+          8.363,
+          8.457,
+          8.442,
+          7.474,
+          7.636,
+          7.44,
+          6.923,
+          7.182,
+          7.15,
+          7.14,
+          7.577,
+          8.221,
+          7.095
         ]
       },
       "http": {
         "samples": 20,
-        "p50": 12.65,
-        "p95": 16.36,
-        "mean": 13.21,
-        "min": 11.83,
-        "max": 20.66,
+        "p50": 14.02,
+        "p95": 17.15,
+        "mean": 14.51,
+        "min": 12.84,
+        "max": 18.55,
         "rawSamplesMs": [
-          20.657,
-          16.363,
-          15.044,
-          13.622,
-          12.853,
-          12.814,
-          12.76,
-          12.855,
-          12.77,
-          12.652,
-          12.645,
-          12.585,
-          12.694,
-          11.927,
-          12.032,
-          12.337,
-          11.936,
-          11.865,
-          12.051,
-          11.832
+          18.545,
+          14.82,
+          14.416,
+          16.146,
+          14.023,
+          14.967,
+          15.185,
+          14.348,
+          17.151,
+          16.119,
+          14.87,
+          13.949,
+          13.535,
+          12.895,
+          13.253,
+          13.982,
+          13.006,
+          13.189,
+          13.048,
+          12.838
         ]
       },
       "overheadMs": {
-        "p50": 5.93,
-        "p95": 4.76,
-        "mean": 5.63
+        "p50": 6.38,
+        "p95": 8.22,
+        "mean": 6.6
       }
     }
   }
