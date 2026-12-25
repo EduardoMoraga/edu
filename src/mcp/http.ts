@@ -314,7 +314,10 @@ export async function assertBrainsBelongToProfile(
   }
 }
 
-/** `active`: requests in progress on the session (a long tool call); the idle sweep never closes an active session. */
+/**
+ * `active`: requests in progress on the session (a long tool call) and its open event stream (GET); the idle
+ * sweep never closes an active session.
+ */
 interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number; active: number }
 
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
@@ -354,9 +357,19 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     const base = getCapabilities();
     return JSON.stringify({ ...base, toolProfile, limitations: [...base.limitations, `Served over HTTP, ${access}; MCP roots do not change the workspace`] });
   };
+  // Tool calls still running, wherever their request went: a call outlives its connection when shutdown drops it.
+  let toolsRunning = 0;
+  let toolsIdle: (() => void)[] = [];
+  const trackCall = async <T>(run: () => Promise<T>): Promise<T> => {
+    toolsRunning++;
+    try { return await run(); }
+    finally {
+      if (--toolsRunning === 0) { const waiting = toolsIdle; toolsIdle = []; waiting.forEach(done => done()); }
+    }
+  };
   const newServer = () => createEduMcpServer({
     locations: served.locations, now: opts.now, env, workspace: served.workspace, capabilities, toolProfile,
-    policy: opts.policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath,
+    policy: opts.policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath, trackCall,
     ...(opts.crewOptions ? { crewOptions: opts.crewOptions } : {}),
   });
 
@@ -407,11 +420,10 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       const session = sessions.get(sessionId);
       if (!session) return rpcError(res, 404, 'Session not found');
       session.lastSeen = Date.now();
-      if (req.method !== 'GET') {
-        // Counted until the response ends, which for a tool call answered over SSE is after handleRequest returns.
-        session.active++;
-        res.once('close', () => { session.active--; session.lastSeen = Date.now(); });
-      }
+      // Counted until the response ends: for a tool call answered over SSE that is after handleRequest returns,
+      // and an open event stream (GET) keeps its session alive for as long as the client holds it.
+      session.active++;
+      res.once('close', () => { session.active--; session.lastSeen = Date.now(); });
       return session.transport.handleRequest(req, res);
     }
     if (req.method !== 'POST') return rpcError(res, 400, 'Bad Request: Mcp-Session-Id header is required');
@@ -468,8 +480,9 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
 
   /**
    * Graceful shutdown, in order: stop accepting connections and new requests, let requests in progress finish
-   * (up to drainMs), close the MCP sessions, drop the remaining connections, and only then let note-cache saves
-   * resume: a read-only server must not write while any of its work is still running.
+   * (up to drainMs), close the MCP sessions, drop the remaining connections, wait for every tool call that is
+   * still running (a dropped connection does not stop one), and only then let note-cache saves resume: a
+   * read-only server must not write while any of its work is still running.
    */
   let closed: Promise<void> | undefined;
   const shutdown = async () => {
@@ -489,6 +502,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     await Promise.all(open.map(session => session.server.close().catch(() => undefined)));
     http.closeAllConnections();
     await stopped;
+    if (toolsRunning > 0) await new Promise<void>(done => toolsIdle.push(done));
     releaseCache();
   };
 

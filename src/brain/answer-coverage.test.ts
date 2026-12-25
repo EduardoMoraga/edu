@@ -63,6 +63,14 @@ describe('answer-coverage floor', () => {
     expect(gated('what did we decide about Kafka compression')[0]).toBe('D-kafka-compression');
   });
 
+  it('answers a question made only of kind words, such as a note titled "Theory"', () => {
+    const titled = [...brain, note('H-theory', 'Theory', 'Our working theory: cold caches explain the Monday latency spike.', { kind: 'hypothesis' })];
+    expect(gated('Theory', titled)[0]).toBe('H-theory');
+    expect(gated('theory', titled)).toEqual(plain('theory', titled));
+    // A kind word next to a topic the brain lacks still answers nothing.
+    expect(gated('theory about Snowflake warehouses', titled)).toEqual([]);
+  });
+
   it('answers a Spanish question through the concept bridge', () => {
     expect(gated('almacenamiento columnar para dashboards')[0]).toBe('D-clickhouse-rollups');
   });
