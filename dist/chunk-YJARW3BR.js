@@ -1,7 +1,7 @@
 import {
   lessonCount,
   openWorkspace
-} from "./chunk-JDL2ITN2.js";
+} from "./chunk-7UQZ2JLB.js";
 import {
   getGlyphs,
   renderStatusline
@@ -60,4 +60,4 @@ export {
   parseJsonObject,
   statuslineText
 };
-//# sourceMappingURL=chunk-2EMW5WCX.js.map
+//# sourceMappingURL=chunk-YJARW3BR.js.map

@@ -2,7 +2,7 @@
  * Test support: a captured, deterministic CliContext and a one-call runner
  * over `createProgram()`. Used only by `*.test.ts` files.
  */
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CommanderError } from 'commander';
@@ -49,6 +49,18 @@ export async function captureContext(opts: CaptureOptions = {}): Promise<Capture
     },
   };
   return captured;
+}
+
+/** Give doctor a working stdio help probe without consulting the machine's installed CLI. */
+export async function stubEduOnPath(captured: Captured): Promise<void> {
+  const bin = join(captured.dirs.home, 'bin');
+  await mkdir(bin, { recursive: true });
+  if (process.platform === 'win32') {
+    await writeFile(join(bin, 'edu.cmd'), '@echo Usage: edu mcp\r\n');
+  } else {
+    await writeFile(join(bin, 'edu'), '#!/bin/sh\necho "Usage: edu mcp"\n', { mode: 0o755 });
+  }
+  captured.ctx.env.PATH = bin;
 }
 
 /** Parses `argv` (without the node/script prefix); CommanderError exits are returned, not thrown. */
