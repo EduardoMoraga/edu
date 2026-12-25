@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { expect, it } from 'vitest';
+import { isolatedEnv } from '../src/test-support/isolation.js';
 import { buildMcpb } from './build-mcpb.js';
 
 // Read through the central directory, as an installer would. No platform unzip or symlinks.
@@ -57,9 +58,10 @@ it('ships a self-contained Node MCPB that starts on stdio and rejects a mismatch
     });
 
     const home = join(root, 'selected home');
+    const env = { ...isolatedEnv(root), SystemRoot: process.env.SystemRoot, EDU_HOME: home, EDU_CEILING_DIRECTORIES: root };
     const run = (profile: string) => spawnSync(process.execPath, manifest.server.mcp_config.args.map((arg: string) => arg.replace('${__dirname}', root)), {
       cwd: root, encoding: 'utf8', timeout: 8000,
-      env: { HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot, EDU_HOME: home, EDU_BUNDLE_PROFILE: profile },
+      env: { ...env, EDU_BUNDLE_PROFILE: profile },
       input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
         params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n',
     });
@@ -67,7 +69,7 @@ it('ships a self-contained Node MCPB that starts on stdio and rejects a mismatch
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).result.serverInfo).toMatchObject({ name: 'edu', version: pkg.version });
     const worker = spawnSync(process.execPath, [join(root, entry), 'crew', 'worker', 'fixture'], {
-      cwd: root, encoding: 'utf8', timeout: 8000, env: { EDU_HOME: home, SystemRoot: process.env.SystemRoot },
+      cwd: root, encoding: 'utf8', timeout: 8000, env,
     });
     expect(worker.stderr).toContain('Crew worker refused');
     const mismatch = run('cheil');
