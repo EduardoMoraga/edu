@@ -113,7 +113,7 @@ describe('v8 migration and security documentation', () => {
     expect(mig).toContain('codex-config.toml.bak');
     expect(mig).toContain('codex-config.absent');
     expect(mig).toContain('diff -u');
-    expect(mig).toContain('git --no-pager diff --no-index --');
+    expect(mig).toContain('git --no-pager -c core.autocrlf=false diff --no-index --');
     expect(mig).not.toContain('Compare-Object');
     expect(mig).toContain('had no `mcp_servers.edu` entry');
     expect(mig).toContain('dotted-key, or inline forms');
@@ -240,21 +240,24 @@ describe('v8 migration and security documentation', () => {
     expect(backupDir2).toBeTruthy();
     expect(backupDir2).not.toBe(backupDir);
 
-    // Order-sensitive git diff detects swapped lines even with $PSNativeCommandUseErrorActionPreference = $true
+    // Order-sensitive git diff detects swapped lines even with $PSNativeCommandUseErrorActionPreference = $true and core.autocrlf = true
+    const gitConfigAutoCrlf = join(realTmp, 'autocrlf.gitconfig');
+    await writeFile(gitConfigAutoCrlf, '[core]\n\tautocrlf = true\n', 'utf8');
+    const autoCrlfEnv = { ...psEnv, EDU_BACKUP: backupDir!, GIT_CONFIG_GLOBAL: gitConfigAutoCrlf, GIT_CONFIG_NOSYSTEM: '1' };
     const strictDiffPs = join(realTmp, 'step5-diff-strict.ps1');
     await writeFile(strictDiffPs, `$PSNativeCommandUseErrorActionPreference = $true\n${rollbackPsBlocks[1]!}\n`, 'utf8');
     const baseSwap = '[mcp_servers.edu]\nargs = ["mcp"]\n[mcp_servers.other]\nargs = ["other"]\n';
     const swapped = '[mcp_servers.edu]\nargs = ["other"]\n[mcp_servers.other]\nargs = ["mcp"]\n';
     await writeFile(join(backupDir!, 'codex-config.toml.bak'), baseSwap, 'utf8');
     await writeFile(codexConfig, swapped, 'utf8');
-    const diffOut = execFileSync('pwsh', ['-NoProfile', '-File', strictDiffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
+    const diffOut = execFileSync('pwsh', ['-NoProfile', '-File', strictDiffPs], { cwd: dirA, env: autoCrlfEnv, encoding: 'utf8' });
     expect(diffOut).toContain('-args = ["mcp"]');
     expect(diffOut).toContain('+[mcp_servers.other]');
     expect(diffOut).toContain('+args = ["mcp"]');
 
-    // Identical files also exit 0 with empty diff
+    // Identical LF-only files also exit 0 with empty diff even under core.autocrlf = true
     await writeFile(codexConfig, baseSwap, 'utf8');
-    const sameOut = execFileSync('pwsh', ['-NoProfile', '-File', strictDiffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
+    const sameOut = execFileSync('pwsh', ['-NoProfile', '-File', strictDiffPs], { cwd: dirA, env: autoCrlfEnv, encoding: 'utf8' });
     expect(sameOut.trim()).toBe('');
 
     // Missing live config.toml must abort PowerShell diff (not be misclassified as an ordinary exit-1 diff)

@@ -547,7 +547,7 @@ for(const p of process.argv.slice(2)){
     $PSNativeCommandUseErrorActionPreference = $false
     $diffErr = [System.IO.Path]::GetTempFileName()
     try {
-      & git --no-pager diff --no-index -- $codexBak $codexConfig 2> $diffErr
+      & git --no-pager -c core.autocrlf=false diff --no-index -- $codexBak $codexConfig 2> $diffErr
       $rc = $LASTEXITCODE
       $errText = Get-Content -Raw -LiteralPath $diffErr
       if ($rc -gt 1 -or -not [string]::IsNullOrWhiteSpace($errText)) { throw "Diff failed (exit $rc): $errText" }
