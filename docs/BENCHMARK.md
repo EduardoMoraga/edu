@@ -6,25 +6,25 @@
 
 ## Executive Summary
 
-On a fixed, synthetic 50-note engineering brain (**Northwind Telemetry**, 41,843 chars / 10,461 approximate `ceil(chars / 4)` tokens across canonical specs, decisions, postmortems, hypotheses, commitments, and episodic sessions) evaluated over **30 labeled queries** (16 positive, 10 out-of-sample held-out negatives, and 4 in-sample development negatives) across **5 independent runs** on an Apple M3 Pro (18 GB RAM, macOS 26.6.2, Node `v22.22.3`, commit `c195415` on merged `#45` `f3433f0` + `#46` `6d382dd` including the BM25 answer-coverage floor `4af388f`, evaluation clock pinned to `2026-12-25T00:00:00.000Z`):
+On a fixed, synthetic 50-note engineering brain (**Northwind Telemetry**, 41,843 chars / 10,461 approximate `ceil(chars / 4)` tokens across canonical specs, decisions, postmortems, hypotheses, commitments, and episodic sessions) evaluated over **30 labeled queries** (16 positive, 10 out-of-sample held-out negatives, and 4 in-sample development negatives) across **5 independent runs** on an Apple M3 Pro (18 GB RAM, macOS 26.6.2, Node `v22.22.3`, commit `a5426ea` merging `#45` `f3433f0` and final `#46` core `e1f795e` including the BM25 answer-coverage floor `4af388f`, evaluation clock pinned to `2026-12-25T00:00:00.000Z`):
 
-- **Time-to-first-use (cold throwaway brain, 5-run median [range]):** **561.3 ms (555.5..725.4 ms)** end-to-end (`edu init` → copy 50 notes → `edu brain maintain` → first `edu brief` → first `edu brain recall`), with **0** databases, **0** Docker containers, and **0** API keys.
+- **Time-to-first-use (cold throwaway brain, 5-run median [range]):** **669.3 ms (646.9..1380.6 ms)** end-to-end (`edu init` → copy 50 notes → `edu brain maintain` → first `edu brief` → first `edu brain recall`), with **0** databases, **0** Docker containers, and **0** API keys.
 - **Recall quality (16 positive queries, deterministic across all 5 runs):** **1.000 MRR**, **93.8% Recall@5**, **23.8% Precision@5** (against a 26.3% corpus ceiling), and **0 superseded/reverted decision leaks** — outperforming a naive grep-style substring baseline (**0.844 MRR**, **90.6% Recall@5**, **22.5% P@5**, **6 queries leaking superseded/reverted decisions**).
 - **Out-of-sample negative rejection (`q21`–`q30`, n=10 held-out realistic queries with question framing, kind cues, and shared generic terms):** **90.0% (9/10 rejected, 3 FP hits)** for Edu v8 vs **0.0% (47 FP hits)** for naive substring search. These queries were introduced after the 0.3 floor value was set in `4af388f` and were never used to tune the floor.[^snowflake-footnote]
   - *In-sample / development negative set (`q17`–`q20`, n=4):* **100.0% (0 FP hits)** after `4af388f`, up from **25.0% (14 FP hits)** pre-floor (naive baseline: **50.0%**, 10 FP hits). Because `src/brain/answer-coverage.test.ts:54-56,96` encodes `q17` and `q18` nearly verbatim, `q17`–`q20` served as **in-sample development queries** rather than an independent generalization test. Combined across all 14 negative queries: **92.9% (13/14, 3 FP hits)** vs **14.3% (57 FP hits)** naive.
-- **Recall latency (30-query suite, 5-run median [range]):** **1.95 ms (1.81..2.95 ms) p50** over persistent MCP stdio (`--readonly`), compared to **3.54 ms (3.13..6.85 ms) p50** for naive disk scans and **123.99 ms (121.08..129.96 ms) p50** for cold CLI subprocess invocations. Tail p95 latencies are noisy on single runs (**4.61 ms [2.89..7.59 ms]** Edu stdio vs **5.42 ms [4.17..12.14 ms]** naive across 5 runs).
+- **Recall latency (30-query suite, 5-run median [range]):** **2.86 ms (2.35..4.15 ms) p50** over persistent MCP stdio (`--readonly`), compared to **4.23 ms (3.29..12.36 ms) p50** for naive disk scans and **159.65 ms (134.52..168.10 ms) p50** for cold CLI subprocess invocations. Tail p95 latencies are noisy on single runs (**6.25 ms [4.99..15.57 ms]** Edu stdio vs **8.21 ms [3.74..29.37 ms]** naive across 5 runs).
 - **Context compression (`edu brief`, deterministic across all 5 runs):** Reduces a 10,461-token corpus to **2,142 approximate tokens** (**4.88x compression**, **79.5% token savings**) at the default budget, or **2,291 approximate tokens** (**4.57x**, **78.1% savings**) with a goal query.
-- **Streamable HTTP overhead (`edu mcp --http` vs stdio, 5-run median [range]):** Median p50 overhead is **+0.74 ms (+0.54..+1.77 ms)** on `edu_recall` (HTTP **2.78 ms** vs stdio **2.18 ms** median p50, 40 calls/run × 5) and **+6.69 ms (+5.55..+6.84 ms)** on `edu_brief` (HTTP **14.32 ms** vs stdio **7.63 ms** median p50, 20 calls/run × 5). Tail p95 overhead fluctuates widely between runs (`+0.16..+5.20 ms` on `edu_recall` here, and independent single runs on the same code have observed `-0.45 ms`), so we treat p95 overhead as noisy tail variance rather than a stable finding.
+- **Streamable HTTP overhead (`edu mcp --http` vs stdio, 5-run median [range]):** Median p50 overhead is **+0.98 ms (+0.60..+2.62 ms)** on `edu_recall` (HTTP **4.55 ms** vs stdio **3.38 ms** median p50, 40 calls/run × 5) and **+6.78 ms (+6.44..+7.57 ms)** on `edu_brief` (HTTP **16.32 ms** vs stdio **9.65 ms** median p50, 20 calls/run × 5). Tail p95 overhead fluctuates widely between runs (`-7.85..+5.34 ms` on `edu_recall` here), so we treat p95 overhead as noisy tail variance rather than a stable finding.
 
 [^snowflake-footnote]: `src/brain/answer-coverage.test.ts:71` was added later in `663c2c2` after `q24` existed and shares `Snowflake` vocabulary with `q24`; the 0.3 floor constant itself was set earlier in `4af388f` and never changed.
 
 ---
 
-## Before vs After: BM25 Answer-Coverage Floor (`4af388f` + `663c2c2` + `6d382dd`)
+## Before vs After: BM25 Answer-Coverage Floor (`4af388f` through final `#46` core `e1f795e`)
 
-Commit `4af388f` (*"feat(brain): answer-coverage floor for recall"*) returns zero hits when the top candidate covers less than 30% of the question's IDF-weighted content units (treating words absent from the brain as maximum IDF, and counting kind cues only beside a content match), `663c2c2` refines kind-only queries (e.g. a note titled `"Theory"`) without loosening mixed-query filtering, and `6d382dd` adds recoverable exclusive writes, crash recovery for supersession/move, and locked index rebuilds. Below is the exact measured before/after comparison on the same Apple M3 Pro and 50-note corpus:
+Commit `4af388f` (*"feat(brain): answer-coverage floor for recall"*) returns zero hits when the top candidate covers less than 30% of the question's IDF-weighted content units (treating words absent from the brain as maximum IDF, and counting kind cues only beside a content match), `663c2c2` refines kind-only queries (e.g. a note titled `"Theory"`) without loosening mixed-query filtering, and `6d382dd`–`e1f795e` harden crash recovery, ownership-verified lock/claim/rebase reclamation, and Windows relative move intents. Below is the exact measured before/after comparison on the same Apple M3 Pro and 50-note corpus:
 
-| Metric | Before (`369fa9d`, recorded `gitSha: e9d57b7`, pre-floor) | After (`c195415`, 5-run median [range], with `4af388f` + `6d382dd`) | Notes / Delta |
+| Metric | Before (`369fa9d`, recorded `gitSha: e9d57b7`, pre-floor) | After (`a5426ea`, 5-run median [range], with `4af388f` + `e1f795e`) | Notes / Delta |
 |---|---:|---:|---|
 | **Positive MRR (16 queries)** | 1.000 | **1.000** | 0.000 (no regression) |
 | **Positive Recall@5 (16 queries)** | 93.8% | **93.8%** | 0.0 pp (no regression) |
@@ -33,7 +33,7 @@ Commit `4af388f` (*"feat(brain): answer-coverage floor for recall"*) returns zer
 | **Out-of-Sample Held-Out Negatives (`q21`–`q30`, n=10)** | *not in v1 query set* | **90.0% (3 FP hits)** | Primary out-of-sample result; 1 slip (`q23`) |
 | **In-Sample Dev Negatives (`q17`–`q20`, n=4)** | 25.0% (14 FP hits) | **100.0% (0 FP hits)** | In-sample (`answer-coverage.test.ts:54-56,96` mirrors `q17`/`q18`) |
 | **All Negatives Combined (`q17`–`q30`, n=14)** | — | **92.9% (3 FP hits)** | vs 14.3% (57 FP) naive |
-| **MCP stdio `edu_recall` Latency p50 / p95** | 2.59 / 3.77 ms *(1 run, n=20)* | **1.95 (1.81..2.95) / 4.61 (2.89..7.59) ms** *(5 runs, n=30)* | Different query sets (`n=20` vs `n=30`, adding 10 zero-hit negatives) & within local run noise |
+| **MCP stdio `edu_recall` Latency p50 / p95** | 2.59 / 3.77 ms *(1 run, n=20)* | **2.86 (2.35..4.15) / 6.25 (4.99..15.57) ms** *(5 runs, n=30)* | Different query sets (`n=20` vs `n=30`, adding 10 zero-hit negatives) & within local run noise |
 
 *Note on Before SHA:* Commit `369fa9d` updated `bench/results.json` from a run whose recorded `gitSha` was `e9d57b7`; no `src/` code changed between `e9d57b7` and `369fa9d` (both predate `4af388f`).
 
@@ -46,13 +46,13 @@ Commit `4af388f` (*"feat(brain): answer-coverage floor for recall"*) returns zer
 | Field | Value |
 |---|---|
 | **Command** | `npm run build && node --experimental-strip-types bench/run.ts` (defaults to `--runs 5`) |
-| **Edu version / Git SHA** | `7.1.0` (`feat/v8-benchmark` at `c195415`; `src/`/`dist/` identical to merge `acdda9a` combining `f3433f0` from `#45` and `6d382dd` from `#46`; runner appends `-dirty` if `git status --porcelain` is non-empty) |
+| **Edu version / Git SHA** | `7.1.0` (`feat/v8-benchmark` at `a5426ea`, merging `#45` `f3433f0` and final `#46` core `e1f795e`; runner appends `-dirty` if `git status --porcelain` is non-empty) |
 | **Pinned evaluation clock** | `2026-12-25T00:00:00.000Z` (via [`bench/freeze-clock.mjs`](../bench/freeze-clock.mjs)) |
 | **Independent runs** | `5` (fresh throwaway temp brain and fresh stdio/HTTP server processes per run) |
 | **Machine** | Apple M3 Pro, 18 GB RAM |
 | **OS** | macOS 26.6.2 (`arm64`) |
 | **Node.js** | `v22.22.3` |
-| **Recorded run timestamp** | `2026-12-25T05:53:38.323Z` |
+| **Recorded run timestamp** | `2026-12-25T06:18:56.903Z` |
 | **Raw machine output** | [`bench/results.json`](../bench/results.json) (includes per-query hit scores, matched terms, 5-run distributions, and raw per-run sample arrays) |
 
 ### How to Reproduce
@@ -88,12 +88,12 @@ Each of the 5 independent runs creates a fresh isolated temporary directory (`fs
 
 | Step | Median across 5 runs (ms) | Range (min..max ms) |
 |---|---:|---:|
-| Cold `edu init --name Northwind` | 134.5 | 131.3..220.8 |
-| Copy 50 synthetic Markdown notes into `.edu/brain/` | 8.3 | 7.0..17.7 |
-| Index & catalog build (`edu brain maintain`) | 165.0 | 153.6..207.6 |
-| First `edu brief` | 135.2 | 127.6..169.4 |
-| First `edu brain recall` (limit 5, JSON) | 133.1 | 123.4..140.6 |
-| **Total Time-to-First-Use** | **561.3** | **555.5..725.4** |
+| Cold `edu init --name Northwind` | 181.6 | 169.3..484.0 |
+| Copy 50 synthetic Markdown notes into `.edu/brain/` | 12.0 | 10.4..26.2 |
+| Index & catalog build (`edu brain maintain`) | 190.0 | 163.4..283.4 |
+| First `edu brief` | 147.5 | 130.8..302.6 |
+| First `edu brain recall` (limit 5, JSON) | 146.9 | 124.0..284.3 |
+| **Total Time-to-First-Use** | **669.3** | **646.9..1380.6** |
 
 All 50 notes passed schema validation (`edu brain status --json` reported `total: 50`, 0 quarantined files), and all resolved brain roots were verified to stay inside each run's throwaway temp directory.
 
@@ -101,13 +101,13 @@ All 50 notes passed schema validation (`edu brain status --json` reported `total
 
 > **Precision@5 ceiling note:** Because each of the 16 positive queries has 1 or 2 relevant ground-truth notes out of 50, the maximum theoretically achievable standard `P@5 = |top5 ∩ R| / 5` on this query set is **26.3%** (`0.2625`).
 >
-> **Latency variance note:** Single-run latencies on a workstation vary with OS scheduling and filesystem caching. The table reports **median (min..max)** across 5 independent runs (each with fresh processes and 3 warm-up calls). Tail p95 ranges overlap (`2.89..7.59 ms` vs `4.17..12.14 ms`) and should not be read as a precise speedup claim.
+> **Latency variance note:** Single-run latencies on a workstation vary with OS scheduling and filesystem caching. The table reports **median (min..max)** across 5 independent runs (each with fresh processes and 3 warm-up calls). Tail p95 ranges overlap (`4.99..15.57 ms` vs `3.74..29.37 ms`) and should not be read as a precise speedup claim.
 
 | System | P@5 (max 26.3%) | R@5 | MRR | Out-of-Sample Neg (10) | In-Sample Dev Neg (4) | All Neg (14) | Leaks | p50 median (range) ms | p95 median (range, noisy tail) ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Edu v8 (`edu_recall`, MCP stdio `--readonly`)** | **23.8%** | **93.8%** | **1.000** | **90.0% (3 FP)** | **100.0% (0 FP)** | **92.9% (3 FP)** | **0** | **1.95 (1.81..2.95)** | 4.61 (2.89..7.59) |
-| Naive substring baseline (grep-style disk scan) | 22.5% | 90.6% | 0.844 | 0.0% (47 FP) | 50.0% (10 FP) | 14.3% (57 FP) | 6 | 3.54 (3.13..6.85) | 5.42 (4.17..12.14) |
-| *Edu v8 cold CLI subprocess (`dist/cli.js brain recall`)* | *23.8%* | *93.8%* | *1.000* | *90.0% (3 FP)* | *100.0% (0 FP)* | *92.9% (3 FP)* | *0* | *123.99 (121.08..129.96)* | *167.58 (157.49..180.19)* |
+| **Edu v8 (`edu_recall`, MCP stdio `--readonly`)** | **23.8%** | **93.8%** | **1.000** | **90.0% (3 FP)** | **100.0% (0 FP)** | **92.9% (3 FP)** | **0** | **2.86 (2.35..4.15)** | 6.25 (4.99..15.57) |
+| Naive substring baseline (grep-style disk scan) | 22.5% | 90.6% | 0.844 | 0.0% (47 FP) | 50.0% (10 FP) | 14.3% (57 FP) | 6 | 4.23 (3.29..12.36) | 8.21 (3.74..29.37) |
+| *Edu v8 cold CLI subprocess (`dist/cli.js brain recall`)* | *23.8%* | *93.8%* | *1.000* | *90.0% (3 FP)* | *100.0% (0 FP)* | *92.9% (3 FP)* | *0* | *159.65 (134.52..168.10)* | *285.82 (167.73..321.06)* |
 
 #### Per-Category Breakdown (Deterministic Across All 5 Runs)
 
@@ -143,10 +143,10 @@ Both transports ran against the exact same 50-note brain (`--readonly`, fresh st
 
 | MCP Tool | Samples | Stdio p50 median (range) ms | HTTP p50 median (range) ms | HTTP Overhead p50 median (range) ms | Stdio p95 (range) ms | HTTP p95 (range) ms | HTTP Overhead p95 (range, noisy tail) ms |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `edu_recall` (`q01`–`q20` × 2) | 40 × 5 runs | 2.18 (1.94..4.20) | 2.78 (2.48..5.97) | **+0.74 (+0.54..+1.77)** | 3.77 (2.90..10.01) | 4.63 (3.73..15.21) | +0.98 (+0.16..+5.20) |
-| `edu_brief` | 20 × 5 runs | 7.63 (7.36..11.42) | 14.32 (14.12..16.97) | **+6.69 (+5.55..+6.84)** | 9.29 (8.74..15.98) | 16.67 (15.63..21.84) | +6.98 (+5.86..+9.63) |
+| `edu_recall` (`q01`–`q20` × 2) | 40 × 5 runs | 3.38 (2.48..4.54) | 4.55 (3.46..6.00) | **+0.98 (+0.60..+2.62)** | 10.96 (4.64..24.00) | 13.64 (7.14..16.30) | +1.63 (-7.85..+5.34) |
+| `edu_brief` | 20 × 5 runs | 9.65 (9.01..10.10) | 16.32 (15.79..17.67) | **+6.78 (+6.44..+7.57)** | 16.77 (13.45..21.84) | 23.57 (21.97..26.98) | +7.19 (+4.37..+10.06) |
 
-**Noise caveat:** Median p50 HTTP overhead is stable across the 5 runs (`+0.54..+1.77 ms` on `edu_recall`, `+5.55..+6.84 ms` on `edu_brief` for the ~8.5 KB payload). By contrast, p95 tail overhead on `edu_recall` spans a 30x range (`+0.16..+5.20 ms` across these 5 runs, and independent single runs on the same code have measured `-0.45 ms`), so p95 overhead is reported only as a variance range, not a stable point claim. Every sample was asserted error-free (`!res.isError`) and raw per-run sample arrays are preserved in [`bench/results.json`](../bench/results.json).
+**Noise caveat:** Median p50 HTTP overhead is stable across the 5 runs (`+0.60..+2.62 ms` on `edu_recall`, `+6.44..+7.57 ms` on `edu_brief` for the ~8.5 KB payload). By contrast, p95 tail overhead on `edu_recall` spans `-7.85..+5.34 ms` across these 5 runs (one stdio run spiked to 24.00 ms p95 under local scheduling load), confirming that p95 overhead must be reported only as a variance range, not a stable point claim. Every sample was asserted error-free (`!res.isError`) and raw per-run sample arrays are preserved in [`bench/results.json`](../bench/results.json).
 
 ---
 
@@ -193,7 +193,7 @@ Both transports ran against the exact same 50-note brain (`--readonly`, fresh st
 An honest benchmark must highlight where Edu v8 loses today and what to build next:
 
 1. **No Dense Vector / Semantic Embeddings (`Mem0`, `Graphiti`, `Letta`, `claude-mem` win here):**
-   Edu v8 intentionally uses zero-dependency lexical BM25 + stemming + a curated ES↔EN concept bridge so it works 100% offline (measured here across 5 independent runs at **1.95 ms [1.81..2.95 ms] median p50** over 30 MCP stdio recall queries, and **2.18 ms [1.94..4.20 ms]** stdio vs **2.78 ms [2.48..5.97 ms]** HTTP median p50 across 40 transport samples/run) with zero model downloads. The tradeoff showed up directly in our corpus: on `q11` (*"purging expired analytics rows"* vs *"declarative 90-day partition TTLs"*) and `q10` (Spanish query), Edu missed secondary relevant notes that shared meaning without overlapping stems. Adding an optional, local-only hybrid vector index would close this gap while keeping zero-dependency BM25 as the instant default.
+   Edu v8 intentionally uses zero-dependency lexical BM25 + stemming + a curated ES↔EN concept bridge so it works 100% offline (measured here across 5 independent runs at **2.86 ms [2.35..4.15 ms] median p50** over 30 MCP stdio recall queries, and **3.38 ms [2.48..4.54 ms]** stdio vs **4.55 ms [3.46..6.00 ms]** HTTP median p50 across 40 transport samples/run) with zero model downloads. The tradeoff showed up directly in our corpus: on `q11` (*"purging expired analytics rows"* vs *"declarative 90-day partition TTLs"*) and `q10` (Spanish query), Edu missed secondary relevant notes that shared meaning without overlapping stems. Adding an optional, local-only hybrid vector index would close this gap while keeping zero-dependency BM25 as the instant default.
 2. **Lexical Floor Still Allows High-Overlap Out-of-Scope Queries (`q23`):**
    While commit `4af388f`'s 30% IDF answer-coverage floor achieved **90.0% (9/10)** on the out-of-sample held-out negative suite (`q21`–`q30`) and **100.0% (4/4)** on the in-sample development negatives (`q17`–`q20`), queries that combine absent proper nouns (`Terraform`, `DynamoDB`) with several common engineering terms present in the brain (`state`, `locking`, `tables`) can still cross the 30% lexical coverage floor (`q23`: 3 false-positive hits). Entity-aware weighting or an optional reranker would address this remaining tail.
 3. **No Temporal Entity-Relationship Graph (`Graphiti / Zep` wins here):**
@@ -204,8 +204,8 @@ An honest benchmark must highlight where Edu v8 loses today and what to build ne
    Basic Memory Cloud offers $19/month cross-device mobile/web sync out of the box, and `obsidian-sync-mcp` reads E2E-encrypted Obsidian vaults from CouchDB 24/7 even when the user's laptop is asleep. Edu v8 currently relies on GitHub sync (`edu sync`) plus self-hosting `edu mcp --http` (e.g., over Tailscale or a reverse proxy).
 6. **Built-in OAuth 2.1 Authorization Server Still in Progress (`obsidian-sync-mcp` ships it today):**
    On this branch (`feat/v8-benchmark` merged with `feat/v8-portable-mcp-http`), `edu mcp --http` defaults to loopback (`127.0.0.1`), makes Bearer auth optional locally (required with `--allow-remote`, enforced on all `/mcp` requests when configured), enforces Host/Origin and profile isolation, and keeps RFC 9728 Protected Resource Metadata discovery disabled (404) until `EDU_OAUTH_ISSUER` is configured. Full built-in OAuth 2.1 (PKCE S256, DCR, consent UI, refresh rotation) is being completed in Wave 3 Slice W3-1 (`feat/v8-oauth21`).
-7. **Cold CLI Subprocess Latency (~124 ms median p50 across 5 runs):**
-   While persistent MCP `edu_recall` calls have a 5-run median p50 of **1.95–2.78 ms**, non-MCP hosts calling `edu brain recall` as a fresh Node subprocess pay **123.99 ms (121.08..129.96 ms) p50** and **167.58 ms (157.49..180.19 ms) p95** in V8 startup + ESM loading.
+7. **Cold CLI Subprocess Latency (~160 ms median p50 across 5 runs):**
+   While persistent MCP `edu_recall` calls have a 5-run median p50 of **2.86–4.55 ms**, non-MCP hosts calling `edu brain recall` as a fresh Node subprocess pay **159.65 ms (134.52..168.10 ms) p50** and **285.82 ms (167.73..321.06 ms) p95** in V8 startup + ESM loading.
 
 ---
 
