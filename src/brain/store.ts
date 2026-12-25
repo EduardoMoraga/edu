@@ -1,4 +1,4 @@
-import { link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -81,7 +81,9 @@ export function notePath(brain: string, meta: NoteMeta, now = new Date()): strin
  * Not part of the public API.
  */
 export const atomicFs = {
-  mkdir, writeFile, rename, rm, link,
+  mkdir, writeFile, rename, rm, link, readFile, stat,
+  /** Flushes a written file to disk, so a rename after it never publishes a file whose bytes are still in flight. */
+  fsync: async (path: string) => { const handle = await open(path, 'r+'); try { await handle.sync(); } finally { await handle.close(); } },
   sleep: (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
 };
 
@@ -127,8 +129,10 @@ const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDE
 /**
  * Creates `path` with `content` only if nothing exists there yet: throws an `EEXIST` error otherwise, so a new note
  * can never replace another file (a note with a different id, a quarantined file, a file a user just created).
- * The content is written to a temp file first and hard-linked into place (atomic and exclusive on POSIX and NTFS);
- * where hard links are unsupported, an exclusive create (`wx`) is used instead. Same containment as `atomicWrite`.
+ * The content is written to a temp file first and hard-linked into place (atomic and exclusive on POSIX and NTFS).
+ * Where hard links are unsupported (FAT, exFAT, some network shares) the complete, flushed temp file is renamed into
+ * place under an exclusive claim (see `publishWithoutLinks`): the final path never shows partial content. Leftover
+ * `.tmp` and `.claim` files are not notes, so listings ignore them. Same containment as `atomicWrite`.
  */
 export async function exclusiveWrite(path: string, content: string, options: { root?: string } = {}): Promise<void> {
   if (options.root !== undefined) await assertInsideBrain(options.root, path);
@@ -140,10 +144,56 @@ export async function exclusiveWrite(path: string, content: string, options: { r
     try { await atomicFs.link(temp, path); }
     catch (error) {
       if (!NO_HARD_LINKS.has(String((error as NodeJS.ErrnoException).code))) throw error;
-      await atomicFs.writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
+      await publishWithoutLinks(temp, path);
     }
   } finally {
     await atomicFs.rm(temp, { force: true }).catch(() => { /* best effort: nothing else to clean */ });
+  }
+}
+
+/** A claim older than this whose writer is gone was left by a crash; it no longer reserves the path. */
+const CLAIM_STALE_MS = 30_000;
+const CLAIM_WAIT_MS = [10, 20, 40, 80, 160, 320];
+
+const pathTaken = (path: string) => Object.assign(new Error(`EEXIST: file already exists, exclusive write '${path}'`), { code: 'EEXIST' });
+
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/** A claim left by a writer that died (its pid is gone, or it is older than CLAIM_STALE_MS). */
+async function abandonedClaim(claim: string): Promise<boolean> {
+  try {
+    const [pid, at] = (await atomicFs.readFile(claim, 'utf8')).trim().split(' ').map(Number);
+    if (Number.isFinite(at) && Date.now() - at! > CLAIM_STALE_MS) return true;
+    return Number.isInteger(pid) && pid! > 0 && pid !== process.pid && !alive(pid!);
+  } catch { return false; }
+}
+
+/**
+ * Exclusive publish without hard links: `<path>.claim` is created with `wx`, so one writer at a time may publish
+ * `path`; that writer checks the path is still free and renames its complete, flushed temp file over it. A crash
+ * leaves at worst a `.tmp` or a `.claim` beside the note, never a partial note; an abandoned claim is cleared by the
+ * next writer. An existing path, or a live writer still holding the claim after a short wait, is EEXIST.
+ */
+async function publishWithoutLinks(temp: string, path: string): Promise<void> {
+  await atomicFs.fsync(temp);
+  const claim = `${path}.claim`;
+  for (let attempt = 0; ; attempt++) {
+    try { await atomicFs.writeFile(claim, `${process.pid} ${Date.now()}`, { encoding: 'utf8', flag: 'wx' }); break; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (await abandonedClaim(claim)) { await atomicFs.rm(claim, { force: true }); continue; }
+      const delay = CLAIM_WAIT_MS[attempt];
+      if (delay === undefined) throw pathTaken(path);
+      await atomicFs.sleep(delay);
+    }
+  }
+  try {
+    if (await atomicFs.stat(path).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; })) throw pathTaken(path);
+    await atomicFs.rename(temp, path);
+  } finally {
+    await atomicFs.rm(claim, { force: true }).catch(() => { /* an abandoned claim is cleared by the next writer */ });
   }
 }
 
@@ -297,21 +347,54 @@ export async function listLocation(location: BrainLocation): Promise<Note[]> {
 
 /** The notes of several locations, the first location winning on a shared id, plus every quarantined file. */
 export async function overlayScan(locations: BrainLocation[]): Promise<{ notes: Note[]; problems: NoteProblem[] }> {
-  const byId = new Map<string, Note>();
+  const lists: Note[][] = [];
   const problems: NoteProblem[] = [];
-  for (const location of [...locations].reverse()) {
+  for (const location of locations) {
     const scan = await scanLocation(location);
-    for (const note of scan.notes) byId.set(note.meta.id, note);
-    problems.unshift(...scan.problems);
+    lists.push(scan.notes);
+    problems.push(...scan.problems);
   }
-  return { notes: [...byId.values()], problems };
+  return { notes: overlay(lists), problems };
 }
 
-/** Overlay of per-location note lists (highest priority first): the first list wins on a shared id. */
-export function overlay(lists: readonly Note[][]): Note[] {
+/** Overlay as it is on disk (highest priority first, the first list winning on a shared id), with nothing settled. */
+export function rawOverlay(lists: readonly Note[][]): Note[] {
   const byId = new Map<string, Note>();
   for (const list of [...lists].reverse()) for (const note of list) byId.set(note.meta.id, note);
   return [...byId.values()];
+}
+
+/**
+ * Supersessions a crash left half done: an active decision whose successor (a decision with `supersedes` naming
+ * it) was written, but the revert of the old one never was. The earliest successor (created, then id) is the one.
+ */
+export function unfinishedSupersessions(notes: readonly Note[]): { old: Note; successor: Note }[] {
+  const successors = new Map<string, Note>();
+  for (const note of notes) {
+    const old = note.meta.kind === 'decision' ? note.meta.supersedes : undefined;
+    if (!old || old === note.meta.id) continue;
+    const seen = successors.get(old);
+    if (!seen || note.meta.created < seen.meta.created || (note.meta.created === seen.meta.created && note.meta.id < seen.meta.id)) successors.set(old, note);
+  }
+  return notes.flatMap(old => {
+    const successor = old.meta.kind === 'decision' && old.meta.status === 'active' ? successors.get(old.meta.id) : undefined;
+    return successor ? [{ old, successor }] : [];
+  });
+}
+
+/**
+ * Overlay of per-location note lists (highest priority first): the first list wins on a shared id. Readers never
+ * see two active decisions for one supersession: until `maintain` writes the revert, the old decision reads as
+ * reverted by its successor (a copy; the file and the cached note are untouched).
+ */
+export function overlay(lists: readonly Note[][]): Note[] {
+  const notes = rawOverlay(lists);
+  const pending = new Map(unfinishedSupersessions(notes).map(({ old, successor }) => [old, successor]));
+  if (!pending.size) return notes;
+  return notes.map(note => {
+    const successor = pending.get(note);
+    return successor ? { ...note, meta: { ...note.meta, status: 'reverted' as const, superseded_by: successor.meta.id } } : note;
+  });
 }
 
 export async function overlayNotes(locations: BrainLocation[]): Promise<Note[]> {
