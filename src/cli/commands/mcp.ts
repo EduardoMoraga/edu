@@ -34,14 +34,6 @@ export interface OAuthFlags {
   oauth?: boolean;
   oauthIssuer?: string;
   oauthApprovalSecret?: string;
-  corsOrigin?: string;
-}
-
-/** `--cors-origin` for `startHttpServer`, or undefined when not given. It needs `--http`. */
-export function resolveCorsFlag(flags: { corsOrigin?: string; http?: boolean }): string | undefined {
-  if (flags.corsOrigin === undefined) return undefined;
-  if (!flags.http) throw new Error('--cors-origin needs --http');
-  return flags.corsOrigin;
 }
 
 /** The OAuth options for `startHttpServer`, or undefined when OAuth is off. OAuth flags need `--http`. */
@@ -72,16 +64,15 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
     .option('--readwrite', 'allow memory writes over --http')
     .option('--write-folders <csv>', 'with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)')
     .option('--allow-cheil-http', 'allow --http on a cheil profile (refused by default)')
+    .option('--cors-origin <origin>', 'with --http: let one browser origin call the server, e.g. https://app.example (never *)')
     .option('--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)')
     .option('--oauth', 'with --http: run the built-in OAuth 2.1 authorization server (owner consent required); on a non-loopback --host also pass --allow-remote and --oauth-issuer')
     .option('--oauth-issuer <url>', 'with --http: public https origin clients reach this server at, e.g. https://edu.example.ts.net (implies --oauth; required with --allow-remote)')
     .option('--oauth-approval-secret <secret>', 'with --oauth: owner approval secret, 16+ characters (env EDU_OAUTH_APPROVAL_SECRET; default: generated and printed)')
-    .option('--cors-origin <origin>', 'with --http: the one browser origin allowed cross-origin calls, e.g. https://app.example (default: none)')
     .action(
       action<McpFlags & OAuthFlags>(ctx, async ({ g, opts }) => {
-        const { oauth: _oauth, oauthIssuer: _issuer, oauthApprovalSecret: _secret, corsOrigin: _cors, ...mcpFlags } = opts;
+        const { oauth: _oauth, oauthIssuer: _issuer, oauthApprovalSecret: _secret, ...mcpFlags } = opts;
         const oauth = resolveOAuthFlags(opts);
-        const corsOrigin = resolveCorsFlag(opts);
         const launch = resolveMcpLaunch(mcpFlags, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
         // HTTP always knows its profile (the cheil guard needs it); stdio reads it only to check --profile.
         const profile = launch.transport === 'http' || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : undefined;
@@ -95,7 +86,7 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
         }
         const { startHttpServer } = await import('../../mcp/http.js');
         if (!profile) throw new Error('HTTP MCP needs the session profile of the served home');
-        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile), ...(oauth ? { oauth } : {}), ...(corsOrigin ? { corsOrigin } : {}) });
+        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile), ...(oauth ? { oauth } : {}) });
         const policy = launch.options.policy;
         const access = policy.readonly ? 'read-only' : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(', ')})` : 'read-write';
         ctx.err(`Edu MCP over HTTP: ${running.url} · ${access} · profile ${running.profile.id}`);

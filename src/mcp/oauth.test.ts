@@ -10,9 +10,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { noteCacheSavesSuspended } from '../brain/store.js';
 import type { CrewStore } from '../crew/store.js';
 import { loadSessionProfile } from '../profile/profile.js';
-import { profilePathGuard, resolveCorsFlag, resolveOAuthFlags } from '../cli/commands/mcp.js';
+import { profilePathGuard, resolveOAuthFlags } from '../cli/commands/mcp.js';
+import { resolveMcpLaunch } from './launch.js';
 import {
-  builtInIssuer, corsOriginOf, hostnameOf, MAX_HTTP_SESSIONS, originOf as browserOrigin, startHttpServer,
+  builtInIssuer, hostnameOf, MAX_HTTP_SESSIONS, parseCorsOrigin, parseOrigin, startHttpServer,
   type HttpOAuthOptions, type HttpServerOptions, type RunningHttpServer,
 } from './http.js';
 import {
@@ -1124,8 +1125,8 @@ describe('OAuth and HTTP hardening', () => {
     for (const bad of ['evil@127.0.0.1', 'evil@edu.example.ts.net', '127.0.0.1/x', '127.0.0.1?x', '127.0.0.1#x', '127.0.0.1\\x', '127.0.0.1 x', 'a:b@127.0.0.1', '127.0.0.1\u0000', '']) {
       expect(hostnameOf(bad), bad).toBeUndefined();
     }
-    expect(browserOrigin('http://127.0.0.1:3000')?.origin).toBe('http://127.0.0.1:3000');
-    for (const bad of ['http://evil@127.0.0.1', 'http://127.0.0.1/path', 'null', 'file://x', 'http://127.0.0.1:3000/']) expect(browserOrigin(bad), bad).toBeUndefined();
+    expect(parseOrigin('http://127.0.0.1:3000')?.origin).toBe('http://127.0.0.1:3000');
+    for (const bad of ['http://evil@127.0.0.1', 'http://127.0.0.1/path', 'null', 'file://x', 'http://127.0.0.1:3000/']) expect(parseOrigin(bad), bad).toBeUndefined();
 
     const { env, cwd } = await home();
     const running = await start({ env, cwd, oauth: { issuer: 'https://edu.example.ts.net' } });
@@ -1254,7 +1255,7 @@ describe('OAuth and HTTP hardening', () => {
     await vi.waitFor(() => expect(running.sessionCount()).toBe(0), { timeout: 2_000, interval: 25 });
   });
 
-  it('close() lets a request in flight finish before it shuts down', async () => {
+  it('close() lets a request whose body is still arriving finish before it shuts down', async () => {
     const { env, cwd } = await home();
     const running = await start({ env, cwd, oauth: false });
     const target = new URL(running.url);
@@ -1318,11 +1319,9 @@ describe('OAuth and HTTP hardening', () => {
   });
 
   it('--cors-origin: preflight answers 204, responses expose Mcp-Session-Id and WWW-Authenticate, other origins get nothing', async () => {
-    expect(corsOriginOf('https://app.example/')).toBe('https://app.example');
-    for (const bad of ['https://app.example/path', 'app.example', 'https://user@app.example', 'ftp://app.example']) expect(() => corsOriginOf(bad), bad).toThrow('--cors-origin');
-    expect(resolveCorsFlag({})).toBeUndefined();
-    expect(() => resolveCorsFlag({ corsOrigin: 'https://app.example' })).toThrow('--cors-origin needs --http');
-    expect(resolveCorsFlag({ http: true, corsOrigin: 'https://app.example' })).toBe('https://app.example');
+    expect(parseCorsOrigin('https://App.example')).toBe('https://app.example');
+    for (const bad of ['*', 'https://app.example/', 'https://app.example/path', 'app.example', 'https://user@app.example', 'ftp://app.example']) expect(() => parseCorsOrigin(bad), bad).toThrow('--cors-origin');
+    expect(() => resolveMcpLaunch({ corsOrigin: 'https://app.example' }, { cwd: '/', env: {} })).toThrow('--cors-origin needs --http');
 
     const { env, cwd } = await home();
     const running = await start({ env, cwd, corsOrigin: 'https://app.example' });
@@ -1330,8 +1329,8 @@ describe('OAuth and HTTP hardening', () => {
     const preflight = await send(running.url, { method: 'OPTIONS', headers: { ...origin, 'access-control-request-method': 'POST' } });
     expect(preflight.status).toBe(204);
     expect(preflight.headers['access-control-allow-origin']).toBe('https://app.example');
-    expect(String(preflight.headers['access-control-allow-headers'])).toContain('mcp-session-id');
-    expect(String(preflight.headers['access-control-allow-headers'])).toContain('authorization');
+    expect(String(preflight.headers['access-control-allow-headers']).toLowerCase()).toContain('mcp-session-id');
+    expect(String(preflight.headers['access-control-allow-headers']).toLowerCase()).toContain('authorization');
     expect(String(preflight.headers['access-control-allow-methods'])).toContain('DELETE');
     const denied = await mcpPost(running, undefined, initialize, origin);
     expect(denied.status).toBe(401);
@@ -1445,11 +1444,16 @@ describe('OAuth grants on open sessions and streams', () => {
     // Never awaited: the server goes away under it, so the client's call never settles.
     void client.callTool({ name: 'edu_crew_artifact', arguments: { jobId: 'job-1', kind: 'output' } }).catch(() => undefined);
     await started;
-    await running.close();
-    // The call outlived the drain: saves stay suspended while it runs.
+    let closed = false;
+    const closing = running.close().then(() => { closed = true; });
+    // The call outlives the drain: close() waits for it, and saves stay suspended while it runs.
+    await new Promise(done => setTimeout(done, 150));
+    expect(closed).toBe(false);
+    expect(running.sessionCount()).toBe(0);
     expect(noteCacheSavesSuspended()).toBe(true);
     release();
-    await vi.waitFor(() => expect(noteCacheSavesSuspended()).toBe(false), { timeout: 2_000, interval: 10 });
+    await closing;
+    expect(noteCacheSavesSuspended()).toBe(false);
   });
 });
 

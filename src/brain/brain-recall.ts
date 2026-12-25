@@ -5,7 +5,7 @@ import type { Brain, BrainStats } from './brain-types.js';
 import { mergeExposure, nextExposure, updateLedger } from './ledger.js';
 import { isClosedEpisode } from './lifecycle.js';
 import { resolveReference } from './resolve.js';
-import { rankNotes, rankQueries } from './search.js';
+import { ANSWER_COVERAGE_FLOOR, rankNotes, rankQueries } from './search.js';
 import { contentHash, readNote } from './store.js';
 
 /**
@@ -54,7 +54,8 @@ export function recallMethods(core: BrainCore): RecallMethods {
     },
     async recall(query, opts = {}) {
       const notes = (await all()).filter(n => !opts.tiers || opts.tiers.includes(n.meta.tier));
-      const hits = typeof query === 'string' ? rankNotes(query, notes, new Date(), opts.limit) : rankQueries(query, notes, new Date(), opts.limit);
+      const search = { minAnswerCoverage: opts.minAnswerCoverage ?? ANSWER_COVERAGE_FLOOR };
+      const hits = typeof query === 'string' ? rankNotes(query, notes, new Date(), opts.limit, search) : rankQueries(query, notes, new Date(), opts.limit, search);
       if (opts.recordUse !== false) await markUsed(hits.map(hit => hit.note), new Date());
       return hits;
     },
