@@ -141,25 +141,38 @@ import { createHash as createHash3, timingSafeEqual as timingSafeEqual2 } from "
 
 // src/mcp/oauth-store.ts
 import { createHash as createHash2, randomBytes } from "crypto";
-import { chmod, mkdir, rename, rm, writeFile } from "fs/promises";
+import { chmod, mkdir, open as open2, rename, rm } from "fs/promises";
 import { dirname, join } from "path";
 var OAUTH_STORE_FILE = "oauth-store.json";
 var STORE_VERSION = 1;
 var hashSecret = (value) => createHash2("sha256").update(value, "utf8").digest("hex");
 var newSecret = (prefix, bytes = 32) => `${prefix}${randomBytes(bytes).toString("base64url")}`;
+var DEFAULT_IO = {
+  open: async (path, flag, mode) => {
+    const handle = await open2(path, flag, mode);
+    return { writeFile: (data) => handle.writeFile(data, "utf8"), sync: () => handle.sync(), close: () => handle.close() };
+  },
+  rename
+};
+var stage = (state) => ({
+  clients: new Map(state.clients),
+  tokens: new Map([...state.tokens].map(([hash, token]) => [hash, { ...token, scope: [...token.scope] }]))
+});
 var OAuthStore = class _OAuthStore {
   constructor(path, options) {
     this.path = path;
     this.options = options;
     this.now = options.now;
+    this.io = options.io ?? DEFAULT_IO;
   }
   path;
   options;
-  clients = /* @__PURE__ */ new Map();
-  tokens = /* @__PURE__ */ new Map();
+  /** The committed state: always what the file on disk holds. */
+  state = { clients: /* @__PURE__ */ new Map(), tokens: /* @__PURE__ */ new Map() };
   /** Every mutation runs under this lock: check, change and write, one at a time. */
   lock = Promise.resolve();
   now;
+  io;
   /** Opens (or starts) the store in an Edu home. Throws on a corrupt, foreign or over-shared file. */
   static async open(home, options = {}) {
     const store = new _OAuthStore(join(home, OAUTH_STORE_FILE), { ...options, platform: options.platform ?? process.platform, now: options.now ?? Date.now });
@@ -179,103 +192,116 @@ var OAuthStore = class _OAuthStore {
       throw new Error(`${this.path} is corrupt; move it aside to start with no clients and no tokens`);
     }
     for (const [id, client] of Object.entries(parsed.clients)) {
-      if (client && client.client_id === id && Array.isArray(client.redirect_uris)) this.clients.set(id, client);
+      if (client && client.client_id === id && Array.isArray(client.redirect_uris)) this.state.clients.set(id, client);
     }
     for (const [hash, token] of Object.entries(parsed.tokens)) {
-      if (token && (token.kind === "access" || token.kind === "refresh") && typeof token.family === "string" && Array.isArray(token.scope)) this.tokens.set(hash, token);
+      if (token && (token.kind === "access" || token.kind === "refresh") && typeof token.family === "string" && Array.isArray(token.scope)) this.state.tokens.set(hash, token);
     }
   }
-  /** Runs a check-and-change under the store lock; the change is written before the lock is released. */
+  /**
+   * Runs a check-and-change under the store lock, as a transaction: the change works on a staged copy, the copy is
+   * written, and only a successful write makes it the live state. A failed write (or a throwing check) leaves memory
+   * exactly as the file on disk, so nothing revoked in memory can come back after a restart, and the reverse.
+   */
   exclusive(change) {
     const run = async () => {
-      const { result, changed } = change();
-      if (changed) await this.write();
+      const draft = stage(this.state);
+      const { result, changed } = change(draft);
+      if (changed) {
+        await this.write(draft);
+        this.state = draft;
+      }
       return result;
     };
     const next = this.lock.then(run, run);
     this.lock = next.then(() => void 0, () => void 0);
     return next;
   }
-  /** Writes the current state atomically: a new temporary file (created exclusively, 0600), then rename. */
-  async write() {
+  /** Writes a state atomically: a new temporary file (created exclusively, 0600), flushed, then renamed over. */
+  async write(draft) {
     const now = this.now();
-    for (const [hash, token] of this.tokens) if (token.expires_at <= now) this.tokens.delete(hash);
-    const body = { version: STORE_VERSION, clients: Object.fromEntries(this.clients), tokens: Object.fromEntries(this.tokens) };
+    for (const [hash, token] of draft.tokens) if (token.expires_at <= now) draft.tokens.delete(hash);
+    const body = { version: STORE_VERSION, clients: Object.fromEntries(draft.clients), tokens: Object.fromEntries(draft.tokens) };
     await mkdir(dirname(this.path), { recursive: true, mode: 448 });
     const temp = `${this.path}.${randomBytes(12).toString("hex")}.tmp`;
-    let created = false;
+    const file = await this.io.open(temp, "wx", 384);
+    let open3 = true;
     try {
-      await writeFile(temp, `${JSON.stringify(body, null, 2)}
-`, { mode: 384, flag: "wx" });
-      created = true;
+      await file.writeFile(`${JSON.stringify(body, null, 2)}
+`);
+      await file.sync();
+      open3 = false;
+      await file.close();
       if (this.options.platform !== "win32") await chmod(temp, 384);
-      await rename(temp, this.path);
+      await this.io.rename(temp, this.path);
     } catch (error) {
-      if (created) await rm(temp, { force: true }).catch(() => void 0);
+      if (open3) await file.close().catch(() => void 0);
+      await rm(temp, { force: true }).catch(() => void 0);
       throw error;
     }
   }
   clientCount() {
-    return this.clients.size;
+    return this.state.clients.size;
   }
   client(id) {
-    return this.clients.get(id);
+    return this.state.clients.get(id);
   }
   addClient(client) {
-    return this.exclusive(() => {
-      this.clients.set(client.client_id, client);
+    return this.exclusive((draft) => {
+      draft.clients.set(client.client_id, client);
       return { result: void 0, changed: true };
     });
   }
   /** A live token by its plaintext value; expired ones read as missing. Used refresh tokens are still found. */
   token(value) {
-    const record = this.tokens.get(hashSecret(value));
+    const record = this.state.tokens.get(hashSecret(value));
     if (!record || record.expires_at <= this.now()) return void 0;
     return record;
   }
   addTokens(entries) {
-    return this.exclusive(() => {
-      for (const [value, record] of entries) this.tokens.set(hashSecret(value), record);
+    return this.exclusive((draft) => {
+      for (const [value, record] of entries) draft.tokens.set(hashSecret(value), record);
       return { result: void 0, changed: true };
     });
   }
   /**
-   * Consumes a refresh token atomically, under the lock: of two concurrent uses only the first rotates; the second
-   * sees a used token, which is reuse, and revokes the whole family (the first one's successors included).
+   * Consumes a refresh token atomically, under the lock. In order: an unknown token changes nothing; `check` (client,
+   * resource) refuses without revoking anything, so a token presented by the wrong party cannot be used to revoke
+   * its family; a used token is reuse and revokes the whole family (of two concurrent uses, the second revokes the
+   * first one's successors too); otherwise `successors` validates the request and the token rotates.
    *
-   * `successors` validates the live record (it may throw, leaving the token unconsumed) and returns the new tokens.
    * Rotation also revokes the family's earlier access tokens, so a narrower refresh really narrows access.
    */
-  consumeRefresh(value, successors) {
-    return this.exclusive(() => {
-      const hash = hashSecret(value);
-      const record = this.tokens.get(hash);
+  consumeRefresh(value, steps) {
+    return this.exclusive((draft) => {
+      const record = draft.tokens.get(hashSecret(value));
       if (!record || record.kind !== "refresh" || record.expires_at <= this.now()) return { result: { status: "unknown" }, changed: false };
-      if (record.used) return { result: { status: "reused" }, changed: this.dropFamily(record.family) };
-      const next = successors(record);
+      steps.check(record);
+      if (record.used) return { result: { status: "reused" }, changed: dropFamily(draft, record.family) };
+      const next = steps.successors(record);
       record.used = true;
-      for (const [other, token] of this.tokens) if (token.family === record.family && token.kind === "access") this.tokens.delete(other);
-      for (const [secret, token] of next) this.tokens.set(hashSecret(secret), token);
+      for (const [other, token] of draft.tokens) if (token.family === record.family && token.kind === "access") draft.tokens.delete(other);
+      for (const [secret, token] of next) draft.tokens.set(hashSecret(secret), token);
       return { result: { status: "rotated", record }, changed: true };
     });
   }
   /** Removes one token. */
   revokeToken(value) {
-    return this.exclusive(() => ({ result: void 0, changed: this.tokens.delete(hashSecret(value)) }));
+    return this.exclusive((draft) => ({ result: void 0, changed: draft.tokens.delete(hashSecret(value)) }));
   }
   /** Removes every token of a family (all access and refresh tokens from one authorization). */
   revokeFamily(family) {
-    return this.exclusive(() => ({ result: void 0, changed: this.dropFamily(family) }));
-  }
-  dropFamily(family) {
-    let changed = false;
-    for (const [hash, token] of this.tokens) if (token.family === family) {
-      this.tokens.delete(hash);
-      changed = true;
-    }
-    return changed;
+    return this.exclusive((draft) => ({ result: void 0, changed: dropFamily(draft, family) }));
   }
 };
+function dropFamily(draft, family) {
+  let changed = false;
+  for (const [hash, token] of draft.tokens) if (token.family === family) {
+    draft.tokens.delete(hash);
+    changed = true;
+  }
+  return changed;
+}
 
 // src/mcp/oauth.ts
 var SCOPE_READ = "edu:read";
@@ -1010,18 +1036,22 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       const requested = single(form, "scope");
       const narrowed = requested === void 0 ? void 0 : parseScopes(requested);
       let body = {};
-      const outcome = await this.opts.store.consumeRefresh(value, (record) => {
-        if (record.client_id !== client.id) throw new OAuthError("invalid_grant", "refresh token was issued to another client");
-        if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError("invalid_grant", "refresh token was issued for another resource");
-        let scope = record.scope;
-        if (narrowed) {
-          const extra = narrowed.filter((item) => !record.scope.includes(item));
-          if (extra.length) throw new OAuthError("invalid_scope", `refresh cannot add scopes: ${extra.join(" ")}`);
-          scope = [.../* @__PURE__ */ new Set([SCOPE_READ, `${PROFILE_PREFIX}${this.opts.profile.id}`, ...narrowed])];
+      const outcome = await this.opts.store.consumeRefresh(value, {
+        check: (record) => {
+          if (record.client_id !== client.id) throw new OAuthError("invalid_grant", "refresh token was issued to another client");
+          if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError("invalid_grant", "refresh token was issued for another resource");
+        },
+        successors: (record) => {
+          let scope = record.scope;
+          if (narrowed) {
+            const extra = narrowed.filter((item) => !record.scope.includes(item));
+            if (extra.length) throw new OAuthError("invalid_scope", `refresh cannot add scopes: ${extra.join(" ")}`);
+            scope = [.../* @__PURE__ */ new Set([SCOPE_READ, `${PROFILE_PREFIX}${this.opts.profile.id}`, ...narrowed])];
+          }
+          const issued = this.issue(client, record.family, scope, record.resource);
+          body = issued.body;
+          return issued.entries;
         }
-        const issued = this.issue(client, record.family, scope, record.resource);
-        body = issued.body;
-        return issued.entries;
       });
       if (outcome.status === "unknown") throw new OAuthError("invalid_grant", "unknown, expired or revoked refresh token");
       if (outcome.status === "reused") throw new OAuthError("invalid_grant", "refresh token reuse detected; every token of this authorization is revoked");
@@ -1458,9 +1488,9 @@ async function startHttpServer(opts) {
     async close() {
       clearInterval(sweep);
       releaseCache();
-      const open2 = [...sessions.values()];
+      const open3 = [...sessions.values()];
       sessions.clear();
-      await Promise.all(open2.map((session) => session.server.close().catch(() => void 0)));
+      await Promise.all(open3.map((session) => session.server.close().catch(() => void 0)));
       http.closeAllConnections();
       await new Promise((done) => http.close(() => done()));
     }
@@ -1484,4 +1514,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-I6MMWPCL.js.map
+//# sourceMappingURL=http-KXXB2G6K.js.map

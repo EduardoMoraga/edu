@@ -817,18 +817,23 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       const narrowed = requested === undefined ? undefined : parseScopes(requested);
       let body: Record<string, unknown> = {};
       // Validation and consumption are one step under the store lock: of two concurrent refreshes only one rotates.
-      const outcome = await this.opts.store.consumeRefresh(value, (record) => {
-        if (record.client_id !== client.id) throw new OAuthError('invalid_grant', 'refresh token was issued to another client');
-        if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError('invalid_grant', 'refresh token was issued for another resource');
-        let scope = record.scope;
-        if (narrowed) {
-          const extra = narrowed.filter(item => !record.scope.includes(item));
-          if (extra.length) throw new OAuthError('invalid_scope', `refresh cannot add scopes: ${extra.join(' ')}`);
-          scope = [...new Set([SCOPE_READ, `${PROFILE_PREFIX}${this.opts.profile.id}`, ...narrowed])];
-        }
-        const issued = this.issue(client, record.family, scope, record.resource);
-        body = issued.body;
-        return issued.entries;
+      // Client and resource are checked before reuse: only the token's own client, here, can trigger a revocation.
+      const outcome = await this.opts.store.consumeRefresh(value, {
+        check: (record) => {
+          if (record.client_id !== client.id) throw new OAuthError('invalid_grant', 'refresh token was issued to another client');
+          if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError('invalid_grant', 'refresh token was issued for another resource');
+        },
+        successors: (record) => {
+          let scope = record.scope;
+          if (narrowed) {
+            const extra = narrowed.filter(item => !record.scope.includes(item));
+            if (extra.length) throw new OAuthError('invalid_scope', `refresh cannot add scopes: ${extra.join(' ')}`);
+            scope = [...new Set([SCOPE_READ, `${PROFILE_PREFIX}${this.opts.profile.id}`, ...narrowed])];
+          }
+          const issued = this.issue(client, record.family, scope, record.resource);
+          body = issued.body;
+          return issued.entries;
+        },
       });
       if (outcome.status === 'unknown') throw new OAuthError('invalid_grant', 'unknown, expired or revoked refresh token');
       if (outcome.status === 'reused') throw new OAuthError('invalid_grant', 'refresh token reuse detected; every token of this authorization is revoked');

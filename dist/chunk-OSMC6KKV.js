@@ -2104,7 +2104,7 @@ function resolveMcpLaunch(flags, base) {
 
 // src/cli/commands/mcp.ts
 async function profilePathGuard(profile, physical) {
-  const resolvePhysical = physical ?? (await import("./http-I6MMWPCL.js")).physicalPath;
+  const resolvePhysical = physical ?? (await import("./http-KXXB2G6K.js")).physicalPath;
   const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) };
   return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
@@ -2134,7 +2134,7 @@ function registerMcpProject(program, ctx) {
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
-      const { startHttpServer } = await import("./http-I6MMWPCL.js");
+      const { startHttpServer } = await import("./http-KXXB2G6K.js");
       if (!profile) throw new Error("HTTP MCP needs the session profile of the served home");
       const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile), ...oauth ? { oauth } : {} });
       const policy = launch.options.policy;
@@ -2738,4 +2738,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-TEL73AYB.js.map
+//# sourceMappingURL=chunk-OSMC6KKV.js.map

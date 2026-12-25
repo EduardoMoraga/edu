@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { request } from 'node:http';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -13,7 +13,7 @@ import {
   fetchClientMetadataDocument, grantPolicy, grantScopes, isBlockedAddress, MAX_CLIENTS, parseClientMetadataDocument, parseScopes,
   pkceMatches, redirectMatches, validateApprovalSecret, validateClientMetadataUrl, validateRedirectUri,
 } from './oauth.js';
-import { OAUTH_STORE_FILE, OAuthStore } from './oauth-store.js';
+import { OAUTH_STORE_FILE, OAuthStore, type StoreIo, type TokenRecord } from './oauth-store.js';
 import type { ToolPolicy } from './policy.js';
 
 const SECRET = 'owner-approval-secret-0123456789';
@@ -377,6 +377,24 @@ describe('OAuth refresh: narrowing, concurrency, restart', () => {
     expect((await token(again, { grant_type: 'refresh_token', refresh_token: won[0]!.json.refresh_token as string, client_id: tokens.client_id })).json.error).toBe('invalid_grant');
   });
 
+  it('only the token\'s own client can trigger reuse revocation', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const tokens = await authorize(running, { scope: 'edu:read offline_access' });
+    const rotated = await token(running, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id });
+    expect(rotated.status).toBe(200);
+    // Another client replays the used refresh token: refused as the wrong client, and nothing is revoked.
+    const stranger = await register(running);
+    const foreign = await token(running, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: stranger.client_id });
+    expect(foreign.json).toMatchObject({ error: 'invalid_grant' });
+    expect(String(foreign.json.error_description)).toContain('another client');
+    expect((await mcpPost(running, rotated.json.access_token as string, initialize)).status).toBe(200);
+    // Its own client replaying it is reuse: the family goes.
+    const replay = await token(running, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id });
+    expect(String(replay.json.error_description)).toContain('reuse');
+    expect((await mcpPost(running, rotated.json.access_token as string, initialize)).status).toBe(401);
+  });
+
   it('rotation and reuse detection survive a restart', async () => {
     const { env, cwd } = await home();
     const first = await start({ env, cwd });
@@ -716,6 +734,61 @@ describe('OAuth store and startup', () => {
     await running.close();
     const again = await start({ env, cwd, port });
     expect((await mcpPost(again, tokens.access_token, initialize)).status).toBe(200);
+  });
+
+  it('is transactional: a failed write (partial or at rename) changes nothing in memory or on disk and leaves no temp file', async () => {
+    const { home: eduHome } = await home();
+    let fail: 'none' | 'write' | 'rename' = 'none';
+    const io: StoreIo = {
+      open: async (path, flag, mode) => {
+        const handle = await openFile(path, flag, mode);
+        return {
+          writeFile: async (data) => {
+            if (fail !== 'write') return handle.writeFile(data, 'utf8');
+            await handle.writeFile(data.slice(0, 10), 'utf8');
+            throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+          },
+          sync: () => handle.sync(),
+          close: () => handle.close(),
+        };
+      },
+      rename: async (from, to) => { if (fail === 'rename') throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); return rename(from, to); },
+    };
+    const store = await OAuthStore.open(eduHome, { io });
+    const record = (kind: TokenRecord['kind']): TokenRecord => ({ kind, family: 'fam_1', client_id: 'c1', scope: ['edu:read', 'offline_access'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 3_600_000 });
+    await store.addTokens([['edu_at_one', record('access')], ['edu_rt_one', record('refresh')]]);
+    const temps = async () => (await readdir(eduHome)).filter(name => name.endsWith('.tmp'));
+    const onDisk = () => OAuthStore.open(eduHome);
+    const steps = (successor: string) => ({ check: () => undefined, successors: () => [[successor, record('refresh')]] as const });
+
+    for (const mode of ['write', 'rename'] as const) {
+      fail = mode;
+      await expect(store.revokeToken('edu_at_one'), mode).rejects.toThrow();
+      await expect(store.revokeFamily('fam_1'), mode).rejects.toThrow();
+      await expect(store.consumeRefresh('edu_rt_one', steps('edu_rt_lost')), mode).rejects.toThrow();
+      await expect(store.addClient({ client_id: 'c2', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], issued_at: 0 }), mode).rejects.toThrow();
+      // Memory still matches the file: nothing revoked, nothing rotated, no successor, no client.
+      for (const view of [store, await onDisk()]) {
+        expect(view.token('edu_at_one'), mode).toBeDefined();
+        expect(view.token('edu_rt_one')?.used, mode).toBeUndefined();
+        expect(view.token('edu_rt_lost'), mode).toBeUndefined();
+        expect(view.clientCount(), mode).toBe(0);
+      }
+      expect(await temps(), mode).toEqual([]);
+    }
+    fail = 'none';
+    expect(await store.consumeRefresh('edu_rt_one', steps('edu_rt_two'))).toMatchObject({ status: 'rotated' });
+    await store.revokeToken('edu_at_one');
+    const reopened = await onDisk();
+    expect(reopened.token('edu_rt_one')?.used).toBe(true);
+    expect(reopened.token('edu_rt_two')).toBeDefined();
+    expect(reopened.token('edu_at_one')).toBeUndefined();
+    // A check that refuses runs before reuse handling: a used token presented by the wrong party revokes nothing.
+    await expect(store.consumeRefresh('edu_rt_one', { check: () => { throw new Error('wrong client'); }, successors: () => [] })).rejects.toThrow('wrong client');
+    expect(store.token('edu_rt_two')).toBeDefined();
+    expect(await store.consumeRefresh('edu_rt_one', steps('edu_rt_three'))).toEqual({ status: 'reused' });
+    expect(store.token('edu_rt_two')).toBeUndefined();
+    expect((await onDisk()).token('edu_rt_two')).toBeUndefined();
   });
 
   it('refuses a corrupt or over-shared store instead of starting fresh', async () => {
