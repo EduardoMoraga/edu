@@ -11,7 +11,8 @@ import { warnUnsafe, writeCatalog } from './catalog.js';
 import { applyLearning, assertFeedbackContext, feedbackUsage } from './learning.js';
 import { isClosedEpisode, validateTransition } from './lifecycle.js';
 import { brainPath, isInside } from './location.js';
-import { INDEX_DIR, atomicWrite, inspectNote, notePath, readNote, slugify } from './store.js';
+import { settleMoves } from './move-intent.js';
+import { INDEX_DIR, atomicWrite, inspectNote, listLocation, notePath, rawOverlay, readNote, slugify, unfinishedSupersessions } from './store.js';
 import { writeObsidianViews } from './views.js';
 
 /** Retires the lesson a newer lesson supersedes; undefined when nothing changed. */
@@ -20,7 +21,7 @@ export type MaintainMethods = Pick<Brain, 'feedback' | 'maintain' | 'rebuildInde
 
 /** `self` is the assembled brain: maintenance proposes standards and rebuilds the index through it. */
 export function maintainMethods(core: BrainCore, self: () => Brain): { methods: MaintainMethods; retireSuperseded: RetireSuperseded } {
-  const { primary, find, all, log, persist, rootOf, withRoots, withExposure } = core;
+  const { locations, primary, find, all, log, persist, rootOf, withRoots, withExposure } = core;
   /**
    * Where a usage/lifecycle write for this note belongs: lessons from a lower-priority location are shadowed in the
    * primary one. The destination never replaces a file holding a different note id: on a collision (same title,
@@ -92,6 +93,19 @@ export function maintainMethods(core: BrainCore, self: () => Brain): { methods: 
     },
     async maintain(now = new Date()) {
       const report: MaintenanceReport = { changed: [], promoted: [], retired: [], overdue: [], indexRebuilt: false };
+      // Multi-step changes a crash interrupted are settled first: moves, then supersessions (readers already see the
+      // old decision as reverted; this writes it). Detected on the notes as they are on disk, not as readers see them.
+      const repaired = await settleMoves(core);
+      for (const { old, successor } of unfinishedSupersessions(rawOverlay(await Promise.all(locations.map(loc => listLocation(loc)))))) {
+        const reverted = await withRoots([rootOf(old.path), primary.root], async () => {
+          const [disk, next] = await Promise.all([readNote(old.path), readNote(successor.path)]);
+          if (disk?.meta.id !== old.meta.id || disk.meta.kind !== 'decision' || disk.meta.status !== 'active' || next?.meta.id !== successor.meta.id || next.meta.supersedes !== disk.meta.id) return undefined;
+          return persist({ ...disk, meta: { ...disk.meta, status: 'reverted', superseded_by: successor.meta.id, updated: iso() } });
+        });
+        if (!reverted) continue;
+        await log(reverted, 'supersede'); report.changed.push(reverted.meta.id); repaired.push(reverted.path);
+      }
+      if (repaired.length) await core.refreshCatalogs(repaired);
       // Load once per run (the loop used to reload the whole brain twice per note, which was quadratic on large imports).
       const loaded = await all();
       const byId = new Map(loaded.map(note => [note.meta.id, note]));
@@ -125,7 +139,9 @@ export function maintainMethods(core: BrainCore, self: () => Brain): { methods: 
       }
       await self().rebuildIndex(); report.indexRebuilt = true; return report;
     },
-    async rebuildIndex() {
+    // Under the usage lock of the root it writes, the one `edu sync` and writers take: a rebuild never lists before
+    // a sync merges and writes after it, replacing the index the sync brought in. Callers hold no root lock.
+    rebuildIndex: () => withRoots([primary.root], async () => {
       const notes = await all();
       const groups = new Map<string, Note[]>();
       for (const note of notes) { const key = `${note.meta.tier}/${note.meta.kind ?? 'other'}`; groups.set(key, [...(groups.get(key) ?? []), note]); }
@@ -139,7 +155,7 @@ export function maintainMethods(core: BrainCore, self: () => Brain): { methods: 
       catch (error) { warnUnsafe(error); }
       await writeCatalog(brainPath(primary), notes, core.liveReferrer);
       await writeObsidianViews(primary, core.viewOptions);
-    },
+    }),
   };
   return { methods, retireSuperseded };
 }
