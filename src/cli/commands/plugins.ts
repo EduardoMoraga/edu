@@ -72,7 +72,7 @@ export function registerPluginSetup(program: Command, ctx: CliContext): void {
     .option('--dry-run', 'show the plan without writing')
     .option('-y, --yes', 'apply without asking')
     .action(action<SetupOpts>(ctx, async ({ g, opts }) => {
-      const parsed = opts.cli ? parseCliList(opts.cli) : undefined;
+      const parsed = opts.cli !== undefined ? parseCliList(opts.cli) : undefined;
       const clis = parsed === 'all' ? [...CLI_CHOICES] : parsed;
       await runPluginSetup(ctx, g, { clis, yes: Boolean(opts.yes), dryRun: Boolean(opts.dryRun) });
     }));

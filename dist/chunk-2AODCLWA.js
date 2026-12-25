@@ -66,16 +66,16 @@ function parsePositive(value, name) {
 // src/cli/commands/setup.ts
 import { join } from "path";
 var CLI_CHOICES = [...CLI_IDS];
-function parseCli(value) {
-  const id = value.trim().toLowerCase();
+function parseCli(value, options = {}) {
+  const id = options.strict ? value : value.trim().toLowerCase();
   if (!CLI_CHOICES.includes(id)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_CHOICES.join(", ")})`);
   return id;
 }
 function parseCliList(value) {
   if (value.trim().toLowerCase() === "all") return "all";
-  const list = value.split(",").map((v) => v.trim()).filter(Boolean).map(parseCli);
-  if (!list.length) throw new Error("--cli needs at least one CLI");
-  return [...new Set(list)];
+  const parts = value.split(",").map((v) => v.trim());
+  if (!parts.length || parts.some((v) => !v)) throw new Error("--cli needs at least one CLI");
+  return [...new Set(parts.map((v) => parseCli(v)))];
 }
 function parseScope(value) {
   if (value === void 0 || value === "project") return "project";
@@ -108,7 +108,7 @@ function registerSetup(program, ctx) {
     action(ctx, async ({ g, opts }) => {
       const scope = parseScope(opts.scope);
       let clis;
-      if (opts.cli) clis = parseCliList(opts.cli);
+      if (opts.cli !== void 0) clis = parseCliList(opts.cli);
       else {
         clis = await ctx.detectClis();
         if (!clis.length) throw new Error(t(g.lang, "install.noCli"));
@@ -244,7 +244,7 @@ async function runPluginSetup(ctx, g, options = {}) {
 }
 function registerPluginSetup(program, ctx) {
   program.command("setup").description("install Edu plugins into your coding CLIs").option("--cli <list>", "comma-separated CLIs").option("--dry-run", "show the plan without writing").option("-y, --yes", "apply without asking").action(action(ctx, async ({ g, opts }) => {
-    const parsed = opts.cli ? parseCliList(opts.cli) : void 0;
+    const parsed = opts.cli !== void 0 ? parseCliList(opts.cli) : void 0;
     const clis = parsed === "all" ? [...CLI_CHOICES] : parsed;
     await runPluginSetup(ctx, g, { clis, yes: Boolean(opts.yes), dryRun: Boolean(opts.dryRun) });
   }));
@@ -267,4 +267,4 @@ export {
   registerPluginSetup,
   shouldRunFirstSetup
 };
-//# sourceMappingURL=chunk-PHEYRGYY.js.map
+//# sourceMappingURL=chunk-2AODCLWA.js.map

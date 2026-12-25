@@ -25,7 +25,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
     .action(action<{ pane?: boolean; autonomy?: string; timeout?: string; json?: boolean }>(ctx, async ({ g, opts }, cliArg, task) => {
       // Like its MCP tools, a crew worker never starts more agents.
       if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot dispatch crew jobs');
-      const cli = parseCli(cliArg!);
+      const cli = parseCli(cliArg!, { strict: true });
       const autonomy = opts.autonomy;
       if (!['readonly', 'ask', 'auto', 'full'].includes(autonomy ?? '')) throw new Error('Autonomy must be readonly, ask, auto, or full');
       const timeoutMinutes = opts.timeout === undefined ? undefined : Number(opts.timeout);
@@ -83,7 +83,7 @@ export function registerCrew(program: Command, ctx: CliContext): void {
       if (isCrewWorker(ctx.env)) throw new Error('A crew worker cannot start reviews');
       const detectClis = ctx.availableClis ? async () => ctx.availableClis! : ctx.detectClis;
       const report = await (await crew(g.cwd, { callerEnv: ctx.env, engineFactory: ctx.engineFactory, detectClis })).review({
-        base: opts.base, plan: opts.plan, reviewers: opts.reviewers === undefined ? undefined : Number(opts.reviewers), clis: opts.cli?.map(parseCli),
+        base: opts.base, plan: opts.plan, reviewers: opts.reviewers === undefined ? undefined : Number(opts.reviewers), clis: opts.cli?.map((value) => parseCli(value, { strict: true })),
       });
       print(opts.json || g.json, report, () => report.summary.split('\n'));
     }));

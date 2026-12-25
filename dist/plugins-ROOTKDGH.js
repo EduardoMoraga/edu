@@ -2,7 +2,7 @@ import {
   registerPluginSetup,
   runPluginSetup,
   shouldRunFirstSetup
-} from "./chunk-PHEYRGYY.js";
+} from "./chunk-2AODCLWA.js";
 import "./chunk-RRYWWZZB.js";
 import "./chunk-QNEUTXM7.js";
 import "./chunk-IK4YS5DS.js";
@@ -33,4 +33,4 @@ export {
   runPluginSetup,
   shouldRunFirstSetup
 };
-//# sourceMappingURL=plugins-D2QII5ON.js.map
+//# sourceMappingURL=plugins-ROOTKDGH.js.map

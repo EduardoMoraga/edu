@@ -33,7 +33,7 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
     .addOption(group('Workspace & profile:', '--home <path>', 'Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)'))
     .addOption(group('Workspace & profile:', '--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)'))
     .addOption(group('HTTP server:', '--http', 'serve Streamable HTTP instead of stdio (loopback, read-only by default)'))
-    .addOption(group('HTTP server:', '--remote <host>', 'serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only, requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE)'))
+    .addOption(group('HTTP server:', '--remote <host>', 'serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE off loopback)'))
     .addOption(group('HTTP server:', '--host <ip>', 'HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)'))
     .addOption(group('HTTP server:', '--port <n>', 'HTTP port (default 8787)'))
     .addOption(group('HTTP server:', '--allow-remote', 'allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE'))

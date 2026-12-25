@@ -11,7 +11,7 @@ import {
   registerPluginSetup,
   registerSetup,
   statusLine
-} from "./chunk-PHEYRGYY.js";
+} from "./chunk-2AODCLWA.js";
 import {
   t,
   uiLang
@@ -772,7 +772,7 @@ function registerCrew(program, ctx) {
   const root = program.command("crew").description("dispatch and inspect crew jobs");
   root.command("dispatch <cli> <task>").description("dispatch a crew job").option("--pane", "dispatch into a visible Herdr pane when available").option("--autonomy <level>", "readonly, ask, auto, or full", "ask").option("--timeout <minutes>", "stop the job after this many minutes (default: crew.timeoutMinutes of the workspace, else of the global config, else 60)").option("--json", "print the job record (for scripts)").action(action(ctx, async ({ g, opts }, cliArg, task) => {
     if (isCrewWorker(ctx.env)) throw new Error("A crew worker cannot dispatch crew jobs");
-    const cli = parseCli(cliArg);
+    const cli = parseCli(cliArg, { strict: true });
     const autonomy = opts.autonomy;
     if (!["readonly", "ask", "auto", "full"].includes(autonomy ?? "")) throw new Error("Autonomy must be readonly, ask, auto, or full");
     const timeoutMinutes = opts.timeout === void 0 ? void 0 : Number(opts.timeout);
@@ -810,7 +810,7 @@ function registerCrew(program, ctx) {
       base: opts.base,
       plan: opts.plan,
       reviewers: opts.reviewers === void 0 ? void 0 : Number(opts.reviewers),
-      clis: opts.cli?.map(parseCli)
+      clis: opts.cli?.map((value) => parseCli(value, { strict: true }))
     });
     print(opts.json || g.json, report, () => report.summary.split("\n"));
   }));
@@ -2054,7 +2054,7 @@ async function profilePathGuard(profile, physical) {
 function registerMcpProject(program, ctx) {
   const mcp = program.commands.find((c) => c.name() === "mcp") ?? program.command("mcp");
   const group = (title, flags, description) => new Option2(flags, description).helpGroup(title);
-  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only, requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
+  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE off loopback)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
     "",
     "Examples:",
     "  $ edu mcp                         local stdio (default)",
@@ -2193,7 +2193,7 @@ function printPlain(ctx, events) {
   }
 }
 async function openHome(ctx, g) {
-  const { shouldRunFirstSetup, runPluginSetup } = await import("./plugins-D2QII5ON.js");
+  const { shouldRunFirstSetup, runPluginSetup } = await import("./plugins-ROOTKDGH.js");
   if (await shouldRunFirstSetup(ctx)) {
     await runPluginSetup(ctx, g);
     return;
@@ -2672,4 +2672,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-QTOMJB6G.js.map
+//# sourceMappingURL=chunk-AVDWLDMK.js.map
