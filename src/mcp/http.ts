@@ -4,7 +4,9 @@
  * Fail-closed defaults:
  * - binds 127.0.0.1; any other address needs `allowRemote` and a valid Bearer token;
  * - a configured token is required on every `/mcp` request, loopback included;
- * - on loopback, requests whose Host or Origin is not loopback are refused (DNS rebinding);
+ * - on loopback, requests whose Host or Origin is not loopback are refused (DNS rebinding); a Host or Origin with
+ *   credentials, a path, a query, a fragment, whitespace or control characters is never loopback;
+ * - no CORS unless `corsOrigin` names one exact browser origin (never `*`);
  * - a `cheil` session profile is refused unless `allowCheilHttp` (the caller loads the profile from the home's
  *   `profile.json` and must pass it: there is no default);
  * - every brain the server would serve (workspace and global, through symlinks and junctions) must belong to that
@@ -44,6 +46,12 @@ export const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource';
 /** Concurrent MCP sessions one server holds; more get 503 until one closes or idles out. */
 export const MAX_HTTP_SESSIONS = 16;
 export const SESSION_IDLE_MS = 30 * 60_000;
+/** How long `close()` waits for requests in progress (tool calls) before closing sessions anyway. */
+export const SHUTDOWN_DRAIN_MS = 5_000;
+/** Methods the MCP endpoint answers (Streamable HTTP); anything else is 405. */
+export const MCP_METHODS = ['GET', 'POST', 'DELETE'] as const;
+const CORS_ALLOW_HEADERS = 'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID';
+const CORS_EXPOSE_HEADERS = 'Mcp-Session-Id, WWW-Authenticate';
 
 /** The session profile being served, as `loadSessionProfile` returns it. */
 export interface ServedProfile { readonly id: 'personal' | 'cheil'; readonly home: string }
@@ -72,6 +80,10 @@ export interface HttpServerOptions {
   now?: Date;
   tokenSource?: TokenSource;
   idleMs?: number;
+  /** `close()` waits this long for requests in progress; default SHUTDOWN_DRAIN_MS. */
+  drainMs?: number;
+  /** `--cors-origin`: the one browser origin allowed to call the server (`scheme://host[:port]`, never `*`). */
+  corsOrigin?: string;
   /** Crew wiring (tests inject a herdr runner). */
   crewOptions?: CrewOptions;
 }
@@ -86,8 +98,12 @@ export interface RunningHttpServer {
   close(): Promise<void>;
 }
 
+/** Characters no plain hostname, `host[:port]` or origin has: credentials, path, query, fragment, space, control. */
+const NOT_AN_AUTHORITY = /[@/\\?#\s\p{Cc}]/u;
+
 /** Literal loopback addresses and `localhost`. Anything else (a LAN, Tailscale or wildcard address) is remote. */
 export function isLoopbackHost(host: string): boolean {
+  if (NOT_AN_AUTHORITY.test(host.trim())) return false;
   const bare = host.trim().replace(/^\[(.*)\]$/, '$1').toLowerCase();
   if (bare === 'localhost' || bare === '::1') return true;
   return isIP(bare) === 4 && bare.startsWith('127.');
@@ -158,19 +174,59 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: R
 const rpcError = (res: ServerResponse, status: number, message: string, headers?: Record<string, string>) =>
   sendJson(res, status, { jsonrpc: '2.0', error: { code: -32000, message }, id: null }, headers);
 
-function hostnameOf(value: string): string | undefined {
-  try { return new URL(`http://${value}`).hostname; }
+/** A URL that is only a scheme and an authority: no credentials, path, query or fragment. */
+const bareAuthority = (url: URL) => !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+
+/**
+ * The hostname of a `Host` header, or undefined unless the value is exactly `host[:port]`. `evil.example@127.0.0.1`
+ * (userinfo) and `127.0.0.1/evil` (a path) are refused here, not left to the URL parser.
+ */
+export function hostnameOf(value: string): string | undefined {
+  if (!value || NOT_AN_AUTHORITY.test(value)) return undefined;
+  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?$/i.test(value)) return undefined;
+  let url: URL;
+  try { url = new URL(`http://${value}`); }
   catch { return undefined; }
+  return bareAuthority(url) ? url.hostname : undefined;
 }
 
-/** On a loopback bind, a request must also name loopback (Host, and Origin when a browser sends one). */
-function loopbackRequest(req: IncomingMessage): boolean {
+/** The hostname of an `Origin` header, or undefined unless it is exactly `http(s)://host[:port]`. */
+export function originHostname(value: string): string | undefined {
+  return parseOrigin(value)?.hostname;
+}
+
+function parseOrigin(value: string): URL | undefined {
+  if (!value || /[@\\?#\s\p{Cc}]/u.test(value)) return undefined;
+  let url: URL;
+  try { url = new URL(value); }
+  catch { return undefined; }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !bareAuthority(url)) return undefined;
+  // The header must be the origin as written: no trailing slash, no path, nothing the parser normalized away.
+  return value.toLowerCase() === `${url.protocol}//${url.host}` ? url : undefined;
+}
+
+/** `--cors-origin`: one exact origin, validated; `*` and anything with a path or credentials are refused. */
+export function parseCorsOrigin(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed === '*') throw new Error('--cors-origin must name one origin; * is refused');
+  const url = parseOrigin(trimmed);
+  if (!url) throw new Error(`--cors-origin must be an origin like https://app.example (scheme, host, optional port), got "${value}"`);
+  return `${url.protocol}//${url.host}`;
+}
+
+/**
+ * On a loopback bind, a request must also name loopback (Host, and Origin when a browser sends one). The one
+ * configured CORS origin is the only non-loopback Origin accepted; the Host must still be loopback.
+ */
+function loopbackRequest(req: IncomingMessage, corsOrigin: string | undefined): boolean {
   const host = req.headers.host ? hostnameOf(req.headers.host) : undefined;
   if (!host || !isLoopbackHost(host)) return false;
   const origin = req.headers.origin;
   if (origin === undefined) return true;
-  try { return isLoopbackHost(new URL(origin).hostname); }
-  catch { return false; }
+  if (corsOrigin !== undefined && origin.toLowerCase() === corsOrigin) return true;
+  const hostname = originHostname(origin);
+  return hostname !== undefined && isLoopbackHost(hostname);
 }
 
 interface Served { locations: BrainLocation[]; workspace?: string; eduMdPath: string }
@@ -258,7 +314,11 @@ export async function assertBrainsBelongToProfile(
   }
 }
 
-interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number }
+/**
+ * `active`: requests in progress on the session (a long tool call) and its open event stream (GET); the idle
+ * sweep never closes an active session.
+ */
+interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number; active: number }
 
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
 export async function startHttpServer(opts: HttpServerOptions): Promise<RunningHttpServer> {
@@ -276,6 +336,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   assertProfileAllowed(profile, Boolean(opts.allowCheilHttp));
   const toolProfile = opts.toolProfile ?? env.EDU_MCP_PROFILE ?? 'full';
   if (toolProfile !== 'full' && toolProfile !== 'memory') throw new Error('Unknown MCP tool profile; use full or memory');
+  const corsOrigin = parseCorsOrigin(opts.corsOrigin);
   // Validate OAuth settings before listening; the resource default needs the bound port, so it is computed again below.
   oauthDiscovery(env, 'http://127.0.0.1/mcp');
 
@@ -296,9 +357,19 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     const base = getCapabilities();
     return JSON.stringify({ ...base, toolProfile, limitations: [...base.limitations, `Served over HTTP, ${access}; MCP roots do not change the workspace`] });
   };
+  // Tool calls still running, wherever their request went: a call outlives its connection when shutdown drops it.
+  let toolsRunning = 0;
+  let toolsIdle: (() => void)[] = [];
+  const trackCall = async <T>(run: () => Promise<T>): Promise<T> => {
+    toolsRunning++;
+    try { return await run(); }
+    finally {
+      if (--toolsRunning === 0) { const waiting = toolsIdle; toolsIdle = []; waiting.forEach(done => done()); }
+    }
+  };
   const newServer = () => createEduMcpServer({
     locations: served.locations, now: opts.now, env, workspace: served.workspace, capabilities, toolProfile,
-    policy: opts.policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath,
+    policy: opts.policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath, trackCall,
     ...(opts.crewOptions ? { crewOptions: opts.crewOptions } : {}),
   });
 
@@ -306,15 +377,41 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
   let discovery: OAuthDiscovery | undefined;
   const challenge = () => ({ 'www-authenticate': discovery ? `Bearer realm="edu", resource_metadata="${metadataUrl(discovery.resource)}"` : 'Bearer realm="edu"' });
+  // Sessions being initialized hold a slot too, so concurrent initializes cannot overshoot MAX_HTTP_SESSIONS.
+  let initializing = 0;
+  // Requests doing work (POST, DELETE); a GET is a long-lived event stream, closed with its session.
+  let pending = 0;
+  let drained: (() => void)[] = [];
+  let closing = false;
+  const settle = () => { if (--pending === 0) { const waiting = drained; drained = []; waiting.forEach(done => done()); } };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
-    if (loopback && !loopbackRequest(req)) return rpcError(res, 403, 'Forbidden: this server answers loopback requests only');
+    if (loopback && !loopbackRequest(req, corsOrigin)) return rpcError(res, 403, 'Forbidden: this server answers loopback requests only');
+    const origin = req.headers.origin;
+    const corsAllowed = corsOrigin !== undefined && origin?.toLowerCase() === corsOrigin;
+    if (corsAllowed) {
+      res.setHeader('access-control-allow-origin', corsOrigin);
+      res.setHeader('access-control-expose-headers', CORS_EXPOSE_HEADERS);
+      res.setHeader('vary', 'Origin');
+    }
     const path = new URL(req.url ?? '/', 'http://edu.invalid').pathname;
     if (path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
       if (!discovery || (req.method !== 'GET' && req.method !== 'HEAD')) return sendJson(res, 404, { error: 'not_found' });
       return sendJson(res, 200, protectedResourceMetadata(discovery));
     }
     if (path !== MCP_PATH) return sendJson(res, 404, { error: 'not_found' });
+    // A preflight carries no credentials; it is answered only for the configured origin.
+    if (req.method === 'OPTIONS' && corsAllowed) {
+      res.writeHead(204, {
+        'access-control-allow-methods': [...MCP_METHODS, 'OPTIONS'].join(', '),
+        'access-control-allow-headers': CORS_ALLOW_HEADERS,
+        'access-control-max-age': '600',
+      });
+      return res.end();
+    }
+    if (!(MCP_METHODS as readonly string[]).includes(req.method ?? '')) {
+      return rpcError(res, 405, 'Method Not Allowed', { allow: MCP_METHODS.join(', ') });
+    }
     if (token && !bearerMatches(req.headers.authorization, token)) return rpcError(res, 401, 'Unauthorized', challenge());
 
     const header = req.headers['mcp-session-id'];
@@ -323,24 +420,34 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       const session = sessions.get(sessionId);
       if (!session) return rpcError(res, 404, 'Session not found');
       session.lastSeen = Date.now();
+      // Counted until the response ends: for a tool call answered over SSE that is after handleRequest returns,
+      // and an open event stream (GET) keeps its session alive for as long as the client holds it.
+      session.active++;
+      res.once('close', () => { session.active--; session.lastSeen = Date.now(); });
       return session.transport.handleRequest(req, res);
     }
     if (req.method !== 'POST') return rpcError(res, 400, 'Bad Request: Mcp-Session-Id header is required');
-    if (sessions.size >= MAX_HTTP_SESSIONS) return rpcError(res, 503, 'Too many open MCP sessions; close one and retry');
-    const server = newServer();
-    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => { sessions.set(id, { transport, server, lastSeen: Date.now() }); },
-      onsessionclosed: (id) => { sessions.delete(id); },
-    });
-    transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
-    await server.connect(transport);
-    await transport.handleRequest(req, res);
-    // Anything but a successful initialize leaves no session behind.
-    if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+    if (sessions.size + initializing >= MAX_HTTP_SESSIONS) return rpcError(res, 503, 'Too many open MCP sessions; close one and retry');
+    initializing++;
+    try {
+      const server = newServer();
+      const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        onsessioninitialized: (id) => { sessions.set(id, { transport, server, lastSeen: Date.now(), active: 0 }); },
+        onsessionclosed: (id) => { sessions.delete(id); },
+      });
+      transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
+      await server.connect(transport);
+      await transport.handleRequest(req, res);
+      // Anything but a successful initialize leaves no session behind.
+      if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+    } finally { initializing--; }
   };
 
   const http = createServer((req, res) => {
+    // Shutting down: no new work, even on a kept-alive connection.
+    if (closing) { res.setHeader('connection', 'close'); return rpcError(res, 503, 'Server is shutting down'); }
+    if (req.method !== 'GET') { pending++; res.once('close', settle); }
     handle(req, res).catch(() => {
       // Never echo request details (headers carry the token).
       if (!res.headersSent) rpcError(res, 500, 'Internal server error');
@@ -364,26 +471,49 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const sweep = setInterval(() => {
     const cutoff = Date.now() - idleMs;
     for (const [id, session] of sessions) {
-      if (session.lastSeen >= cutoff) continue;
+      if (session.active > 0 || session.lastSeen >= cutoff) continue;
       sessions.delete(id);
       void session.server.close().catch(() => undefined);
     }
   }, Math.min(idleMs, 60_000));
   sweep.unref();
 
+  /**
+   * Graceful shutdown, in order: stop accepting connections and new requests, let requests in progress finish
+   * (up to drainMs), close the MCP sessions, drop the remaining connections, wait for every tool call that is
+   * still running (a dropped connection does not stop one), and only then let note-cache saves resume: a
+   * read-only server must not write while any of its work is still running.
+   */
+  let closed: Promise<void> | undefined;
+  const shutdown = async () => {
+    closing = true;
+    clearInterval(sweep);
+    const stopped = new Promise<void>(done => http.close(() => done()));
+    http.closeIdleConnections();
+    if (pending > 0) {
+      await new Promise<void>(done => {
+        const timer = setTimeout(done, opts.drainMs ?? SHUTDOWN_DRAIN_MS);
+        timer.unref();
+        drained.push(() => { clearTimeout(timer); done(); });
+      });
+    }
+    const open = [...sessions.values()];
+    sessions.clear();
+    await Promise.all(open.map(session => session.server.close().catch(() => undefined)));
+    http.closeAllConnections();
+    await stopped;
+    if (toolsRunning > 0) await new Promise<void>(done => toolsIdle.push(done));
+    releaseCache();
+  };
+
   return {
     url,
     profile,
     http,
     sessionCount: () => sessions.size,
-    async close() {
-      clearInterval(sweep);
-      releaseCache();
-      const open = [...sessions.values()];
-      sessions.clear();
-      await Promise.all(open.map(session => session.server.close().catch(() => undefined)));
-      http.closeAllConnections();
-      await new Promise<void>(done => http.close(() => done()));
+    close() {
+      closed ??= shutdown();
+      return closed;
     },
   };
 }

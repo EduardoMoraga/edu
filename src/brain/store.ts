@@ -1,4 +1,4 @@
-import { copyFile, link, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -81,7 +81,7 @@ export function notePath(brain: string, meta: NoteMeta, now = new Date()): strin
  * Not part of the public API.
  */
 export const atomicFs = {
-  mkdir, writeFile, rename, copyFile, rm, link,
+  mkdir, writeFile, rename, rm, link,
   sleep: (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
 };
 
@@ -94,8 +94,8 @@ const isLocked = (error: unknown) => LOCKED.has(String((error as NodeJS.ErrnoExc
 
 /**
  * Writes through a temp file renamed over the target. When the rename keeps failing because another process
- * holds the target (common on Windows), it retries with backoff and finally copies the temp file over the
- * target in place. The temp file never survives, and a write that cannot land at all throws.
+ * holds the target (common on Windows), it retries with backoff and then throws. The target is never written in
+ * place: a crash or a full disk mid-write leaves the previous valid file. The temp file never survives.
  *
  * With `root`, the target must stay inside that brain root with no symbolic link on the way or as the file
  * itself (see `assertInsideBrain`); otherwise an `UnsafeBrainPathError` is thrown before anything is written.
@@ -111,12 +111,8 @@ export async function atomicWrite(path: string, content: string, options: { root
     for (let attempt = 0; ; attempt++) {
       try { await atomicFs.rename(temp, path); return; }
       catch (error) {
-        if (!isLocked(error)) throw error;
         const delay = RENAME_BACKOFF_MS[attempt];
-        if (delay === undefined) {
-          // Still locked: a direct copy only needs write access to the target, not delete/replace rights.
-          try { await atomicFs.copyFile(temp, path); return; } catch { throw error; }
-        }
+        if (!isLocked(error) || delay === undefined) throw error;
         await atomicFs.sleep(delay);
       }
     }

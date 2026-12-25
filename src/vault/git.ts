@@ -59,6 +59,33 @@ export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv, option
   });
 }
 
+export interface GitBuffer { code: number; out: Buffer; err: string }
+
+/**
+ * Like `git`, but stdout stays raw bytes: a blob read this way (`git cat-file blob`) is byte-for-byte the stored
+ * file, so a binary file is never mangled by a UTF-8 round trip.
+ */
+export function gitBuffer(cwd: string, args: string[], env?: NodeJS.ProcessEnv, options: GitCallOptions = {}): Promise<GitBuffer> {
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  return new Promise(done => {
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (result: GitBuffer) => { if (settled) return; settled = true; clearTimeout(timer); done(result); };
+    const child = execFile('git', args, { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(env ?? process.env), windowsHide: true, encoding: 'buffer' }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+      finish({ code, out: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout), err: stderr.toString('utf8') });
+    });
+    timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish({ code: GIT_TIMED_OUT, out: Buffer.alloc(0), err: `git ${args.filter(arg => !arg.startsWith('-')).slice(0, 1).join('')} timed out after ${timeoutMs} ms` });
+    }, timeoutMs);
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end();
+  });
+}
+
 /** Parameter names that carry credentials, compared decoded, lower-cased and without `-`, `_`, `.`… */
 const SECRET_NAMES = new Set(['token', 'pass', 'passwd', 'pwd', 'key', 'secret', 'sig', 'signature', 'auth', 'session', 'sessionid', 'jwt', 'bearer']);
 const SECRET_PARTS = /token|secret|passw|apikey|signature|credential|auth/;

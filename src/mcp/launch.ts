@@ -27,6 +27,7 @@ export interface McpFlags {
   writeFolders?: string;
   allowCheilHttp?: boolean;
   instructions?: string;
+  corsOrigin?: string;
 }
 
 export type ProfileId = ServedProfile['id'];
@@ -98,7 +99,7 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
   const env = pinHome(base.env, flags.home, base.cwd);
   const policy = resolvePolicy(flags, env);
   if (!flags.http) {
-    const httpOnly = ([['--host', flags.host], ['--port', flags.port], ['--allow-remote', flags.allowRemote], ['--allow-cheil-http', flags.allowCheilHttp]] as const)
+    const httpOnly = ([['--host', flags.host], ['--port', flags.port], ['--allow-remote', flags.allowRemote], ['--allow-cheil-http', flags.allowCheilHttp], ['--cors-origin', flags.corsOrigin]] as const)
       .filter(([, value]) => value !== undefined && value !== false).map(([name]) => name);
     if (httpOnly.length) throw new Error(`${httpOnly.join(', ')} ${httpOnly.length === 1 ? 'needs' : 'need'} --http`);
     return {
@@ -117,6 +118,7 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
       ...(flags.port !== undefined ? { port: parsePort(flags.port) } : {}),
       allowRemote: Boolean(flags.allowRemote), allowCheilHttp: Boolean(flags.allowCheilHttp),
       ...(flags.instructions ? { instructionsPath: resolve(base.cwd, flags.instructions) } : {}),
+      ...(flags.corsOrigin !== undefined ? { corsOrigin: flags.corsOrigin } : {}),
     },
   };
 }

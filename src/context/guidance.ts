@@ -37,15 +37,19 @@ function isHiddenInstructionChar(code: number): boolean {
 
 const isJoiner = (code: number) => code === 0x200c || code === 0x200d;
 
-export class GuidanceLinkError extends Error {
+/** A guidance path that is a symbolic link, or a different file than the one just checked. Names the link, never the target. */
+export class InstructionsLinkError extends Error {
   readonly code = 'guidance-symlink' as const;
   constructor(file: string) {
-    super(`Refusing to read a symbolic link: ${file}`);
-    this.name = 'GuidanceLinkError';
+    super(`Refusing to read instructions through a symbolic link: ${file}`);
+    this.name = 'InstructionsLinkError';
   }
 }
 
-export const isGuidanceLinkError = (error: unknown): error is GuidanceLinkError => error instanceof GuidanceLinkError;
+/** Same refusal `identityCore` catches. One class, so either name matches `instanceof`. */
+export const GuidanceLinkError = InstructionsLinkError;
+
+export const isGuidanceLinkError = (error: unknown): error is InstructionsLinkError => error instanceof InstructionsLinkError;
 
 export function stripHiddenInstructionChars(text: string): string {
   let kept = '';
@@ -72,29 +76,34 @@ export function stripHiddenInstructionChars(text: string): string {
 }
 
 /**
- * The first `maxBytes` of a regular file, or undefined when the path is missing or not a file.
- * A symbolic link throws. `O_NOFOLLOW` is a POSIX open flag: it stops a swap-to-symlink between
- * the check and the read from being followed. Windows has no such flag; the `lstat` above is the check there.
+ * The first `maxBytes` of a regular file, or undefined when the path is missing or not a regular file.
+ * A symbolic link throws `InstructionsLinkError` (the same object as `GuidanceLinkError`).
+ * `lstat` refuses a link. `O_NOFOLLOW` is POSIX and refuses one swapped in before the open; it is absent on
+ * Windows (`?? 0`). The `fstat` then requires the opened file to be the same device and inode `lstat` saw,
+ * so a swap between the check and the open is refused there too.
  */
-export async function readGuidanceFile(file: string, maxBytes = GUIDANCE_BYTE_CAP): Promise<string | undefined> {
+export async function readGuidanceFile(file: string, maxBytes = GUIDANCE_BYTE_CAP, seams: { afterCheck?: () => Promise<void> } = {}): Promise<string | undefined> {
   let info;
   try { info = await lstat(file); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
     throw error;
   }
-  if (info.isSymbolicLink()) throw new GuidanceLinkError(file);
+  if (info.isSymbolicLink()) throw new InstructionsLinkError(file);
   if (!info.isFile()) return undefined;
-  const cap = Math.max(0, Math.min(maxBytes, info.size));
+  await seams.afterCheck?.();
   let fh: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    fh = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-    if (!cap) return '';
-    const buf = Buffer.alloc(cap);
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    fh = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = await fh.stat();
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) throw new InstructionsLinkError(file);
+    const size = Math.max(0, Math.min(maxBytes, opened.size));
+    const buf = Buffer.alloc(size);
+    const { bytesRead } = size ? await fh.read(buf, 0, size, 0) : { bytesRead: 0 };
     return buf.subarray(0, bytesRead).toString('utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new GuidanceLinkError(file);
+    if (error instanceof InstructionsLinkError) throw error;
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new InstructionsLinkError(file);
     throw error;
   } finally {
     await fh?.close();

@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { AgentId } from '../core/agent.js';
+import { holdsLock, reclaimStaleLock, releaseLock, writeLockToken } from '../platform/file-lock.js';
 import { assertInsideBrain, isUnsafeBrainPath } from './safe-path.js';
 
-const WAIT_MS = 15_000;
+/** Lock wait; `lockTiming` lets tests shorten it. Not part of the public API. */
+export const lockTiming = { waitMs: 15_000 };
 const STALE_MS = 30_000;
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
@@ -93,7 +95,8 @@ interface LockOptions {
 async function withDirLock<T>(locks: string, name: string, body: () => Promise<T>, { label, recheck, owner }: LockOptions): Promise<T> {
   const dir = join(locks, name);
   await mkdir(locks, { recursive: true });
-  const deadline = Date.now() + WAIT_MS;
+  const deadline = Date.now() + lockTiming.waitMs;
+  let token: string | undefined;
   for (;;) {
     let acquired = false;
     let contention: unknown;
@@ -105,21 +108,25 @@ async function withDirLock<T>(locks: string, name: string, body: () => Promise<T
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST' && !transientDirectoryError(error)) throw error;
     }
     if (acquired) {
-      try { await writeFile(join(dir, 'owner'), owner ? JSON.stringify(owner) : String(process.pid)); }
-      catch (error) { await removeOwnedLock(dir); throw error; }
-      break;
-    }
-    if ((contention as NodeJS.ErrnoException)?.code === 'EEXIST' && await stale(dir)) {
-      await recheck?.(); // never reclaim through a path that became a link meanwhile
-      const claimed = `${dir}.stale-${process.pid}-${Date.now()}`;
-      try { await rename(dir, claimed); await rm(claimed, { recursive: true, force: true }); } catch { /* another contender won */ }
+      try {
+        await writeFile(join(dir, 'owner'), owner ? JSON.stringify(owner) : String(process.pid));
+        token = await writeLockToken(dir);
+      } catch (error) { await removeOwnedLock(dir); throw error; }
+      // Revalidate before entering: the directory must still carry this acquisition's token.
+      if (await holdsLock(dir, token)) break;
+      token = undefined;
       continue;
     }
+    // One reclaimer at a time; staleness is asked again under the reclaim marker, after the containment check,
+    // so a lock re-acquired meanwhile (or a path that became a link) is never removed. A reclaim that cannot
+    // proceed counts against the deadline and backs off like any other wait.
+    if ((contention as NodeJS.ErrnoException)?.code === 'EEXIST' && await stale(dir)
+      && await reclaimStaleLock(dir, async candidate => { await recheck?.(); return stale(candidate); })) continue;
     if (Date.now() > deadline) throw new Error(`timed out waiting for the brain ${label}${await heldBy(dir)}`);
     await pause(10);
   }
   try { return await body(); }
-  finally { await removeOwnedLock(dir); }
+  finally { await releaseLock(dir, token, () => removeOwnedLock(dir)); }
 }
 
 function transientDirectoryError(error: unknown): boolean {

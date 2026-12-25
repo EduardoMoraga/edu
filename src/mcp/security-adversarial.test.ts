@@ -322,10 +322,10 @@ describe('HTTP transport, sessions and bearer auth', () => {
     const ok = await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, host: `127.0.0.1:${new URL(running.url).port}` }, body: initialize });
     expect(ok.status).toBe(200);
     expect(ok.headers['access-control-allow-origin']).toBeUndefined();
-    // `Host: evil.example@127.0.0.1` is not a browser rebinding request. The HTTP adapter rejects it before a session exists.
+    // `Host: evil.example@127.0.0.1` is userinfo, not a loopback host. hostnameOf refuses it and no session opens.
     const sessions = running.sessionCount();
     const userinfo = await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, host: 'evil.example@127.0.0.1' }, body: initialize });
-    expect(userinfo.status).toBe(400);
+    expect(userinfo.status).toBe(403);
     expect(running.sessionCount()).toBe(sessions);
   });
 

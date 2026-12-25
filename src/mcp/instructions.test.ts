@@ -1,11 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { estimateTokens } from '../context/tokens.js';
-import { boundInstructions, INSTRUCTIONS_TOKEN_BUDGET, loadInstructions } from './instructions.js';
+import { readGuidanceFile } from '../context/guidance.js';
+import { boundInstructions, INSTRUCTIONS_BYTE_CAP, INSTRUCTIONS_TOKEN_BUDGET, InstructionsLinkError, loadInstructions } from './instructions.js';
 import { createEduMcpServer } from './server.js';
 
 const roots: string[] = [];
@@ -48,5 +49,45 @@ describe('MCP instructions', () => {
     };
     expect(await instructionsOf()).toBeUndefined();
     expect(await instructionsOf('Cite note ids.')).toBe('Cite note ids.');
+  });
+
+  it.skipIf(process.platform === 'win32')('never follows a symbolic link, for EDU.md or --instructions', async () => {
+    const root = await dir();
+    const secret = join(root, 'secret.txt');
+    await writeFile(secret, 'SENTINEL-SECRET\n');
+    const eduMd = join(root, 'EDU.md');
+    await symlink(secret, eduMd);
+    await expect(loadInstructions({ fallback: eduMd })).rejects.toBeInstanceOf(InstructionsLinkError);
+    await expect(loadInstructions({ explicit: eduMd })).rejects.toThrow('symbolic link');
+    const error = await loadInstructions({ fallback: eduMd }).catch((caught: Error) => caught);
+    expect(String(error)).not.toContain('SENTINEL');
+    expect(String(error)).not.toContain(secret);
+  });
+
+  it('requires a regular file and reads at most the byte cap', async () => {
+    const root = await dir();
+    const folder = join(root, 'rules');
+    await mkdir(folder);
+    await expect(loadInstructions({ explicit: folder })).rejects.toThrow('--instructions file cannot be read');
+    expect(await loadInstructions({ fallback: folder })).toBeUndefined();
+    const huge = join(root, 'huge.md');
+    await writeFile(huge, `# Rules\n${'x'.repeat(INSTRUCTIONS_BYTE_CAP)}SENTINEL-PAST-CAP`);
+    const read = await readGuidanceFile(huge);
+    expect(Buffer.byteLength(read!)).toBe(INSTRUCTIONS_BYTE_CAP);
+    expect(read).not.toContain('SENTINEL-PAST-CAP');
+    expect(await loadInstructions({ fallback: join(root, 'missing.md') })).toBeUndefined();
+  });
+
+  it('refuses a file swapped between the check and the open (the Windows race, where O_NOFOLLOW is missing)', async () => {
+    const root = await dir();
+    const secret = join(root, 'secret.txt');
+    await writeFile(secret, 'SENTINEL-SECRET\n');
+    const eduMd = join(root, 'EDU.md');
+    await writeFile(eduMd, '# Rules\n');
+    // Replace the checked file with another regular file: a swapped-in link target looks exactly like this.
+    // The replacement exists before the original goes, so it can never reuse the original's inode.
+    const swap = async () => { await writeFile(`${eduMd}.new`, 'SENTINEL-SWAPPED\n'); await rename(`${eduMd}.new`, eduMd); };
+    await expect(readGuidanceFile(eduMd, INSTRUCTIONS_BYTE_CAP, { afterCheck: swap })).rejects.toBeInstanceOf(InstructionsLinkError);
+    expect(await readGuidanceFile(eduMd)).toBe('SENTINEL-SWAPPED\n');
   });
 });
