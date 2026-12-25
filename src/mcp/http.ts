@@ -7,7 +7,10 @@
  * - on loopback, requests whose Host or Origin is not loopback are refused (DNS rebinding);
  * - a `cheil` session profile is refused unless `allowCheilHttp` (the caller loads the profile from the home's
  *   `profile.json` and must pass it: there is no default);
- * - the tool policy is the caller's (read-only unless `--readwrite`);
+ * - every brain the server would serve (workspace and global, through symlinks and junctions) must belong to that
+ *   profile; this is checked before anything is created, read or bound;
+ * - the tool policy is the caller's (read-only unless `--readwrite`); a read-only server writes nothing at all:
+ *   no brain initialization, no note cache, no usage ledger, no crew job refresh;
  * - RFC 9728 discovery answers 404 until EDU_OAUTH_ISSUER is set.
  *
  * Each MCP session gets its own server instance (its own Edu session state) over one shared, locked workspace:
@@ -15,14 +18,18 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { readFile, realpath } from 'node:fs/promises';
 import { isIP } from 'node:net';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { openBrain } from '../brain/index.js';
+import { brainPath } from '../brain/location.js';
 import { resolveBrainLocations } from '../brain/locations.js';
+import { suspendNoteCacheSaves } from '../brain/store.js';
 import { identifyAgent } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
+import type { CrewOptions } from '../crew/index.js';
 import { getCapabilities } from '../release/capabilities.js';
 import { bearerMatches, loadToken, type TokenSource } from './auth.js';
 import { loadInstructions } from './instructions.js';
@@ -51,6 +58,11 @@ export interface HttpServerOptions {
   policy: ToolPolicy;
   /** Required: the session profile of the served home, checked against `allowCheilHttp`. */
   profile: ServedProfile;
+  /**
+   * Required: whether a physical path (symlinks and junctions resolved) belongs to another profile than `profile`,
+   * e.g. a path inside `C:\Cheil` for a personal profile. The CLI builds it from the profile rules.
+   */
+  isForeignPath: (physicalPath: string) => boolean;
   /** `--instructions <file>`; otherwise the workspace's EDU.md. */
   instructionsPath?: string;
   cwd?: string;
@@ -60,6 +72,8 @@ export interface HttpServerOptions {
   now?: Date;
   tokenSource?: TokenSource;
   idleMs?: number;
+  /** Crew wiring (tests inject a herdr runner). */
+  crewOptions?: CrewOptions;
 }
 
 export interface RunningHttpServer {
@@ -161,14 +175,69 @@ function loopbackRequest(req: IncomingMessage): boolean {
 
 interface Served { locations: BrainLocation[]; workspace?: string; eduMdPath: string }
 
-async function openServedBrain(cwd: string, env: NodeJS.ProcessEnv, project: string | undefined): Promise<Served> {
+/**
+ * The brains this server would serve, found without creating anything: `--project` must name a workspace that
+ * already has a brain (HTTP never creates one), otherwise the launch directory decides.
+ */
+async function resolveServedBrain(cwd: string, env: NodeJS.ProcessEnv, project: string | undefined): Promise<Served> {
   if (project) {
-    const selection = await selectWorkspace(project, env, cwd, { create: true });
+    const selection = await selectWorkspace(project, env, cwd, { create: false });
     return { locations: selection.locations, workspace: selection.root ?? 'global', eduMdPath: join(selection.locations[0]!.root, 'EDU.md') };
   }
   const locations = await resolveBrainLocations(cwd, env);
-  await openBrain(locations, { agent: identifyAgent({ env }) }).init(locations[0]!);
   return { locations, eduMdPath: join(locations[0]!.root, 'EDU.md') };
+}
+
+/** A path with every existing part resolved through symlinks and junctions; a missing tail is kept as spelled. */
+export async function physicalPath(path: string): Promise<string> {
+  const absolute = resolve(path);
+  const missing: string[] = [];
+  let current = absolute;
+  while (true) {
+    try { return join(await realpath(current), ...missing.reverse()); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      missing.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/** The profile id a folder declares in its own `profile.json` (an Edu home does), if any. */
+async function declaredProfile(root: string): Promise<string | undefined> {
+  let text: string;
+  try { text = await readFile(join(root, 'profile.json'), 'utf8'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
+    throw new Error(`Refusing to serve ${root}: its profile.json cannot be read`);
+  }
+  try {
+    const id = (JSON.parse(text.replace(/^\uFEFF/, '')) as { id?: unknown }).id;
+    return typeof id === 'string' ? id : 'invalid';
+  } catch { return 'invalid'; }
+}
+
+/**
+ * Throws unless every served brain belongs to the served profile: each location's `.edu` root and brain folder,
+ * resolved physically, must not be another profile's path, and no location may declare another profile in its
+ * own `profile.json`. Extra paths (an `--instructions` file) get the path check too.
+ */
+export async function assertBrainsBelongToProfile(
+  locations: readonly BrainLocation[], profile: ServedProfile, isForeignPath: (physicalPath: string) => boolean, extra: readonly string[] = [],
+): Promise<void> {
+  const refuse = (what: string) => new Error(`Refusing to serve ${what} over HTTP: it belongs to another profile than ${profile.id}`);
+  for (const location of locations) {
+    for (const path of [location.root, brainPath(location)]) {
+      if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse(`the ${location.scope} brain`);
+    }
+    const declared = await declaredProfile(await physicalPath(location.root));
+    if (declared !== undefined && declared !== profile.id) throw refuse(`the ${location.scope} brain`);
+  }
+  for (const path of extra) {
+    if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse('the --instructions file');
+  }
 }
 
 interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number }
@@ -185,6 +254,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const loopback = isLoopbackHost(host);
   const profile = opts.profile;
   if (profile?.id !== 'personal' && profile?.id !== 'cheil') throw new Error('HTTP MCP needs the session profile of the served home');
+  if (typeof opts.isForeignPath !== 'function') throw new Error('HTTP MCP needs the profile path guard of the served home');
   assertProfileAllowed(profile, Boolean(opts.allowCheilHttp));
   const toolProfile = opts.toolProfile ?? env.EDU_MCP_PROFILE ?? 'full';
   if (toolProfile !== 'full' && toolProfile !== 'memory') throw new Error('Unknown MCP tool profile; use full or memory');
@@ -193,8 +263,16 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
 
   const cwd = opts.cwd ?? process.cwd();
   const project = opts.project?.trim() || env.EDU_PROJECT?.trim() || undefined;
-  const served = await openServedBrain(cwd, env, project);
-  const instructions = await loadInstructions({ explicit: opts.instructionsPath, fallback: served.eduMdPath });
+  const served = await resolveServedBrain(cwd, env, project);
+  // Before anything is created, read or bound: a personal server never reaches a Cheil brain, and the reverse.
+  await assertBrainsBelongToProfile(served.locations, profile, opts.isForeignPath, opts.instructionsPath ? [opts.instructionsPath] : []);
+  // A read-only server writes nothing: no brain initialization and no note-cache saves while it runs.
+  const readonly = opts.policy.readonly;
+  if (!readonly) await openBrain(served.locations, { agent: identifyAgent({ env }) }).init(served.locations[0]!);
+  const releaseCache = readonly ? suspendNoteCacheSaves() : () => undefined;
+  let instructions: string | undefined;
+  try { instructions = await loadInstructions({ explicit: opts.instructionsPath, fallback: served.eduMdPath }); }
+  catch (error) { releaseCache(); throw error; }
   const access = opts.policy.readonly ? 'read-only' : opts.policy.writeFolders?.length ? `read-write in ${opts.policy.writeFolders.join(', ')}` : 'read-write';
   const capabilities = () => {
     const base = getCapabilities();
@@ -203,6 +281,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const newServer = () => createEduMcpServer({
     locations: served.locations, now: opts.now, env, workspace: served.workspace, capabilities, toolProfile,
     policy: opts.policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath,
+    ...(opts.crewOptions ? { crewOptions: opts.crewOptions } : {}),
   });
 
   const sessions = new Map<string, Session>();
@@ -251,16 +330,18 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     });
   });
 
-  await new Promise<void>((resolveListen, rejectListen) => {
-    http.once('error', rejectListen);
-    http.listen(port, host, () => { http.off('error', rejectListen); resolveListen(); });
-  });
+  try {
+    await new Promise<void>((resolveListen, rejectListen) => {
+      http.once('error', rejectListen);
+      http.listen(port, host, () => { http.off('error', rejectListen); resolveListen(); });
+    });
+  } catch (error) { releaseCache(); throw error; }
   const address = http.address();
   const boundPort = typeof address === 'object' && address ? address.port : port;
   const urlHost = isIP(host) === 6 ? `[${host}]` : host;
   const url = `http://${urlHost}:${boundPort}${MCP_PATH}`;
   try { discovery = oauthDiscovery(env, url); }
-  catch (error) { await new Promise<void>(done => http.close(() => done())); throw error; }
+  catch (error) { releaseCache(); await new Promise<void>(done => http.close(() => done())); throw error; }
 
   const sweep = setInterval(() => {
     const cutoff = Date.now() - idleMs;
@@ -279,6 +360,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     sessionCount: () => sessions.size,
     async close() {
       clearInterval(sweep);
+      releaseCache();
       const open = [...sessions.values()];
       sessions.clear();
       await Promise.all(open.map(session => session.server.close().catch(() => undefined)));

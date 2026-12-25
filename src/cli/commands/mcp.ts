@@ -10,7 +10,12 @@ import type { Command } from 'commander';
 import type { CliContext } from '../context.js';
 import { action } from '../kit.js';
 import { assertExpectedProfile, collectProfile, resolveMcpLaunch, type McpFlags } from '../../mcp/launch.js';
-import { loadSessionProfile } from '../../profile/profile.js';
+import { loadSessionProfile, pathBelongsToOtherProfile, type Profile } from '../../profile/profile.js';
+
+/** The HTTP server's path guard: a physical path that belongs to another profile (e.g. `C:\Cheil` for personal). */
+export function profilePathGuard(profile: Profile): (physicalPath: string) => boolean {
+  return physicalPath => pathBelongsToOtherProfile(profile, physicalPath);
+}
 
 export function registerMcpProject(program: Command, ctx: CliContext): void {
   const mcp = program.commands.find((c) => c.name() === 'mcp');
@@ -43,7 +48,8 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
           return;
         }
         const { startHttpServer } = await import('../../mcp/http.js');
-        const running = await startHttpServer({ ...launch.options, profile: profile! });
+        if (!profile) throw new Error('HTTP MCP needs the session profile of the served home');
+        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: profilePathGuard(profile) });
         const policy = launch.options.policy;
         const access = policy.readonly ? 'read-only' : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(', ')})` : 'read-write';
         ctx.err(`Edu MCP over HTTP: ${running.url} · ${access} · profile ${running.profile.id}`);

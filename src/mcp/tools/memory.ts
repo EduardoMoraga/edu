@@ -38,7 +38,8 @@ export function registerMemoryTools(ctx: ToolContext): void {
     }
     // Not even the first hit fits whole: show it cut to the room left beside the trailer.
     if (!shown) { lines[0] = truncateToTokens(lines[0]!, Math.max(1, budget - (lines.length > 1 ? estimateTokens(moreHits(lines.length - 1)) + 1 : 0))); shown = 1; }
-    await ctx.brain.recordUse(hits.slice(0, shown).map(hit => hit.note));
+    // A read-only server records no usage: reads leave the brain exactly as they found it.
+    if (!ctx.opts.policy?.readonly) await ctx.brain.recordUse(hits.slice(0, shown).map(hit => hit.note));
     return [...lines.slice(0, shown), ...(shown < lines.length ? [moreHits(lines.length - shown)] : [])].join('\n');
   });
 

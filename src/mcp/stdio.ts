@@ -6,6 +6,7 @@ import { openBrain } from '../brain/index.js';
 import { identifyAgent } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import { resolveBrainLocations } from '../brain/locations.js';
+import { suspendNoteCacheSaves } from '../brain/store.js';
 import { startHeartbeat } from '../presence/presence.js';
 import { selectWorkspace } from './projects.js';
 import type { ToolPolicy } from './policy.js';
@@ -30,10 +31,13 @@ export interface StdioOptions {
  * start it with no variable that names them.
  */
 export async function runStdioServer(opts: StdioOptions = {}) {
+  // `--readonly` writes nothing for the life of this process: no note cache and no presence record.
+  if (opts.policy?.readonly) suspendNoteCacheSaves();
   const server = await createStdioServer(opts);
   const env = opts.env ?? process.env;
   let heartbeat: Promise<unknown> | undefined;
   server.server.oninitialized = () => {
+    if (opts.policy?.readonly) return;
     heartbeat ??= startHeartbeat(env, identifyAgent({ env, clientName: server.server.getClientVersion()?.name }));
   };
   await server.connect(new StdioServerTransport());
@@ -53,8 +57,8 @@ export async function createStdioServer(opts: StdioOptions = {}) {
   const workspaceLocked = env.EDU_LOCK_WORKSPACE === '1';
   const project = workspaceLocked ? undefined : opts.project?.trim() || env.EDU_PROJECT?.trim() || undefined;
   if (project) {
-    // A person named this workspace at launch, so it may be created here; MCP tools never create one.
-    const selection = await selectWorkspace(project, env, cwd, { create: true });
+    // A person named this workspace at launch, so it may be created here (unless read-only); MCP tools never create one.
+    const selection = await selectWorkspace(project, env, cwd, { create: !opts.policy?.readonly });
     return createEduMcpServer({
       locations: selection.locations, now: opts.now, env, workspace: selection.root ?? 'global',
       capabilities, toolProfile: profile, policy: opts.policy, instructions: opts.instructions,
@@ -62,8 +66,7 @@ export async function createStdioServer(opts: StdioOptions = {}) {
     });
   }
   const locations = await resolveBrainLocations(cwd, env);
-  const brain = openBrain(locations, { agent: identifyAgent({ env }) });
-  await brain.init(locations[0]!);
+  if (!opts.policy?.readonly) await openBrain(locations, { agent: identifyAgent({ env }) }).init(locations[0]!);
   return createEduMcpServer({
     locations,
     now: opts.now,

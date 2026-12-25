@@ -176,6 +176,8 @@ const diskCaches = new Map<string, Map<string, CachedFile>>();
  * new process re-parses only the files changed since and saves once itself.
  */
 const savedCaches = new Set<string>();
+/** Holders that need this process to write nothing to disk on reads (a read-only MCP server). */
+let readOnlyHolds = 0;
 let noteParses = 0;
 let locationListings = 0;
 
@@ -184,6 +186,15 @@ let locationListings = 0;
  * and completed location listings.
  */
 export function resetNoteCache(): void { noteCache.clear(); diskCaches.clear(); savedCaches.clear(); noteParses = 0; locationListings = 0; }
+/**
+ * Stops saving the persistent note cache while the returned release has not been called: listings still use and
+ * fill the in-memory cache, and still read the saved one, but write nothing. Holds nest; releasing twice is a no-op.
+ */
+export function suspendNoteCacheSaves(): () => void {
+  readOnlyHolds++;
+  let released = false;
+  return () => { if (!released) { released = true; readOnlyHolds--; } };
+}
 export function noteCacheStats(): { entries: number; parses: number; listings: number } { return { entries: noteCache.size, parses: noteParses, listings: locationListings }; }
 
 // Callers spread and patch notes freely, so every hit hands out its own meta (including tags/links/usage).
@@ -276,7 +287,7 @@ export async function scanLocation(location: BrainLocation): Promise<{ notes: No
     if (entry) current.set(resolve(path), entry);
   });
   // Save the persistent cache when this listing differs from it (a file was added, changed or removed).
-  if (!savedCaches.has(root) && (current.size || disk.size) && (current.size !== disk.size || [...current].some(([key, entry]) => !sameFile(disk.get(key), entry)))) {
+  if (!readOnlyHolds && !savedCaches.has(root) && (current.size || disk.size) && (current.size !== disk.size || [...current].some(([key, entry]) => !sameFile(disk.get(key), entry)))) {
     savedCaches.add(root);
     if (await saveNoteCache(root, current)) diskCaches.set(root, current);
   }

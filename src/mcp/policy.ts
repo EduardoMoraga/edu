@@ -6,6 +6,9 @@
  *
  * The allowlist governs note files. Edu's own bookkeeping inside the brain (catalog, log, index, usage ledger) is
  * written as before.
+ *
+ * Read-only means no side effects at all: two tools annotated read-only refresh crew jobs as they read (an expired
+ * job is marked failed and its pane closed), so they are refused too, as they are under an allowlist.
  */
 import { join } from 'node:path';
 import { slugify, type Brain } from '../brain/index.js';
@@ -28,8 +31,12 @@ export interface PolicyScope {
 
 export type PolicyGuard = (tool: string, input: Record<string, unknown>) => Promise<void>;
 
+/** Read tools that update crew job records (and may close panes) while they read. */
+export const REFRESHING_READS: ReadonlySet<string> = new Set(['edu_crew_status', 'edu_crew_result']);
+
 /** The tools a read-only server still runs, in registration order of the annotations table. */
-export const READ_ONLY_TOOLS: readonly string[] = Object.entries(TOOL_ANNOTATIONS).filter(([, a]) => a.readOnlyHint).map(([name]) => name);
+export const READ_ONLY_TOOLS: readonly string[] = Object.entries(TOOL_ANNOTATIONS)
+  .filter(([name, annotations]) => annotations.readOnlyHint && !REFRESHING_READS.has(name)).map(([name]) => name);
 
 /**
  * Parses `--write-folders a,b` (or EDU_MCP_WRITE_FOLDERS). Each entry is a folder relative to the brain folder;
@@ -95,6 +102,9 @@ async function writeTargets(tool: string, input: Record<string, unknown>, scope:
 export function createPolicyGuard(policy: ToolPolicy, scope: PolicyScope): PolicyGuard {
   const folders = policy.writeFolders?.length ? policy.writeFolders : undefined;
   return async (tool, input) => {
+    if (REFRESHING_READS.has(tool) && (policy.readonly || folders)) {
+      throw new Error(`${tool} is blocked: it refreshes crew jobs as it reads (an expired job is marked failed and its pane closed), which ${policy.readonly ? 'a read-only' : 'a --write-folders'} server never does. Use edu_crew_artifact to read a job's output.`);
+    }
     if (TOOL_ANNOTATIONS[tool]?.readOnlyHint === true) return;
     if (policy.readonly) throw readOnlyError(tool);
     if (!folders) return;

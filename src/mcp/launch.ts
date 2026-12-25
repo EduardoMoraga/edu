@@ -33,7 +33,7 @@ export type ProfileId = ServedProfile['id'];
 
 export type McpLaunch =
   | { transport: 'stdio'; env: NodeJS.ProcessEnv; expectedProfile?: ProfileId; options: StdioOptions; instructionsPath?: string }
-  | { transport: 'http'; env: NodeJS.ProcessEnv; expectedProfile?: ProfileId; options: Omit<HttpServerOptions, 'profile'> };
+  | { transport: 'http'; env: NodeJS.ProcessEnv; expectedProfile?: ProfileId; options: Omit<HttpServerOptions, 'profile' | 'isForeignPath'> };
 
 /** Throws when `--profile personal|cheil` names another profile than the home's own. */
 export function assertExpectedProfile(profile: ServedProfile, expected: ProfileId | undefined): void {

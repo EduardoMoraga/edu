@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadSessionProfile } from '../profile/profile.js';
+import { profilePathGuard } from '../cli/commands/mcp.js';
 import {
   assertBindAllowed, isLoopbackHost, metadataUrl, oauthDiscovery, startHttpServer,
   type HttpServerOptions, type RunningHttpServer,
@@ -32,7 +33,8 @@ type StartOptions = Partial<HttpServerOptions> & { env: NodeJS.ProcessEnv; cwd: 
 
 /** Options as the CLI passes them: the profile comes from the served home's profile.json. */
 async function options(given: StartOptions): Promise<HttpServerOptions> {
-  return { port: 0, policy: { readonly: true }, profile: await loadSessionProfile({ env: given.env }), ...given };
+  const profile = await loadSessionProfile({ env: given.env });
+  return { port: 0, policy: { readonly: true }, profile, isForeignPath: profilePathGuard(profile), ...given };
 }
 
 async function start(given: StartOptions): Promise<RunningHttpServer> {
