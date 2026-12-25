@@ -4,12 +4,14 @@ import {
 import {
   action,
   look,
+  parseCli,
   parseIntOption,
   parsePositive,
   printJson,
   registerPluginSetup,
+  registerSetup,
   statusLine
-} from "./chunk-AEUUK3F4.js";
+} from "./chunk-PHEYRGYY.js";
 import {
   t,
   uiLang
@@ -27,21 +29,10 @@ import {
   sessionEnd,
   sessionStart,
   workspaceBrief
-} from "./chunk-AJQL6K7H.js";
+} from "./chunk-TQ4YSSTP.js";
 import {
   statuslineText
-} from "./chunk-IOG7W6VF.js";
-import {
-  announcePresence,
-  exists,
-  lessonCount,
-  openWorkspace,
-  sessionEnv
-} from "./chunk-EHT336FE.js";
-import {
-  listPresence,
-  touchPresence
-} from "./chunk-DKW6D2KK.js";
+} from "./chunk-7BHW3VCI.js";
 import {
   parseWriteFolders
 } from "./chunk-LMP7RLLR.js";
@@ -52,10 +43,19 @@ import {
   renderBanner
 } from "./chunk-IK4YS5DS.js";
 import {
+  announcePresence,
+  exists,
   globalHome,
+  lessonCount,
+  openWorkspace,
   processContext,
-  resolveGlobals
-} from "./chunk-T7GCSWBT.js";
+  resolveGlobals,
+  sessionEnv
+} from "./chunk-APPITNQQ.js";
+import {
+  listPresence,
+  touchPresence
+} from "./chunk-DKW6D2KK.js";
 import {
   effectiveConfig,
   identityName
@@ -72,9 +72,6 @@ import {
 import {
   identifyAgent
 } from "./chunk-PHVJBVSJ.js";
-import {
-  initBrain
-} from "./chunk-W5SAU5KP.js";
 import {
   resolveBrainLocations
 } from "./chunk-T2BRGQ4L.js";
@@ -107,8 +104,7 @@ import {
   reviewCanonicalProposals
 } from "./chunk-N3TJBRAR.js";
 import {
-  readProjects,
-  registerProject
+  readProjects
 } from "./chunk-WWHJ2R3C.js";
 import {
   packageRoot,
@@ -123,7 +119,6 @@ import {
   isInside
 } from "./chunk-TN77SU3F.js";
 import {
-  CLI_IDS,
   TIER_DIRS
 } from "./chunk-IF4OMWY6.js";
 import {
@@ -211,7 +206,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-XFOXMJRC.js");
+      const { runContextBench } = await import("./bench-context-4GFXMSFH.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -558,130 +553,7 @@ function registerCapabilities(program, ctx) {
 
 // src/cli/commands/create.ts
 import { homedir } from "os";
-import { join as join5, relative, resolve as resolve3 } from "path";
-
-// src/cli/commands/setup.ts
-import { join as join4 } from "path";
-var CLI_CHOICES = ["claude", "codex", "pi", "opencode", "agy"];
-function parseCli(value) {
-  const id = value.trim().toLowerCase();
-  if (!CLI_CHOICES.includes(id)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_CHOICES.join(", ")})`);
-  return id;
-}
-function parseCliList(value) {
-  if (value.trim().toLowerCase() === "all") return "all";
-  const list = value.split(",").map((v) => v.trim()).filter(Boolean).map(parseCli);
-  if (!list.length) throw new Error("--cli needs at least one CLI");
-  return [...new Set(list)];
-}
-function parseScope(value) {
-  if (value === void 0 || value === "project") return "project";
-  if (value === "global") return "global";
-  throw new Error(`--scope must be project or global, got "${value}"`);
-}
-function registerSetup(program, ctx) {
-  program.command("init").description("create a brain: ./.edu (or ~/.edu with --global), config, roles and skills").option("--global", "initialize the global brain (EDU_HOME or ~/.edu)").option("--name <name>", "identity name", "Edu").option("--cli <cli>", "default CLI (claude, codex, pi, opencode, agy)").action(
-    action(ctx, async ({ g, opts }) => {
-      const root = opts.global ? globalHome(ctx) : join4(g.cwd, ".edu");
-      const detected = await ctx.detectClis();
-      const report = await initBrain({
-        location: { scope: opts.global ? "global" : "project", root },
-        templatesDir: packageTemplatesDir(),
-        name: opts.name,
-        cli: opts.cli ? parseCli(opts.cli) : void 0,
-        lang: g.lang,
-        detected
-      });
-      if (!opts.global) await registerProject(globalHome(ctx), g.cwd);
-      ctx.out(t(g.lang, "init.done", { root: report.root }));
-      ctx.out(t(g.lang, report.configCreated ? "init.config.created" : "init.config.kept", { cli: report.defaultCli }));
-      ctx.out(t(g.lang, "init.copied", { agents: report.agents.length, skills: report.skills.length }));
-      ctx.out("");
-      ctx.out(t(g.lang, "init.next"));
-      for (const key of ["init.next.setup", "init.next.demo", "init.next.run"]) ctx.out(`  ${t(g.lang, key)}`);
-    })
-  );
-  program.command("install").description("connect Edu to your coding CLIs (reversible; recorded in a manifest)").option("--cli <list>", 'comma-separated CLIs, or "all" (default: detected CLIs)').option("--scope <scope>", "project or global", "project").option("--dry-run", "print the plan without writing anything").option("-y, --yes", "apply without asking").option("--json", "machine-readable plan output").action(
-    action(ctx, async ({ g, opts }) => {
-      const scope = parseScope(opts.scope);
-      let clis;
-      if (opts.cli) clis = parseCliList(opts.cli);
-      else {
-        clis = await ctx.detectClis();
-        if (!clis.length) throw new Error(t(g.lang, "install.noCli"));
-      }
-      const { planInstall, describePlan, applyInstall, getManifestPath } = await import("./adapters-NOLYEE5I.js");
-      const plan = await planInstall({ clis, scope, root: g.cwd, home: ctx.home, templatesDir: packageTemplatesDir(), env: ctx.env });
-      const json2 = g.json || opts.json;
-      if (json2 && opts.dryRun) {
-        printJson(ctx, {
-          scope: plan.scope,
-          root: plan.root,
-          actions: plan.actions.map(({ cli, clis: shared, kind, path, description }) => ({ cli, clis: shared ?? [cli], kind, path, description })),
-          notes: plan.notes
-        });
-        return;
-      }
-      ctx.out(describePlan(plan));
-      if (opts.dryRun) {
-        ctx.out(t(g.lang, "install.dryRun"));
-        return;
-      }
-      if (!opts.yes) {
-        if (!ctx.isTTY || !ctx.stdinIsTTY) throw new Error(t(g.lang, "install.needYes"));
-        if (!await ctx.confirm(t(g.lang, "install.confirm"))) {
-          ctx.out(t(g.lang, "install.aborted"));
-          return;
-        }
-      }
-      const planned = plan.notes.length;
-      const manifest2 = await applyInstall(plan);
-      const manifestPath = getManifestPath(scope, plan.root, plan.home);
-      const kept = plan.notes.slice(planned);
-      if (json2) printJson(ctx, { manifest: manifestPath, actions: manifest2.actions.length, notes: kept });
-      else {
-        for (const note of kept) ctx.out(`! ${note}`);
-        ctx.out(t(g.lang, "install.done", { count: manifest2.actions.length, manifest: manifestPath }));
-      }
-    })
-  );
-  program.command("uninstall").description("remove exactly what edu setup / edu install added (global and this project); the brain is kept").option("--scope <scope>", "only project or only global (default: both)").option("--force", "restore even if Edu-managed files were edited since install").option("-y, --yes", "do not ask; with --purge-brain, confirms the deletion when no terminal is available").option("--keep-brain", "keep the brain (the default)").option("--purge-brain", "also delete the global brain (EDU_HOME or ~/.edu); asks first").action(
-    action(ctx, async ({ g, opts }) => {
-      const es = g.lang === "es";
-      if (opts.keepBrain && opts.purgeBrain) throw new Error(es ? "Use --keep-brain o --purge-brain, no ambos." : "Use --keep-brain or --purge-brain, not both.");
-      const scope = opts.scope === void 0 ? void 0 : parseScope(opts.scope);
-      const brainRoot = globalHome(ctx);
-      let purgeBrain = false;
-      if (opts.purgeBrain) {
-        const { assertPurgeableBrain } = await import("./uninstall-4NJFTPIW.js");
-        if (await exists(join4(brainRoot, "EDU.md"))) {
-          await assertPurgeableBrain(brainRoot, ctx.home);
-          const question = es ? `\xBFBorrar el cerebro ${brainRoot} con todas sus notas? Esto no se puede deshacer.` : `Delete the brain ${brainRoot} and all its notes? This cannot be undone.`;
-          if (ctx.isTTY && ctx.stdinIsTTY) purgeBrain = await ctx.confirm(question);
-          else if (opts.yes) purgeBrain = true;
-          else throw new Error(es ? "--purge-brain sin terminal necesita tambi\xE9n --yes." : "--purge-brain without a terminal also needs --yes.");
-          if (!purgeBrain) ctx.out(es ? "El cerebro se conserva." : "Keeping the brain.");
-        }
-      }
-      const { uninstallEdu } = await import("./uninstall-4NJFTPIW.js");
-      const profile = await loadSessionProfile({ env: { ...ctx.env, EDU_HOME: brainRoot } });
-      const report = await uninstallEdu({ home: ctx.home, cwd: g.cwd, brainRoot, scope, force: Boolean(opts.force), purgeBrain, profileId: profile.id });
-      if (g.json) {
-        printJson(ctx, report);
-        return;
-      }
-      if (!report.removed.length) ctx.out(es ? "Nada que eliminar: no hay instalaci\xF3n de Edu registrada." : "Nothing to remove: no recorded Edu installation.");
-      for (const scopeName of [...new Set(report.removed.map((r) => r.scope))]) ctx.out(t(g.lang, "uninstall.done", { scope: scopeName }));
-      for (const s of report.schedules) ctx.out(es ? `Programaci\xF3n eliminada (${s.kind}): ${s.name}` : `Schedule removed (${s.kind}): ${s.name}`);
-      if (report.brain.action === "purged") ctx.out(es ? `Cerebro borrado: ${report.brain.path} (un remoto de edu sync/join no se toca).` : `Brain deleted: ${report.brain.path} (any edu sync/join remote is untouched).`);
-      else if (report.brain.action === "kept") ctx.out(es ? `Cerebro conservado: ${report.brain.path} (b\xF3rrelo con edu uninstall --purge-brain).` : `Brain kept: ${report.brain.path} (delete it with edu uninstall --purge-brain).`);
-      else if (report.brain.action === "not-a-brain") ctx.out(es ? `${report.brain.path} no es un cerebro de Edu (no tiene EDU.md); se deja como est\xE1.` : `${report.brain.path} is not an Edu brain (no EDU.md); left as it is.`);
-      ctx.out(es ? "Para quitar el comando: npm uninstall -g edu-agent" : "To remove the command too: npm uninstall -g edu-agent");
-    })
-  );
-}
-
-// src/cli/commands/create.ts
+import { join as join4, relative, resolve as resolve3 } from "path";
 var M = {
   es: {
     read: "Le\xEDdo {name} ({chars} caracteres)",
@@ -774,7 +646,7 @@ function registerCreate(program, ctx, deps = {}) {
     say(`  ${modeLine(lang, result.mode)}`);
     say(`  ${notesLine(lang, result.report)}`);
     say(`  ${fill2(m.sources, { dir: `${result.layout.knowledge}/${result.layout.sources}`, list: result.sources.join(", ") })}`);
-    say(`  ${result.registry === "registered" || result.registry === "already" ? fill2(m.registry[result.registry], { path: join5(globalHome(ctx), "projects.json") }) : fill2(m.registryFail, { reason: result.registry })}`);
+    say(`  ${result.registry === "registered" || result.registry === "already" ? fill2(m.registry[result.registry], { path: join4(globalHome(ctx), "projects.json") }) : fill2(m.registryFail, { reason: result.registry })}`);
     say("");
     say(m.next);
     say(`  ${fill2(m.nextCd, { root: result.root })}`);
@@ -889,10 +761,6 @@ ${tail(result.output, 6)}`);
 }
 
 // src/cli/commands/crew.ts
-function parseCli2(value) {
-  if (!CLI_IDS.includes(value)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_IDS.join(", ")})`);
-  return value;
-}
 function registerCrew(program, ctx) {
   const crew = async (cwd, extra = {}) => {
     const [ws, { createCrew }] = await Promise.all([openWorkspace(ctx, cwd), import("./crew-KYJDSKVU.js")]);
@@ -904,7 +772,7 @@ function registerCrew(program, ctx) {
   const root = program.command("crew").description("dispatch and inspect crew jobs");
   root.command("dispatch <cli> <task>").description("dispatch a crew job").option("--pane", "dispatch into a visible Herdr pane when available").option("--autonomy <level>", "readonly, ask, auto, or full", "ask").option("--timeout <minutes>", "stop the job after this many minutes (default: crew.timeoutMinutes of the workspace, else of the global config, else 60)").option("--json", "print the job record (for scripts)").action(action(ctx, async ({ g, opts }, cliArg, task) => {
     if (isCrewWorker(ctx.env)) throw new Error("A crew worker cannot dispatch crew jobs");
-    const cli = parseCli2(cliArg);
+    const cli = parseCli(cliArg);
     const autonomy = opts.autonomy;
     if (!["readonly", "ask", "auto", "full"].includes(autonomy ?? "")) throw new Error("Autonomy must be readonly, ask, auto, or full");
     const timeoutMinutes = opts.timeout === void 0 ? void 0 : Number(opts.timeout);
@@ -942,7 +810,7 @@ function registerCrew(program, ctx) {
       base: opts.base,
       plan: opts.plan,
       reviewers: opts.reviewers === void 0 ? void 0 : Number(opts.reviewers),
-      clis: opts.cli?.map(parseCli2)
+      clis: opts.cli?.map(parseCli)
     });
     print(opts.json || g.json, report, () => report.summary.split("\n"));
   }));
@@ -967,12 +835,12 @@ function registerCrew(program, ctx) {
 
 // src/cli/commands/deck.ts
 import { readFile as readFile3, readdir, stat } from "fs/promises";
-import { basename, dirname as dirname3, join as join6, resolve as resolve4 } from "path";
+import { basename, dirname as dirname3, join as join5, resolve as resolve4 } from "path";
 async function files(dir, recursive = false) {
   try {
     const entries = await readdir(dir, { withFileTypes: true });
     const groups = await Promise.all(entries.map(async (entry) => {
-      const path = join6(dir, entry.name);
+      const path = join5(dir, entry.name);
       if (entry.isDirectory() && recursive) return files(path, true);
       if (!entry.isFile()) return [];
       try {
@@ -1003,7 +871,7 @@ function noteText(source) {
   }
 }
 async function latestSpec(root) {
-  const candidates = (await files(join6(root, "specs"))).filter((file) => file.name.endsWith(".md"));
+  const candidates = (await files(join5(root, "specs"))).filter((file) => file.name.endsWith(".md"));
   const newest = candidates.sort((a, b) => b.at - a.at)[0];
   if (!newest) return null;
   try {
@@ -1020,7 +888,7 @@ async function latestSpec(root) {
 var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var string = (value, fallback = "") => typeof value === "string" ? value : fallback;
 async function crewJobs(root) {
-  const newest = (await files(join6(root, "crew"))).filter((file) => file.name.endsWith(".json")).sort((a, b) => b.at - a.at).slice(0, 8);
+  const newest = (await files(join5(root, "crew"))).filter((file) => file.name.endsWith(".json")).sort((a, b) => b.at - a.at).slice(0, 8);
   const parsed = await Promise.all(newest.map(async (file) => {
     try {
       const job = JSON.parse(await readFile3(file.path, "utf8"));
@@ -1059,7 +927,7 @@ async function deckSnapshot(root, env = process.env, options = {}) {
   }
   const scope = primary?.scope === "project" ? "project" : "global";
   const projectRoot = primary?.scope === "project" ? dirname3(primary.root) : cwd;
-  const eduRoot = primary?.root ?? join6(cwd, ".edu");
+  const eduRoot = primary?.root ?? join5(cwd, ".edu");
   const empty = {
     version: 1,
     project: { name: basename(projectRoot), root: projectRoot },
@@ -1081,7 +949,7 @@ async function deckSnapshot(root, env = process.env, options = {}) {
     if (!(await stat(brainDir)).isDirectory()) return empty;
     const tiers = Object.entries(TIER_DIRS);
     const noteFiles = (await Promise.all(tiers.map(
-      async ([tier, dir]) => (await files(join6(brainDir, dir), true)).filter((file) => file.name.endsWith(".md") && !file.name.endsWith(".base.md")).map((file) => ({ ...file, tier }))
+      async ([tier, dir]) => (await files(join5(brainDir, dir), true)).filter((file) => file.name.endsWith(".md") && !file.name.endsWith(".base.md")).map((file) => ({ ...file, tier }))
     ))).flat();
     const notes = await Promise.all(noteFiles.map(async (file) => {
       try {
@@ -1146,7 +1014,7 @@ function registerDeck(program, ctx) {
 }
 
 // src/cli/commands/doctor.ts
-import { delimiter, join as join7 } from "path";
+import { delimiter, join as join6 } from "path";
 
 // src/cli/commands/sync.ts
 import { realpathSync } from "fs";
@@ -1406,7 +1274,7 @@ function registerDoctor(program, ctx) {
       const locations = ws.locations.some((l) => l.scope === "global") ? ws.locations : [...ws.locations, { scope: "global", root: globalHome(ctx) }];
       const brains = [];
       for (const loc of locations) {
-        const ready = await exists(join7(loc.root, "EDU.md"));
+        const ready = await exists(join6(loc.root, "EDU.md"));
         const brain = ready ? openBrain([loc]) : void 0;
         const total = brain ? (await brain.stats()).total : 0;
         const quarantined = brain ? await brain.problems() : [];
@@ -1421,7 +1289,7 @@ function registerDoctor(program, ctx) {
       const userHome2 = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.home : ctx.home;
       const vaultRoots = [];
       let obsidianRoot;
-      if (await exists(join7(ws.primary.root, "config.json"))) {
+      if (await exists(join6(ws.primary.root, "config.json"))) {
         const config = await effectiveConfig(ws.primary.root, []);
         if (config.brain.obsidianVault) {
           obsidianRoot = config.brain.obsidianVault;
@@ -1429,8 +1297,8 @@ function registerDoctor(program, ctx) {
           vault = { link, state: await linkState(link, brainDir(ws.primary)) };
         }
       }
-      const defaultVault = join7(userHome2, "EduVault");
-      if (vault.state === "none" && await exists(join7(defaultVault, "Home.md"))) {
+      const defaultVault = join6(userHome2, "EduVault");
+      if (vault.state === "none" && await exists(join6(defaultVault, "Home.md"))) {
         const link = linkPath(defaultVault, ws.primary);
         vault = { link, state: await linkState(link, brainDir(ws.primary)) };
       }
@@ -1442,7 +1310,7 @@ function registerDoctor(program, ctx) {
       const sync = await readSyncState(globalHome(ctx));
       if (sync?.vault) vaultRoots.push(sync.vault);
       const session = globalHome(ctx);
-      const fallbackHome = join7(userHome2, ".edu");
+      const fallbackHome = join6(userHome2, ".edu");
       const sameHome = process.platform === "win32" ? session.toLowerCase() === fallbackHome.toLowerCase() : session === fallbackHome;
       const homes = [session];
       if (!sameHome && await exists(fallbackHome)) homes.push(fallbackHome);
@@ -1517,7 +1385,7 @@ function registerDoctor(program, ctx) {
 
 // src/cli/commands/dream.ts
 import { realpathSync as realpathSync2 } from "fs";
-import { join as join8 } from "path";
+import { join as join7 } from "path";
 function registerDream(program, ctx) {
   program.command("dream").description("consolidate recent sessions from every host into a reviewable plan (new lessons, promotions, archive, link and claim fixes); nothing changes until --apply").option("--days <n>", "closed sessions from the last <n> days", "14").option("--stale-days <n>", 'age after which a time-sensitive claim needs an "(as of YYYY-MM-DD)" marker', "90").option("--unused-days <n>", "propose archiving candidate lessons and open hypotheses unused this long", "90").option("--min-sessions <n>", "sessions a topic must recur in to become a new-lesson proposal", "3").option("--model", "also ask the default agent CLI for proposals over the same evidence (uses a model)").option("--budget <n>", "prompt token budget with --model", "8000").option("--apply", "apply the checked proposals of the saved plan (edit the checkboxes first)").option("--install", "write the plan every night (systemd user timer or macOS LaunchAgent); never applies it").option("--uninstall", "stop and delete the nightly dream of this project (edu uninstall removes all of them)").option("--hour <n>", "hour of the nightly run with --install (0-23)", "3").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }) => {
     const json2 = g.json || opts.json;
@@ -1532,7 +1400,7 @@ function registerDream(program, ctx) {
       return;
     }
     const ws = await openWorkspace(ctx, g.cwd);
-    if (!await exists(join8(ws.primary.root, "EDU.md"))) throw new Error("No brain found \u2014 run: edu init");
+    if (!await exists(join7(ws.primary.root, "EDU.md"))) throw new Error("No brain found \u2014 run: edu init");
     const plans = await import("./dream-plan-NWLENZI7.js");
     if (opts.install) {
       const hour = Number(opts.hour ?? "3");
@@ -1633,14 +1501,14 @@ function registerDetach(program, ctx) {
 
 // src/cli/commands/evidence.ts
 import { readdir as readdir2, readFile as readFile4 } from "fs/promises";
-import { join as join9 } from "path";
+import { join as join8 } from "path";
 function registerEvidence(program, ctx) {
   program.command("metrics").description("summarize evidence from recent episode packages").option("--since <window>", "time window, e.g. 30d or an ISO timestamp", "30d").option("--by <dimension>", "group by cli, role, or level", "cli").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }) => {
     const by = oneOf2(opts.by ?? "cli", ["cli", "role", "level"], "--by");
     const since = parseSince(opts.since ?? "30d");
     const ws = await openWorkspace(ctx, g.cwd);
     const { aggregateMetrics } = await import("./metrics-IW3V5Z2D.js");
-    const episodes = await readEpisodes(join9(ws.primary.root, "runs"));
+    const episodes = await readEpisodes(join8(ws.primary.root, "runs"));
     const projected = episodes.map((episode) => ({ ...episode, cli: by === "cli" ? episode.cli : void 0, role: by === "role" ? episode.role : void 0, level: by === "level" ? episode.level : void 0 }));
     const rows = aggregateMetrics(projected, { since }).map((group) => ({
       group: group.group[by],
@@ -1729,18 +1597,18 @@ async function readEpisodes(root) {
   const { classifyPackage } = await import("./classify-VPNW3ATZ.js");
   for (const item of entries.filter((value) => value.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
     const entry = item.name;
-    const dir = join9(root, entry);
+    const dir = join8(root, entry);
     const [task, outcome, interventions, verifications, attributions, tools, entropy] = await Promise.all([
-      json(join9(dir, "task.json")),
-      json(join9(dir, "outcome.json")),
-      jsonl(join9(dir, "intervention.jsonl")),
-      jsonl(join9(dir, "verification.jsonl")),
-      jsonl(join9(dir, "attribution.jsonl")),
-      jsonl(join9(dir, "tool.jsonl")),
-      json(join9(dir, "entropy.json"))
+      json(join8(dir, "task.json")),
+      json(join8(dir, "outcome.json")),
+      jsonl(join8(dir, "intervention.jsonl")),
+      jsonl(join8(dir, "verification.jsonl")),
+      jsonl(join8(dir, "attribution.jsonl")),
+      jsonl(join8(dir, "tool.jsonl")),
+      json(join8(dir, "entropy.json"))
     ]);
     const metrics = object2(outcome.metrics);
-    const actions = await jsonl(join9(dir, "action.jsonl"));
+    const actions = await jsonl(join8(dir, "action.jsonl"));
     const start = actions.find((event) => event.type === "run.start");
     if (!start) continue;
     const label = await classifyPackage(dir);
@@ -1954,12 +1822,6 @@ function registerIntegrations(program, ctx) {
       for (const h of hits) ctx.out(`- [[${h.note.meta.id}]] ${h.note.meta.title}${h.note.meta.band ? ` (${h.note.meta.band})` : ""}`);
     })
   );
-  program.command("mcp").description("serve the brain over MCP (stdio) for any MCP-capable CLI").action(
-    action(ctx, async ({ g }) => {
-      const { runStdioServer } = await import("./stdio-B6EKCSUR.js");
-      await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
-    })
-  );
   program.command("statusline").description("one status line for Claude Code (reads its statusline JSON from stdin)").action(async (_opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     try {
@@ -1973,14 +1835,14 @@ function registerIntegrations(program, ctx) {
   hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "guard-delete", async () => {
-      const { guardDelete } = await import("./quality-hooks-LRFOPG2C.js");
+      const { guardDelete } = await import("./quality-hooks-CIFKCIHN.js");
       await guardDelete(ctx, g.cwd, opts.host);
     });
   });
   hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "format-typecheck", async () => {
-      const { formatTypecheck } = await import("./quality-hooks-LRFOPG2C.js");
+      const { formatTypecheck } = await import("./quality-hooks-CIFKCIHN.js");
       await formatTypecheck(ctx, g.cwd, opts.host);
     });
   });
@@ -2003,7 +1865,7 @@ function registerIntegrations(program, ctx) {
 }
 
 // src/cli/commands/learn.ts
-import { join as join10 } from "path";
+import { join as join9 } from "path";
 function tokenTable(pack, glyphs) {
   const width = Math.max(7, ...pack.sections.map((s) => s.title.length));
   const rule = glyphs.rule.repeat(width + 20);
@@ -2023,7 +1885,7 @@ function registerLearn(program, ctx) {
       const config = await effectiveConfig(ws.primary.root, []);
       const budgetTokens = opts.budget ? parseIntOption(opts.budget, "--budget") : config.context.budgetTokens;
       const { buildContext } = await import("./context-353K6GIB.js");
-      const pack = await buildContext(ws.brain, { budgetTokens, ...opts.query ? { query: opts.query } : {} }, { eduMdPath: join10(ws.primary.root, "EDU.md"), trackUsage: false });
+      const pack = await buildContext(ws.brain, { budgetTokens, ...opts.query ? { query: opts.query } : {} }, { eduMdPath: join9(ws.primary.root, "EDU.md"), trackUsage: false });
       if (g.json || opts.json) return printJson(ctx, pack);
       const { glyphs } = look(ctx);
       ctx.out(t(g.lang, "context.title", { tokens: pack.tokens, budget: pack.budgetTokens }));
@@ -2089,9 +1951,12 @@ function registerLearn(program, ctx) {
   );
 }
 
+// src/cli/commands/mcp.ts
+import { Option as Option2 } from "commander";
+
 // src/mcp/launch.ts
 import { homedir as homedir2 } from "os";
-import { isAbsolute, join as join11, resolve as resolve7 } from "path";
+import { isAbsolute, join as join10, resolve as resolve7 } from "path";
 function assertExpectedProfile(profile, expected) {
   if (expected && profile.id !== expected) throw new Error(`--profile ${expected} does not match the ${profile.id} profile of ${profile.home}; refusing to serve another profile's brain`);
 }
@@ -2119,7 +1984,7 @@ function pinHome(env, home, cwd) {
   if (home !== void 0 && !wanted) throw new Error("--home needs a path");
   if (!wanted) return env;
   const user = env.HOME || env.USERPROFILE || homedir2();
-  const path = wanted === "~" ? user : wanted.startsWith("~/") || wanted.startsWith("~\\") ? join11(user, wanted.slice(2)) : isAbsolute(wanted) ? wanted : resolve7(cwd, wanted);
+  const path = wanted === "~" ? user : wanted.startsWith("~/") || wanted.startsWith("~\\") ? join10(user, wanted.slice(2)) : isAbsolute(wanted) ? wanted : resolve7(cwd, wanted);
   return { ...env, EDU_HOME: resolve7(path) };
 }
 function parsePort(value) {
@@ -2129,18 +1994,28 @@ function parsePort(value) {
 }
 function resolvePolicy(flags, env) {
   if (flags.readonly && flags.readwrite) throw new Error("Pass --readonly or --readwrite, not both");
-  const readonly = flags.readwrite ? false : flags.readonly ? true : Boolean(flags.http);
+  const http = Boolean(flags.http || flags.remote !== void 0);
+  const readonly = flags.readwrite ? false : flags.readonly ? true : http;
   if (flags.writeFolders !== void 0 && readonly) throw new Error("--write-folders needs --readwrite: a read-only server writes nothing");
   const rawFolders = flags.writeFolders ?? (readonly ? void 0 : env.EDU_MCP_WRITE_FOLDERS?.trim() || void 0);
   const writeFolders = rawFolders === void 0 ? void 0 : parseWriteFolders(rawFolders);
-  if (!flags.http && !flags.readonly && !flags.readwrite && !writeFolders) return void 0;
+  if (!http && !flags.readonly && !flags.readwrite && !writeFolders) return void 0;
   return { readonly, ...writeFolders ? { writeFolders } : {} };
 }
 function resolveMcpLaunch(flags, base) {
   const { toolProfile, sessionProfile: sessionProfile2 } = parseProfileFlags(flags.profile);
   const env = pinHome(base.env, flags.home, base.cwd);
-  const policy = resolvePolicy(flags, env);
-  if (!flags.http) {
+  let remoteHost;
+  if (flags.remote !== void 0) {
+    remoteHost = flags.remote.trim();
+    if (!remoteHost) throw new Error("--remote needs a host address, e.g. your Tailscale IP");
+    if (flags.host !== void 0) throw new Error("Pass --remote <host> or --host <ip>, not both");
+  }
+  const http = Boolean(flags.http || remoteHost);
+  const host = remoteHost ?? flags.host;
+  const allowRemote = Boolean(flags.allowRemote || remoteHost);
+  const policy = resolvePolicy({ ...flags, http }, env);
+  if (!http) {
     const httpOnly = [["--host", flags.host], ["--port", flags.port], ["--allow-remote", flags.allowRemote], ["--allow-cheil-http", flags.allowCheilHttp]].filter(([, value]) => value !== void 0 && value !== false).map(([name]) => name);
     if (httpOnly.length) throw new Error(`${httpOnly.join(", ")} ${httpOnly.length === 1 ? "needs" : "need"} --http`);
     return {
@@ -2161,9 +2036,9 @@ function resolveMcpLaunch(flags, base) {
       project: flags.project,
       toolProfile,
       policy,
-      ...flags.host !== void 0 ? { host: flags.host } : {},
+      ...host !== void 0 ? { host } : {},
       ...flags.port !== void 0 ? { port: parsePort(flags.port) } : {},
-      allowRemote: Boolean(flags.allowRemote),
+      allowRemote,
       allowCheilHttp: Boolean(flags.allowCheilHttp),
       ...flags.instructions ? { instructionsPath: resolve7(base.cwd, flags.instructions) } : {}
     }
@@ -2177,9 +2052,15 @@ async function profilePathGuard(profile, physical) {
   return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
 function registerMcpProject(program, ctx) {
-  const mcp = program.commands.find((c) => c.name() === "mcp");
-  if (!mcp) throw new Error("The mcp command must be registered before its --project option");
-  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").option("--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)').option("--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home", collectProfile).option("--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)").option("--http", "serve Streamable HTTP instead of stdio (read-only by default)").option("--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)").option("--port <n>", "HTTP port (default 8787)").option("--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE").option("--readonly", "block every tool that changes memory or starts agents (default with --http)").option("--readwrite", "allow memory writes over --http").option("--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)").option("--allow-cheil-http", "allow --http on a cheil profile (refused by default)").option("--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)").action(
+  const mcp = program.commands.find((c) => c.name() === "mcp") ?? program.command("mcp");
+  const group = (title, flags, description) => new Option2(flags, description).helpGroup(title);
+  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only, requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
+    "",
+    "Examples:",
+    "  $ edu mcp                         local stdio (default)",
+    "  $ edu mcp --http                  loopback HTTP, read-only (127.0.0.1:8787)",
+    "  $ edu mcp --remote <tailscale-ip> remote HTTP, read-only (needs EDU_MCP_TOKEN)"
+  ].join("\n")).action(
     action(ctx, async ({ g, opts }) => {
       const launch = resolveMcpLaunch(opts, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
       const profile = launch.transport === "http" || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : void 0;
@@ -2187,7 +2068,7 @@ function registerMcpProject(program, ctx) {
       if (launch.transport === "stdio") {
         const { loadInstructions } = await import("./instructions-OIIGNOR4.js");
         const instructions = launch.instructionsPath ? await loadInstructions({ explicit: launch.instructionsPath }) : void 0;
-        const { runStdioServer } = await import("./stdio-B6EKCSUR.js");
+        const { runStdioServer } = await import("./stdio-5ESPY6MZ.js");
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
@@ -2284,9 +2165,9 @@ function registerWatch(program, ctx) {
         }))
       };
       const id = jobId?.trim() || void 0;
-      const { watchInTui, watchPlain } = await import("./watch-VEYAFASC.js");
+      const { watchInTui, watchPlain } = await import("./watch-ZL3ISOST.js");
       if (!ctx.isTTY) return watchPlain(ctx, { source, jobId: id, lang: g.lang });
-      const { cliDispatch, selfRunner } = await import("./commands-PU66OTRZ.js");
+      const { cliDispatch, selfRunner } = await import("./commands-JG2ZWZUM.js");
       const explicitLang = cmd.optsWithGlobals().lang !== void 0;
       await watchInTui({
         source,
@@ -2303,7 +2184,7 @@ function registerWatch(program, ctx) {
 }
 
 // src/cli/commands/live.ts
-import { join as join12, resolve as resolve8 } from "path";
+import { join as join11, resolve as resolve8 } from "path";
 function printPlain(ctx, events) {
   const format = createPlainFormatter(getGlyphs(ctx.env));
   for (const event of events) {
@@ -2312,7 +2193,7 @@ function printPlain(ctx, events) {
   }
 }
 async function openHome(ctx, g) {
-  const { shouldRunFirstSetup, runPluginSetup } = await import("./plugins-2LONLXSK.js");
+  const { shouldRunFirstSetup, runPluginSetup } = await import("./plugins-D2QII5ON.js");
   if (await shouldRunFirstSetup(ctx)) {
     await runPluginSetup(ctx, g);
     return;
@@ -2325,7 +2206,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-62WNM6GS.js");
+  const { runHome } = await import("./live-AFY3QK6I.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -2349,7 +2230,7 @@ function registerLive(program, ctx) {
         if (text) throw new Error("choose a goal or --resume, not both");
         const ws = await openWorkspace(ctx, g.cwd);
         const { resumeGoal } = await import("./resume-IJOFS3TN.js");
-        text = await resumeGoal(join12(ws.primary.root, "runs"), opts.resume, g.cwd);
+        text = await resumeGoal(join11(ws.primary.root, "runs"), opts.resume, g.cwd);
       }
       if (!text) throw new Error("a goal is required");
       if (opts.detach) {
@@ -2371,7 +2252,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-62WNM6GS.js");
+        const { runInTui } = await import("./live-AFY3QK6I.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -2392,7 +2273,7 @@ function registerLive(program, ctx) {
       const run = await loadRun(opts.replay);
       for (const issue of run.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run.events);
-      const { playInTui } = await import("./live-62WNM6GS.js");
+      const { playInTui } = await import("./live-AFY3QK6I.js");
       await playInTui(timedEvents(run.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2407,7 +2288,7 @@ function registerLive(program, ctx) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-62WNM6GS.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-AFY3QK6I.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2691,11 +2572,11 @@ function registerUpdate(program, ctx, overrides = {}) {
 }
 
 // src/cli/commands/vault.ts
-import { join as join13, resolve as resolve10 } from "path";
+import { join as join12, resolve as resolve10 } from "path";
 function registerVault(program, ctx) {
   program.command("vault").description("create or check a safe Obsidian window onto registered project brains").argument("[path]", "vault directory (default ~/EduVault)").option("--name <name>", "vault title", "Edu").option("--no-register", "do not add the vault to Obsidian").option("--check", "report unsafe paths, broken links and note counts without writing").option("--json", "machine-readable output").action(action(ctx, async ({ g, opts }, path) => {
     const home = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.home : ctx.home;
-    const vaultPath = path ? resolve10(g.cwd, path) : join13(home, "EduVault");
+    const vaultPath = path ? resolve10(g.cwd, path) : join12(home, "EduVault");
     const common = { path: vaultPath, home, eduHome: globalHome(ctx) };
     const { checkVault, createVault } = await import("./vault-ORJROMYI.js");
     if (opts.check) {
@@ -2791,4 +2672,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-D7PTVUH3.js.map
+//# sourceMappingURL=chunk-QTOMJB6G.js.map

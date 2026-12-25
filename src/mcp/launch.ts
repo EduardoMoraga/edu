@@ -19,6 +19,8 @@ export interface McpFlags {
   profile?: string[];
   home?: string;
   http?: boolean;
+  /** Shorthand for `--http --host <host> --allow-remote` (still `--readonly`, still needs a token off loopback). */
+  remote?: string;
   host?: string;
   port?: string;
   allowRemote?: boolean;
@@ -83,21 +85,31 @@ function parsePort(value: string): number {
  * The tool policy: `--http` is read-only unless `--readwrite`; stdio keeps every tool unless a flag asks otherwise.
  * EDU_MCP_WRITE_FOLDERS applies only to a read-write server.
  */
-export function resolvePolicy(flags: Pick<McpFlags, 'http' | 'readonly' | 'readwrite' | 'writeFolders'>, env: NodeJS.ProcessEnv): ToolPolicy | undefined {
+export function resolvePolicy(flags: Pick<McpFlags, 'http' | 'remote' | 'readonly' | 'readwrite' | 'writeFolders'>, env: NodeJS.ProcessEnv): ToolPolicy | undefined {
   if (flags.readonly && flags.readwrite) throw new Error('Pass --readonly or --readwrite, not both');
-  const readonly = flags.readwrite ? false : flags.readonly ? true : Boolean(flags.http);
+  const http = Boolean(flags.http || flags.remote !== undefined);
+  const readonly = flags.readwrite ? false : flags.readonly ? true : http;
   if (flags.writeFolders !== undefined && readonly) throw new Error('--write-folders needs --readwrite: a read-only server writes nothing');
   const rawFolders = flags.writeFolders ?? (readonly ? undefined : env.EDU_MCP_WRITE_FOLDERS?.trim() || undefined);
   const writeFolders = rawFolders === undefined ? undefined : parseWriteFolders(rawFolders);
-  if (!flags.http && !flags.readonly && !flags.readwrite && !writeFolders) return undefined;
+  if (!http && !flags.readonly && !flags.readwrite && !writeFolders) return undefined;
   return { readonly, ...(writeFolders ? { writeFolders } : {}) };
 }
 
 export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: NodeJS.ProcessEnv }): McpLaunch {
   const { toolProfile, sessionProfile } = parseProfileFlags(flags.profile);
   const env = pinHome(base.env, flags.home, base.cwd);
-  const policy = resolvePolicy(flags, env);
-  if (!flags.http) {
+  let remoteHost: string | undefined;
+  if (flags.remote !== undefined) {
+    remoteHost = flags.remote.trim();
+    if (!remoteHost) throw new Error('--remote needs a host address, e.g. your Tailscale IP');
+    if (flags.host !== undefined) throw new Error('Pass --remote <host> or --host <ip>, not both');
+  }
+  const http = Boolean(flags.http || remoteHost);
+  const host = remoteHost ?? flags.host;
+  const allowRemote = Boolean(flags.allowRemote || remoteHost);
+  const policy = resolvePolicy({ ...flags, http }, env);
+  if (!http) {
     const httpOnly = ([['--host', flags.host], ['--port', flags.port], ['--allow-remote', flags.allowRemote], ['--allow-cheil-http', flags.allowCheilHttp]] as const)
       .filter(([, value]) => value !== undefined && value !== false).map(([name]) => name);
     if (httpOnly.length) throw new Error(`${httpOnly.join(', ')} ${httpOnly.length === 1 ? 'needs' : 'need'} --http`);
@@ -113,9 +125,9 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
     ...(sessionProfile ? { expectedProfile: sessionProfile } : {}),
     options: {
       cwd: base.cwd, env, project: flags.project, toolProfile, policy: policy!,
-      ...(flags.host !== undefined ? { host: flags.host } : {}),
+      ...(host !== undefined ? { host } : {}),
       ...(flags.port !== undefined ? { port: parsePort(flags.port) } : {}),
-      allowRemote: Boolean(flags.allowRemote), allowCheilHttp: Boolean(flags.allowCheilHttp),
+      allowRemote, allowCheilHttp: Boolean(flags.allowCheilHttp),
       ...(flags.instructions ? { instructionsPath: resolve(base.cwd, flags.instructions) } : {}),
     },
   };

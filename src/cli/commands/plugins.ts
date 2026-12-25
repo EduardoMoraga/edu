@@ -5,18 +5,9 @@ import type { CliContext } from '../context.js';
 import { globalHome, type Resolved } from '../context.js';
 import { action } from '../kit.js';
 import { packageRoot, packageTemplatesDir } from '../../platform/package.js';
+import { CLI_CHOICES, parseCliList } from './setup.js';
 
 interface SetupOpts { cli?: string; dryRun?: boolean; yes?: boolean }
-const CLIS: CliId[] = ['claude', 'codex', 'pi', 'opencode', 'agy'];
-
-function parseClis(value: string): CliId[] {
-  if (value.trim().toLowerCase() === 'all') return [...CLIS];
-  const parts = value.split(',').map((part) => part.trim().toLowerCase());
-  if (!parts.length || parts.some((part) => !part)) throw new Error('--cli needs at least one CLI');
-  const invalid = parts.find((part) => !CLIS.includes(part as CliId));
-  if (invalid) throw new Error(`Unknown CLI "${invalid}" (expected ${CLIS.join(', ')})`);
-  return [...new Set(parts as CliId[])];
-}
 
 function promptFor(cli: CliId, lang: 'en' | 'es'): string {
   const command = cli === 'claude' ? '/edu:brief' : cli === 'pi' || cli === 'opencode' ? '/edu-brief' : 'edu-brief skill';
@@ -81,7 +72,8 @@ export function registerPluginSetup(program: Command, ctx: CliContext): void {
     .option('--dry-run', 'show the plan without writing')
     .option('-y, --yes', 'apply without asking')
     .action(action<SetupOpts>(ctx, async ({ g, opts }) => {
-      const clis = opts.cli ? parseClis(opts.cli) : undefined;
+      const parsed = opts.cli ? parseCliList(opts.cli) : undefined;
+      const clis = parsed === 'all' ? [...CLI_CHOICES] : parsed;
       await runPluginSetup(ctx, g, { clis, yes: Boolean(opts.yes), dryRun: Boolean(opts.dryRun) });
     }));
 }

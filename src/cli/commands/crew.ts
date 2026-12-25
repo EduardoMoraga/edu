@@ -1,17 +1,12 @@
 /** `edu crew` commands for dispatch, job inspection, and the detached worker. */
 import type { Command } from 'commander';
-import { CLI_IDS, type CliId } from '../../core/contracts.js';
 import type { CrewOptions } from '../../crew/index.js';
 import { CREW_POLICY_ENV, decodeWorkerPolicy } from '../../workspace/config.js';
 import { globalHome, type CliContext } from '../context.js';
 import { action } from '../kit.js';
 import { openWorkspace } from '../workspace.js';
 import { CREW_BRAIN_ENV, isCrewWorker } from '../../crew/worker-env.js';
-
-function parseCli(value: string): CliId {
-  if (!(CLI_IDS as readonly string[]).includes(value)) throw new Error(`Unknown CLI "${value}" (expected ${CLI_IDS.join(', ')})`);
-  return value as CliId;
-}
+import { parseCli } from './setup.js';
 
 export function registerCrew(program: Command, ctx: CliContext): void {
   const crew = async (cwd: string, extra: CrewOptions = {}) => {

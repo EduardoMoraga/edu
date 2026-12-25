@@ -1,10 +1,10 @@
 import {
   parseJsonObject
-} from "./chunk-IOG7W6VF.js";
+} from "./chunk-7BHW3VCI.js";
 import {
   exists,
   openWorkspace
-} from "./chunk-EHT336FE.js";
+} from "./chunk-APPITNQQ.js";
 import {
   withHostLock
 } from "./chunk-UPSPAYW3.js";
@@ -124,4 +124,4 @@ export {
   sessionEnd,
   codexNotify
 };
-//# sourceMappingURL=chunk-AJQL6K7H.js.map
+//# sourceMappingURL=chunk-TQ4YSSTP.js.map

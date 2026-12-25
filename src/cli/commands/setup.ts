@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import type { Command } from 'commander';
 import { exists } from '../workspace.js';
-import type { CliId, InstallScope } from '../../core/contracts.js';
+import { CLI_IDS, type CliId, type InstallScope } from '../../core/contracts.js';
 import { loadSessionProfile } from '../../profile/profile.js';
 import { globalHome, type CliContext } from '../context.js';
 import { t } from '../i18n.js';
@@ -11,7 +11,7 @@ import { packageTemplatesDir } from '../../platform/package.js';
 import { initBrain } from '../../workspace/init.js';
 import { registerProject } from '../../brain/registry.js';
 
-export const CLI_CHOICES: CliId[] = ['claude', 'codex', 'pi', 'opencode', 'agy'];
+export const CLI_CHOICES: CliId[] = [...CLI_IDS];
 
 export function parseCli(value: string): CliId {
   const id = value.trim().toLowerCase();
