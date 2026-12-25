@@ -5,6 +5,47 @@ All notable changes to Edu (`edu-agent`) are listed here. The format follows
 [Semantic Versioning](https://semver.org/). Entries before 6.0 are short summaries of the release
 commits and of each version's README.
 
+## [8.0.0] - 2026-12-25
+
+Edu v8: one portable brain for every agent and every machine. The same Markdown vault is served
+over local stdio or remote Streamable HTTP, packaged for one-click desktop installs, and kept
+separate per profile.
+
+### Added
+
+- **Portable MCP over Streamable HTTP.** `edu mcp --http` serves the brain remotely with
+  fail-closed defaults: loopback bind, read-only unless `--readwrite`, Bearer token required off
+  loopback, strict Host/Origin checks, and one exact `--cors-origin` (never `*`). `--remote <host>`
+  is a one-flag preset for a private Tailscale address. (#46, #52)
+- **Built-in OAuth 2.1 authorization server.** `edu mcp --http --oauth` lets Claude mobile, Claude
+  web and other remote MCP connectors authorize without a shared static token. Grants are scoped,
+  revocable and persisted so a revoked grant stays revoked across restarts. (#50)
+- **Desktop bundle.** `npm run build:mcpb` builds `dist/edu.mcpb` for Claude Desktop, and
+  `edu doctor` checks portable MCP readiness. (#45)
+- **Answer-coverage floor for recall.** When the best candidate covers too little of the question,
+  recall returns no notes instead of unrelated ones. On the held-out off-topic set it rejects
+  90.0% of queries. (#46)
+- **Reproducible benchmark.** `bench/run.ts` records cold start, recall quality, latency and brief
+  compression on a fixed synthetic brain, with the report in `docs/BENCHMARK.md`. (#49)
+- **Migration guide.** `docs/MIGRATION-7-to-8.md` covers the upgrade from 7.1.0, including backups
+  and explicit `--home` and `--profile` for Codex. (#44)
+
+### Changed
+
+- **Bilingual showcase README.** English and Spanish READMEs with a hero banner, a live demo GIF,
+  a 67-second tour video, Mermaid flow diagrams, a 60-second quickstart and a comparison table. (#54)
+- **Security hardening.** Guidance and instruction files are read only when they are regular files
+  inside the brain; symlinks, directories and FIFOs are refused, and tier scans stay inside the
+  brain. (#51)
+- **Simpler MCP CLI.** Grouped help, the `--remote` preset, and removal of dead CLI code. (#52)
+
+### Fixed
+
+- **Tests stay isolated.** Vitest runs use throwaway homes and never touch the real `~/.claude`,
+  `~/.codex` or other host configuration. (#48)
+- **End-to-end coverage.** Portable installs, MCP hosts, concurrent writes and Git sync are
+  exercised on macOS, Linux and Windows with synthetic brains. (#47)
+
 ## [7.1.0] - 2026-12-08
 
 More capable, lighter and faster: three skills and an opt-in quality profile adapted from ECC

@@ -128,7 +128,7 @@ it.each(['edited', 'extra', 'missing', 'unknown-directory'])('backs up an Edu-ow
 it.each(['symlink', 'origin', 'unsupported', 'unknown-version', 'empty-directory'])('preserves custom/unknown cache (%s) without invoking install', async mode => {
   const f = await fixture(); f.setMode(mode);
   const path = join(f.oldRoot, 'skills/brief/SKILL.md');
-  if (mode === 'unknown-version') f.setInstalledVersion('8.0.0');
+  if (mode === 'unknown-version') f.setInstalledVersion('99.0.0');
   if (mode === 'empty-directory') await mkdir(join(f.base, 'empty'));
   if (mode === 'symlink') { await rm(path); await symlink(f.other, path); }
   await expect(f.run()).rejects.toThrow(/manual conflict/i);
