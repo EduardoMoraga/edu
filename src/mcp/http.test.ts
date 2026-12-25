@@ -80,7 +80,8 @@ describe('edu mcp --http binding', () => {
   it('allows a non-loopback bind only with --allow-remote and a token', () => {
     expect(() => assertBindAllowed('127.0.0.1', false, undefined)).not.toThrow();
     expect(() => assertBindAllowed('100.64.1.2', false, TOKEN)).toThrow('--allow-remote');
-    expect(() => assertBindAllowed('0.0.0.0', true, undefined)).toThrow('Bearer token');
+    expect(() => assertBindAllowed('0.0.0.0', true, undefined)).toThrow('--allow-remote needs a Bearer token');
+    expect(() => assertBindAllowed('100.64.0.10', true, undefined, '--remote')).toThrow(/--remote needs a Bearer token.*--oauth --oauth-issuer/);
     expect(() => assertBindAllowed('0.0.0.0', true, TOKEN)).not.toThrow();
   });
 

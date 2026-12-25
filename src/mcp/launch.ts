@@ -7,6 +7,7 @@
  * - `--http` defaults to read-only; `--readwrite` opts in to writes, `--write-folders` confines them;
  * - HTTP-only flags without `--http` are refused rather than ignored.
  */
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { HttpServerOptions, ServedProfile } from './http.js';
@@ -96,6 +97,21 @@ export function resolvePolicy(flags: Pick<McpFlags, 'http' | 'remote' | 'readonl
   return { readonly, ...(writeFolders ? { writeFolders } : {}) };
 }
 
+function isWildcardHost(host: string): boolean {
+  const bare = host.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  if (bare === '0.0.0.0' || bare === '::') return true;
+  if (isIP(bare) === 6) {
+    try { return new URL(`http://[${bare}]`).hostname === '[::]'; }
+    catch { return false; }
+  }
+  return false;
+}
+
+function hasEmbeddedPort(host: string): boolean {
+  if (/^\[[^\]]+\]:/.test(host)) return true;
+  return !host.startsWith('[') && isIP(host) !== 6 && host.includes(':');
+}
+
 export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: NodeJS.ProcessEnv }): McpLaunch {
   const { toolProfile, sessionProfile } = parseProfileFlags(flags.profile);
   const env = pinHome(base.env, flags.home, base.cwd);
@@ -104,6 +120,8 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
     remoteHost = flags.remote.trim();
     if (!remoteHost) throw new Error('--remote needs a host address, e.g. your Tailscale IP');
     if (flags.host !== undefined) throw new Error('Pass --remote <host> or --host <ip>, not both');
+    if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
+    if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
   }
   const http = Boolean(flags.http || remoteHost);
   const host = remoteHost ?? flags.host;
@@ -128,6 +146,7 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
       ...(host !== undefined ? { host } : {}),
       ...(flags.port !== undefined ? { port: parsePort(flags.port) } : {}),
       allowRemote, allowCheilHttp: Boolean(flags.allowCheilHttp),
+      ...(remoteHost ? { remoteFlag: '--remote' as const } : {}),
       ...(flags.instructions ? { instructionsPath: resolve(base.cwd, flags.instructions) } : {}),
     },
   };

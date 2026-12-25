@@ -117,10 +117,10 @@ function isLoopbackHost(host) {
   if (bare === "localhost" || bare === "::1") return true;
   return isIP(bare) === 4 && bare.startsWith("127.");
 }
-function assertBindAllowed(host, allowRemote, token) {
+function assertBindAllowed(host, allowRemote, token, remoteFlag = "--allow-remote") {
   if (isLoopbackHost(host)) return;
-  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote and set EDU_MCP_TOKEN (or EDU_MCP_TOKEN_FILE) to serve the brain beyond this machine.`);
-  if (!token) throw new Error(`Refusing to bind ${host}: --allow-remote needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace).`);
+  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote (or --remote <host>) and set EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer to serve the brain beyond this machine.`);
+  if (!token) throw new Error(`Refusing to bind ${host}: ${remoteFlag} needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth --oauth-issuer.`);
 }
 function assertProfileAllowed(profile, allowCheilHttp) {
   if (profile.id === "cheil" && !allowCheilHttp) throw new Error("Refusing to serve the cheil profile over HTTP. Pass --allow-cheil-http only if this endpoint is approved for Cheil work data.");
@@ -257,7 +257,7 @@ async function startHttpServer(opts) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error("HTTP MCP needs an explicit tool policy");
   const token = await loadToken(env, opts.tokenSource);
-  assertBindAllowed(host, Boolean(opts.allowRemote), token);
+  assertBindAllowed(host, Boolean(opts.allowRemote), token, opts.remoteFlag);
   const loopback = isLoopbackHost(host);
   const profile = opts.profile;
   if (profile?.id !== "personal" && profile?.id !== "cheil") throw new Error("HTTP MCP needs the session profile of the served home");
@@ -409,4 +409,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-FXL4C4BH.js.map
+//# sourceMappingURL=http-6DSZWNJP.js.map

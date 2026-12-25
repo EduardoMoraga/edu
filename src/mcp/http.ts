@@ -53,6 +53,8 @@ export interface HttpServerOptions {
   /** 0 picks a free port (tests). */
   port?: number;
   allowRemote?: boolean;
+  /** The CLI flag that opted into remote binding, for accurate error messages. */
+  remoteFlag?: '--allow-remote' | '--remote';
   allowCheilHttp?: boolean;
   /** Required: HTTP never runs without an explicit policy. */
   policy: ToolPolicy;
@@ -94,10 +96,10 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /** Throws unless this bind is allowed: loopback, or `allowRemote` with a token configured. */
-export function assertBindAllowed(host: string, allowRemote: boolean, token: string | undefined): void {
+export function assertBindAllowed(host: string, allowRemote: boolean, token: string | undefined, remoteFlag: '--allow-remote' | '--remote' = '--allow-remote'): void {
   if (isLoopbackHost(host)) return;
-  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote and set EDU_MCP_TOKEN (or EDU_MCP_TOKEN_FILE) to serve the brain beyond this machine.`);
-  if (!token) throw new Error(`Refusing to bind ${host}: --allow-remote needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace).`);
+  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote (or --remote <host>) and set EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer to serve the brain beyond this machine.`);
+  if (!token) throw new Error(`Refusing to bind ${host}: ${remoteFlag} needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth --oauth-issuer.`);
 }
 
 /** Throws when the session profile may not be served over HTTP. */
@@ -268,7 +270,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error('HTTP MCP needs an explicit tool policy');
   const token = await loadToken(env, opts.tokenSource);
-  assertBindAllowed(host, Boolean(opts.allowRemote), token);
+  assertBindAllowed(host, Boolean(opts.allowRemote), token, opts.remoteFlag);
   const loopback = isLoopbackHost(host);
   const profile = opts.profile;
   if (profile?.id !== 'personal' && profile?.id !== 'cheil') throw new Error('HTTP MCP needs the session profile of the served home');

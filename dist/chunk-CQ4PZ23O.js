@@ -1955,6 +1955,7 @@ function registerLearn(program, ctx) {
 import { Option as Option2 } from "commander";
 
 // src/mcp/launch.ts
+import { isIP } from "net";
 import { homedir as homedir2 } from "os";
 import { isAbsolute, join as join10, resolve as resolve7 } from "path";
 function assertExpectedProfile(profile, expected) {
@@ -2002,6 +2003,22 @@ function resolvePolicy(flags, env) {
   if (!http && !flags.readonly && !flags.readwrite && !writeFolders) return void 0;
   return { readonly, ...writeFolders ? { writeFolders } : {} };
 }
+function isWildcardHost(host) {
+  const bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  if (bare === "0.0.0.0" || bare === "::") return true;
+  if (isIP(bare) === 6) {
+    try {
+      return new URL(`http://[${bare}]`).hostname === "[::]";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+function hasEmbeddedPort(host) {
+  if (/^\[[^\]]+\]:/.test(host)) return true;
+  return !host.startsWith("[") && isIP(host) !== 6 && host.includes(":");
+}
 function resolveMcpLaunch(flags, base) {
   const { toolProfile, sessionProfile: sessionProfile2 } = parseProfileFlags(flags.profile);
   const env = pinHome(base.env, flags.home, base.cwd);
@@ -2010,6 +2027,8 @@ function resolveMcpLaunch(flags, base) {
     remoteHost = flags.remote.trim();
     if (!remoteHost) throw new Error("--remote needs a host address, e.g. your Tailscale IP");
     if (flags.host !== void 0) throw new Error("Pass --remote <host> or --host <ip>, not both");
+    if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
+    if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
   }
   const http = Boolean(flags.http || remoteHost);
   const host = remoteHost ?? flags.host;
@@ -2040,6 +2059,7 @@ function resolveMcpLaunch(flags, base) {
       ...flags.port !== void 0 ? { port: parsePort(flags.port) } : {},
       allowRemote,
       allowCheilHttp: Boolean(flags.allowCheilHttp),
+      ...remoteHost ? { remoteFlag: "--remote" } : {},
       ...flags.instructions ? { instructionsPath: resolve7(base.cwd, flags.instructions) } : {}
     }
   };
@@ -2047,19 +2067,19 @@ function resolveMcpLaunch(flags, base) {
 
 // src/cli/commands/mcp.ts
 async function profilePathGuard(profile, physical) {
-  const resolvePhysical = physical ?? (await import("./http-FXL4C4BH.js")).physicalPath;
+  const resolvePhysical = physical ?? (await import("./http-6DSZWNJP.js")).physicalPath;
   const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) };
   return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
 function registerMcpProject(program, ctx) {
   const mcp = program.commands.find((c) => c.name() === "mcp") ?? program.command("mcp");
   const group = (title, flags, description) => new Option2(flags, description).helpGroup(title);
-  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE off loopback)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and a token)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; requires EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
+  mcp.description("serve the brain over MCP: stdio (default) or Streamable HTTP (--http)").addOption(group("Workspace & profile:", "--project <name|path>", 'serve this workspace: registry name, agent name, path, or "global" (env EDU_PROJECT)')).addOption(group("Workspace & profile:", "--profile <value>", "repeatable: tool surface full|memory (env EDU_MCP_PROFILE) and/or session profile personal|cheil, which must match the home").argParser(collectProfile)).addOption(group("Workspace & profile:", "--home <path>", "Edu home to serve (sets EDU_HOME for this server; for hosts that strip the environment)")).addOption(group("Workspace & profile:", "--instructions <path>", "MCP server instructions file (default with --http: the workspace EDU.md)")).addOption(group("HTTP server:", "--http", "serve Streamable HTTP instead of stdio (loopback, read-only by default)")).addOption(group("HTTP server:", "--remote <host>", "serve Streamable HTTP on <host> (shorthand for --http --host <host> --allow-remote; read-only by default, needs EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer off loopback; refuses 0.0.0.0/::)")).addOption(group("HTTP server:", "--host <ip>", "HTTP bind address (default 127.0.0.1; non-loopback needs --allow-remote and EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer)")).addOption(group("HTTP server:", "--port <n>", "HTTP port (default 8787)")).addOption(group("HTTP server:", "--allow-remote", "allow a non-loopback bind; needs EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer")).addOption(group("HTTP server:", "--allow-cheil-http", "allow --http on a cheil profile (refused by default)")).addOption(group("Access policy:", "--readonly", "block every tool that changes memory or starts agents (default with --http)")).addOption(group("Access policy:", "--readwrite", "allow memory writes over --http")).addOption(group("Access policy:", "--write-folders <csv>", "with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)")).addHelpText("after", [
     "",
     "Examples:",
     "  $ edu mcp                         local stdio (default)",
     "  $ edu mcp --http                  loopback HTTP, read-only (127.0.0.1:8787)",
-    "  $ edu mcp --remote <tailscale-ip> remote HTTP, read-only (needs EDU_MCP_TOKEN)"
+    "  $ edu mcp --remote <tailscale-ip> remote HTTP, read-only (needs EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer)"
   ].join("\n")).action(
     action(ctx, async ({ g, opts }) => {
       const launch = resolveMcpLaunch(opts, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
@@ -2072,7 +2092,7 @@ function registerMcpProject(program, ctx) {
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
-      const { startHttpServer } = await import("./http-FXL4C4BH.js");
+      const { startHttpServer } = await import("./http-6DSZWNJP.js");
       if (!profile) throw new Error("HTTP MCP needs the session profile of the served home");
       const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile) });
       const policy = launch.options.policy;
@@ -2672,4 +2692,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-AVDWLDMK.js.map
+//# sourceMappingURL=chunk-CQ4PZ23O.js.map
