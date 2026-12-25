@@ -168,7 +168,7 @@ it('refuses a relocated registration that points at an unrecorded custom checkou
 it.each(['symlink', 'origin', 'remote-source', 'old-host', 'unknown-version', 'empty-directory'])('preserves custom/unknown cache (%s) without invoking install', async mode => {
   const f = await fixture(); f.setMode(mode);
   const path = join(f.oldRoot, 'skills/edu-brief/SKILL.md');
-  if (mode === 'unknown-version') f.setInstalledVersion('8.0.0');
+  if (mode === 'unknown-version') f.setInstalledVersion('99.0.0');
   if (mode === 'empty-directory') await mkdir(join(f.base, 'empty'));
   if (mode === 'symlink') { await rm(path); await symlink(f.other, path); }
   await expect(f.run()).rejects.toThrow(/manual conflict/i);
