@@ -32,7 +32,11 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv 
 export const GIT_TIMEOUT_MS = 60_000;
 export const GIT_TIMED_OUT = 124;
 
-export interface GitCallOptions { timeoutMs?: number }
+export interface GitCallOptions {
+  timeoutMs?: number;
+  /** Sequence editor for this one call (an interactive rebase that must prove itself); every other call gets `true`. */
+  sequenceEditor?: string;
+}
 
 /**
  * Runs Git without a terminal: stdin is closed at once (nothing can wait for input), and a call that outlives
@@ -44,7 +48,9 @@ export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv, option
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
     const finish = (result: Git) => { if (settled) return; settled = true; clearTimeout(timer); done(result); };
-    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: gitEnv(env ?? process.env), windowsHide: true }, (error, stdout, stderr) => {
+    const childEnv = gitEnv(env ?? process.env);
+    if (options.sequenceEditor !== undefined) childEnv.GIT_SEQUENCE_EDITOR = options.sequenceEditor;
+    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: childEnv, windowsHide: true }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
       finish({ code, out: String(stdout), err: String(stderr) });
     });
