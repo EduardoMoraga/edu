@@ -48,9 +48,9 @@ export function sandbox() {
   }
   for (const dir of [cwd, temp, env.CODEX_HOME!, env.CLAUDE_CONFIG_DIR!]) mkdirSync(dir, { recursive: true });
 
-  function run(command: string, args: string[], directory = cwd) {
+  function run(command: string, args: string[], directory = cwd, timeout = 60_000) {
     const result = spawn.sync(command, args, {
-      cwd: directory, env, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: directory, env, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'],
     });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${command} exited ${result.status}: ${result.stderr || result.stdout}`);
