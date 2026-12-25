@@ -11,7 +11,11 @@
  *   profile; this is checked before anything is created, read or bound;
  * - the tool policy is the caller's (read-only unless `--readwrite`); a read-only server writes nothing at all:
  *   no brain initialization, no note cache, no usage ledger, no crew job refresh;
- * - RFC 9728 discovery answers 404 until EDU_OAUTH_ISSUER is set.
+ * - RFC 9728 discovery answers 404 until OAuth is configured: `oauth` runs Edu's own authorization server (see
+ *   oauth.ts), EDU_OAUTH_ISSUER alone only points clients at an external one;
+ * - with `oauth`, every `/mcp` request needs a Bearer token (an OAuth access token, or the configured static token),
+ *   loopback included; an OAuth session runs with the grant's scopes, never wider than the server's policy, and is
+ *   bound to that grant: another token's requests cannot join it.
  *
  * Each MCP session gets its own server instance (its own Edu session state) over one shared, locked workspace:
  * MCP roots name folders on the client's machine, so they never rebind the brain here.
@@ -31,8 +35,10 @@ import { identifyAgent } from '../core/agent.js';
 import type { BrainLocation } from '../core/contracts.js';
 import type { CrewOptions } from '../crew/index.js';
 import { getCapabilities } from '../release/capabilities.js';
-import { bearerMatches, loadToken, type TokenSource } from './auth.js';
+import { bearerToken, loadToken, secretsMatch, type TokenSource } from './auth.js';
 import { loadInstructions } from './instructions.js';
+import { grantPolicy, OAuthServer, SCOPE_READ, SCOPE_WRITE, SCOPES_SUPPORTED, scopeAllowsTool, validateApprovalSecret } from './oauth.js';
+import { newSecret, OAuthStore } from './oauth-store.js';
 import type { ToolPolicy } from './policy.js';
 import { selectWorkspace } from './projects.js';
 import { createEduMcpServer } from './server.js';
@@ -74,6 +80,31 @@ export interface HttpServerOptions {
   idleMs?: number;
   /** Crew wiring (tests inject a herdr runner). */
   crewOptions?: CrewOptions;
+  /** Runs Edu's built-in OAuth 2.1 authorization server (`--oauth`). Off by default. */
+  oauth?: HttpOAuthOptions;
+}
+
+export interface HttpOAuthOptions {
+  /**
+   * The public origin clients reach this server at (`--oauth-issuer`), e.g. https://edu.example.ts.net behind a
+   * TLS proxy. Default: the bound loopback origin. Required on a non-loopback bind.
+   */
+  issuer?: string;
+  /** `--oauth-approval-secret`; else EDU_OAUTH_APPROVAL_SECRET; else one is generated for this run. */
+  approvalSecret?: string;
+  /** Tests: replaces the SSRF-guarded Client ID Metadata Document fetch. */
+  fetchClientMetadata?: (clientId: string) => Promise<unknown>;
+  /** Tests: the clock for codes, consent and token lifetimes. */
+  now?: () => number;
+}
+
+/** The running authorization server, as the CLI reports it. */
+export interface RunningOAuth {
+  readonly issuer: string;
+  readonly resource: string;
+  readonly approvalSecret: string;
+  /** True when the secret was generated for this run (and must be shown to the owner). */
+  readonly generatedSecret: boolean;
 }
 
 export interface RunningHttpServer {
@@ -81,6 +112,8 @@ export interface RunningHttpServer {
   readonly url: string;
   readonly profile: ServedProfile;
   readonly http: Server;
+  /** Set when the built-in OAuth authorization server runs. */
+  readonly oauth?: RunningOAuth;
   /** Open MCP sessions. */
   sessionCount(): number;
   close(): Promise<void>;
@@ -93,11 +126,11 @@ export function isLoopbackHost(host: string): boolean {
   return isIP(bare) === 4 && bare.startsWith('127.');
 }
 
-/** Throws unless this bind is allowed: loopback, or `allowRemote` with a token configured. */
-export function assertBindAllowed(host: string, allowRemote: boolean, token: string | undefined): void {
+/** Throws unless this bind is allowed: loopback, or `allowRemote` with a token or OAuth configured. */
+export function assertBindAllowed(host: string, allowRemote: boolean, token: string | undefined, oauth = false): void {
   if (isLoopbackHost(host)) return;
   if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote and set EDU_MCP_TOKEN (or EDU_MCP_TOKEN_FILE) to serve the brain beyond this machine.`);
-  if (!token) throw new Error(`Refusing to bind ${host}: --allow-remote needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace).`);
+  if (!token && !oauth) throw new Error(`Refusing to bind ${host}: --allow-remote needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth.`);
 }
 
 /** Throws when the session profile may not be served over HTTP. */
@@ -105,7 +138,7 @@ export function assertProfileAllowed(profile: ServedProfile, allowCheilHttp: boo
   if (profile.id === 'cheil' && !allowCheilHttp) throw new Error('Refusing to serve the cheil profile over HTTP. Pass --allow-cheil-http only if this endpoint is approved for Cheil work data.');
 }
 
-export interface OAuthDiscovery { issuer: string; resource: string }
+export interface OAuthDiscovery { issuer: string; resource: string; scopes?: readonly string[] }
 
 function httpsUrl(value: string, name: string): URL {
   let url: URL;
@@ -137,9 +170,17 @@ export function protectedResourceMetadata(discovery: OAuthDiscovery): Record<str
   return {
     resource: discovery.resource,
     authorization_servers: [discovery.issuer],
+    ...(discovery.scopes ? { scopes_supported: discovery.scopes } : {}),
     bearer_methods_supported: ['header'],
     resource_name: 'Edu',
   };
+}
+
+/** The built-in authorization server's issuer: an origin (https, or http on loopback) with no path or query. */
+export function builtInIssuer(value: string): string {
+  const url = httpsUrl(value.trim(), '--oauth-issuer');
+  if (url.search || (url.pathname !== '/' && url.pathname !== '')) throw new Error('--oauth-issuer must be an origin, with no path or query (e.g. https://edu.example.ts.net)');
+  return url.origin;
 }
 
 /** The metadata URL for a resource: the well-known path inserted before the resource's own path (RFC 9728 §3.1). */
@@ -163,14 +204,44 @@ function hostnameOf(value: string): string | undefined {
   catch { return undefined; }
 }
 
-/** On a loopback bind, a request must also name loopback (Host, and Origin when a browser sends one). */
-function loopbackRequest(req: IncomingMessage): boolean {
+/**
+ * On a loopback bind, a request must also name loopback (Host, and Origin when a browser sends one). With an
+ * `--oauth-issuer`, a TLS proxy in front of the loopback port forwards the issuer's own host, which is allowed too.
+ */
+function loopbackRequest(req: IncomingMessage, issuer?: URL): boolean {
+  const allowed = (hostname: string) => isLoopbackHost(hostname) || (issuer !== undefined && hostname === issuer.hostname);
   const host = req.headers.host ? hostnameOf(req.headers.host) : undefined;
-  if (!host || !isLoopbackHost(host)) return false;
+  if (!host || !allowed(host)) return false;
   const origin = req.headers.origin;
   if (origin === undefined) return true;
-  try { return isLoopbackHost(new URL(origin).hostname); }
-  catch { return false; }
+  try {
+    const url = new URL(origin);
+    return isLoopbackHost(url.hostname) || (issuer !== undefined && url.origin === issuer.origin);
+  } catch { return false; }
+}
+
+/** The tool names a JSON-RPC body (one message or a batch) calls. */
+function calledTools(body: unknown): string[] {
+  const messages = Array.isArray(body) ? body : [body];
+  return messages.flatMap((message) => {
+    const m = message as { method?: unknown; params?: { name?: unknown } } | null;
+    return m && m.method === 'tools/call' && typeof m.params?.name === 'string' ? [m.params.name] : [];
+  });
+}
+
+/** The SDK's own request cap, kept when Edu reads the body first. */
+const MAX_MCP_BODY_BYTES = 4 * 1024 * 1024;
+
+async function readJsonBody(req: IncomingMessage): Promise<{ ok: true; body: unknown } | { ok: false; status: number; message: string }> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_MCP_BODY_BYTES) return { ok: false, status: 413, message: 'Request body too large' };
+    chunks.push(chunk as Buffer);
+  }
+  try { return { ok: true, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }; }
+  catch { return { ok: false, status: 400, message: 'Parse error: Invalid JSON' }; }
 }
 
 interface Served { locations: BrainLocation[]; workspace?: string; eduMdPath: string }
@@ -258,7 +329,10 @@ export async function assertBrainsBelongToProfile(
   }
 }
 
-interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number }
+/** Who a request is: no auth configured, the static token, or one OAuth grant (all tokens of one authorization). */
+interface Caller { key: string; policy: ToolPolicy; scope?: readonly string[] }
+
+interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number; caller: string }
 
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
 export async function startHttpServer(opts: HttpServerOptions): Promise<RunningHttpServer> {
@@ -268,8 +342,16 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error('HTTP MCP needs an explicit tool policy');
   const token = await loadToken(env, opts.tokenSource);
-  assertBindAllowed(host, Boolean(opts.allowRemote), token);
+  const oauthOptions = opts.oauth;
+  if (oauthOptions && env.EDU_OAUTH_ISSUER?.trim()) throw new Error('EDU_OAUTH_ISSUER points clients at an external authorization server; unset it to use --oauth');
+  assertBindAllowed(host, Boolean(opts.allowRemote), token, Boolean(oauthOptions));
   const loopback = isLoopbackHost(host);
+  const fixedIssuer = oauthOptions?.issuer ? builtInIssuer(oauthOptions.issuer) : undefined;
+  if (oauthOptions && !loopback && !fixedIssuer) throw new Error(`--oauth on ${host} needs --oauth-issuer: the https origin clients reach this server at`);
+  const providedSecret = oauthOptions?.approvalSecret ?? (env.EDU_OAUTH_APPROVAL_SECRET || undefined);
+  const approvalSecret = oauthOptions
+    ? providedSecret !== undefined ? validateApprovalSecret(providedSecret, oauthOptions.approvalSecret !== undefined ? '--oauth-approval-secret' : 'EDU_OAUTH_APPROVAL_SECRET') : newSecret('', 24)
+    : undefined;
   const profile = opts.profile;
   if (profile?.id !== 'personal' && profile?.id !== 'cheil') throw new Error('HTTP MCP needs the session profile of the served home');
   if (typeof opts.isForeignPath !== 'function') throw new Error('HTTP MCP needs the profile path guard of the served home');
@@ -284,6 +366,8 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const served = await resolveServedBrain(cwd, env, project);
   // Before anything is created, read or bound: a personal server never reaches a Cheil brain, and the reverse.
   await assertBrainsBelongToProfile(served.locations, profile, opts.isForeignPath, opts.instructionsPath ? [opts.instructionsPath] : []);
+  // The OAuth store sits in the Edu home, never in a brain; a corrupt or over-shared one stops the server here.
+  const store = oauthOptions ? await OAuthStore.open(profile.home, oauthOptions.now ? { now: oauthOptions.now } : {}) : undefined;
   // A read-only server writes nothing: no brain initialization and no note-cache saves while it runs.
   const readonly = opts.policy.readonly;
   if (!readonly) await openBrain(served.locations, { agent: identifyAgent({ env }) }).init(served.locations[0]!);
@@ -296,46 +380,87 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     const base = getCapabilities();
     return JSON.stringify({ ...base, toolProfile, limitations: [...base.limitations, `Served over HTTP, ${access}; MCP roots do not change the workspace`] });
   };
-  const newServer = () => createEduMcpServer({
+  const newServer = (policy: ToolPolicy) => createEduMcpServer({
     locations: served.locations, now: opts.now, env, workspace: served.workspace, capabilities, toolProfile,
-    policy: opts.policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath,
+    policy, instructions, workspaceLocked: true, eduMdPath: served.eduMdPath,
     ...(opts.crewOptions ? { crewOptions: opts.crewOptions } : {}),
   });
 
   const sessions = new Map<string, Session>();
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
   let discovery: OAuthDiscovery | undefined;
-  const challenge = () => ({ 'www-authenticate': discovery ? `Bearer realm="edu", resource_metadata="${metadataUrl(discovery.resource)}"` : 'Bearer realm="edu"' });
+  let authServer: OAuthServer | undefined;
+  let issuerUrl: URL | undefined;
+  const challenge = (error?: string) => {
+    const parts = ['realm="edu"'];
+    if (error) parts.push(`error="${error}"`);
+    if (discovery) parts.push(`resource_metadata="${metadataUrl(discovery.resource)}"`);
+    if (authServer) parts.push(`scope="${SCOPE_READ}"`);
+    return { 'www-authenticate': `Bearer ${parts.join(', ')}` };
+  };
+
+  /** The caller behind a request, or undefined when it must be refused with 401. */
+  const identify = (req: IncomingMessage): Caller | 'invalid' | undefined => {
+    if (!token && !authServer) return { key: 'open', policy: opts.policy };
+    const presented = bearerToken(req.headers.authorization);
+    if (presented === undefined) return undefined;
+    if (token && secretsMatch(presented, token)) return { key: 'static', policy: opts.policy };
+    const grant = authServer?.authenticate(presented);
+    if (!grant) return 'invalid';
+    return { key: `oauth:${grant.family}`, policy: grantPolicy(opts.policy, grant.scope), scope: grant.scope };
+  };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
-    if (loopback && !loopbackRequest(req)) return rpcError(res, 403, 'Forbidden: this server answers loopback requests only');
-    const path = new URL(req.url ?? '/', 'http://edu.invalid').pathname;
+    if (loopback && !loopbackRequest(req, issuerUrl)) return rpcError(res, 403, 'Forbidden: this server answers loopback requests only');
+    const url = new URL(req.url ?? '/', 'http://edu.invalid');
+    const path = url.pathname;
     if (path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
       if (!discovery || (req.method !== 'GET' && req.method !== 'HEAD')) return sendJson(res, 404, { error: 'not_found' });
       return sendJson(res, 200, protectedResourceMetadata(discovery));
     }
+    if (authServer?.handles(path)) return authServer.handle(req, res, url);
     if (path !== MCP_PATH) return sendJson(res, 404, { error: 'not_found' });
-    if (token && !bearerMatches(req.headers.authorization, token)) return rpcError(res, 401, 'Unauthorized', challenge());
+    const caller = identify(req);
+    if (caller === undefined) return rpcError(res, 401, 'Unauthorized', challenge());
+    // RFC 6750 §3.1: a token that was presented but is unknown, expired, revoked or for another resource.
+    if (caller === 'invalid') return rpcError(res, 401, 'Unauthorized', challenge('invalid_token'));
+
+    // Step-up (MCP authorization, RFC 6750 insufficient_scope): a read-only grant calling a write tool on a server
+    // that allows writes is told which scope to ask for. On a read-only server the policy guard answers instead.
+    let parsed: { body: unknown } | undefined;
+    if (caller.scope && req.method === 'POST' && !opts.policy.readonly) {
+      const read = await readJsonBody(req);
+      if (!read.ok) return sendJson(res, read.status, { jsonrpc: '2.0', error: { code: -32700, message: read.message }, id: null });
+      parsed = { body: read.body };
+      const scope = caller.scope;
+      const blocked = calledTools(read.body).find(tool => !scopeAllowsTool(scope, tool));
+      if (blocked) {
+        return rpcError(res, 403, `Forbidden: ${blocked} needs the ${SCOPE_WRITE} scope`, {
+          'www-authenticate': `Bearer realm="edu", error="insufficient_scope", scope="${SCOPE_READ} ${SCOPE_WRITE}", resource_metadata="${metadataUrl(discovery!.resource)}"`,
+        });
+      }
+    }
 
     const header = req.headers['mcp-session-id'];
     const sessionId = Array.isArray(header) ? header[0] : header;
     if (sessionId) {
       const session = sessions.get(sessionId);
-      if (!session) return rpcError(res, 404, 'Session not found');
+      // A session belongs to the caller that opened it: another token (or grant) cannot even learn it exists.
+      if (!session || session.caller !== caller.key) return rpcError(res, 404, 'Session not found');
       session.lastSeen = Date.now();
-      return session.transport.handleRequest(req, res);
+      return session.transport.handleRequest(req, res, parsed?.body);
     }
     if (req.method !== 'POST') return rpcError(res, 400, 'Bad Request: Mcp-Session-Id header is required');
     if (sessions.size >= MAX_HTTP_SESSIONS) return rpcError(res, 503, 'Too many open MCP sessions; close one and retry');
-    const server = newServer();
+    const server = newServer(caller.policy);
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => { sessions.set(id, { transport, server, lastSeen: Date.now() }); },
+      onsessioninitialized: (id) => { sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key }); },
       onsessionclosed: (id) => { sessions.delete(id); },
     });
     transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
     await server.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, parsed?.body);
     // Anything but a successful initialize leaves no session behind.
     if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
   };
@@ -358,8 +483,21 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   const boundPort = typeof address === 'object' && address ? address.port : port;
   const urlHost = isIP(host) === 6 ? `[${host}]` : host;
   const url = `http://${urlHost}:${boundPort}${MCP_PATH}`;
-  try { discovery = oauthDiscovery(env, url); }
-  catch (error) { releaseCache(); await new Promise<void>(done => http.close(() => done())); throw error; }
+  let oauth: RunningOAuth | undefined;
+  try {
+    if (oauthOptions && store && approvalSecret) {
+      const issuer = fixedIssuer ?? `http://${urlHost}:${boundPort}`;
+      const resource = `${issuer}${MCP_PATH}`;
+      issuerUrl = fixedIssuer ? new URL(fixedIssuer) : undefined;
+      discovery = { issuer, resource, scopes: SCOPES_SUPPORTED };
+      authServer = new OAuthServer({
+        issuer, resource, approvalSecret, profile, allowCheilHttp: Boolean(opts.allowCheilHttp), policy: opts.policy, store,
+        ...(oauthOptions.now ? { now: oauthOptions.now } : {}),
+        ...(oauthOptions.fetchClientMetadata ? { fetchClientMetadata: oauthOptions.fetchClientMetadata } : {}),
+      });
+      oauth = { issuer, resource, approvalSecret, generatedSecret: providedSecret === undefined };
+    } else discovery = oauthDiscovery(env, url);
+  } catch (error) { releaseCache(); await new Promise<void>(done => http.close(() => done())); throw error; }
 
   const sweep = setInterval(() => {
     const cutoff = Date.now() - idleMs;
@@ -375,6 +513,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     url,
     profile,
     http,
+    ...(oauth ? { oauth } : {}),
     sessionCount: () => sessions.size,
     async close() {
       clearInterval(sweep);

@@ -5,11 +5,15 @@
  * its action. `--project` pins a workspace for hosts outside any project (Hermes on Telegram, launchd services);
  * `--home` and `--profile personal|cheil` pin the Edu home and profile for hosts that strip the environment
  * (Codex). EDU_PROJECT, EDU_HOME and EDU_MCP_PROFILE do the same for hosts that pass environment.
+ *
+ * `--oauth` adds Edu's own OAuth 2.1 authorization server to `--http`, for remote clients such as Claude on the web
+ * (see src/mcp/oauth.ts). The owner approval secret it needs on every consent is printed to stderr when generated.
  */
 import type { Command } from 'commander';
 import type { CliContext } from '../context.js';
 import { action } from '../kit.js';
 import { assertExpectedProfile, collectProfile, resolveMcpLaunch, type McpFlags } from '../../mcp/launch.js';
+import type { HttpOAuthOptions } from '../../mcp/http.js';
 import { loadSessionProfile, pathBelongsToOtherProfile, type Profile } from '../../profile/profile.js';
 
 /**
@@ -22,6 +26,24 @@ export async function profilePathGuard(profile: Profile, physical?: (path: strin
   const resolvePhysical = physical ?? (await import('../../mcp/http.js')).physicalPath;
   const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) } as Profile;
   return physicalPath => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
+}
+
+export interface OAuthFlags {
+  oauth?: boolean;
+  oauthIssuer?: string;
+  oauthApprovalSecret?: string;
+}
+
+/** The OAuth options for `startHttpServer`, or undefined when OAuth is off. OAuth flags need `--http`. */
+export function resolveOAuthFlags(flags: OAuthFlags & { http?: boolean }): HttpOAuthOptions | undefined {
+  const given = ([['--oauth', flags.oauth], ['--oauth-issuer', flags.oauthIssuer], ['--oauth-approval-secret', flags.oauthApprovalSecret]] as const)
+    .filter(([, value]) => value !== undefined && value !== false).map(([name]) => name);
+  if (!given.length) return undefined;
+  if (!flags.http) throw new Error(`${given.join(', ')} ${given.length === 1 ? 'needs' : 'need'} --http`);
+  return {
+    ...(flags.oauthIssuer !== undefined ? { issuer: flags.oauthIssuer } : {}),
+    ...(flags.oauthApprovalSecret !== undefined ? { approvalSecret: flags.oauthApprovalSecret } : {}),
+  };
 }
 
 export function registerMcpProject(program: Command, ctx: CliContext): void {
@@ -41,9 +63,14 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
     .option('--write-folders <csv>', 'with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)')
     .option('--allow-cheil-http', 'allow --http on a cheil profile (refused by default)')
     .option('--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)')
+    .option('--oauth', 'with --http: run the built-in OAuth 2.1 authorization server for remote clients (owner consent required)')
+    .option('--oauth-issuer <url>', 'with --http: public https origin clients reach this server at (implies --oauth; required off loopback)')
+    .option('--oauth-approval-secret <secret>', 'with --oauth: owner approval secret, 16+ characters (env EDU_OAUTH_APPROVAL_SECRET; default: generated and printed)')
     .action(
-      action<McpFlags>(ctx, async ({ g, opts }) => {
-        const launch = resolveMcpLaunch(opts, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
+      action<McpFlags & OAuthFlags>(ctx, async ({ g, opts }) => {
+        const { oauth: _oauth, oauthIssuer: _issuer, oauthApprovalSecret: _secret, ...mcpFlags } = opts;
+        const oauth = resolveOAuthFlags(opts);
+        const launch = resolveMcpLaunch(mcpFlags, { cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
         // HTTP always knows its profile (the cheil guard needs it); stdio reads it only to check --profile.
         const profile = launch.transport === 'http' || launch.expectedProfile ? await loadSessionProfile({ env: launch.env }) : undefined;
         if (profile) assertExpectedProfile(profile, launch.expectedProfile);
@@ -56,10 +83,17 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
         }
         const { startHttpServer } = await import('../../mcp/http.js');
         if (!profile) throw new Error('HTTP MCP needs the session profile of the served home');
-        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile) });
+        const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile), ...(oauth ? { oauth } : {}) });
         const policy = launch.options.policy;
         const access = policy.readonly ? 'read-only' : policy.writeFolders?.length ? `read-write (${policy.writeFolders.join(', ')})` : 'read-write';
         ctx.err(`Edu MCP over HTTP: ${running.url} · ${access} · profile ${running.profile.id}`);
+        if (running.oauth) {
+          ctx.err(`OAuth 2.1: issuer ${running.oauth.issuer} · resource ${running.oauth.resource}`);
+          // stderr only, never stdout or a file: the owner types this on each consent page.
+          ctx.err(running.oauth.generatedSecret
+            ? `Owner approval secret for this run (type it on the consent page; never share it): ${running.oauth.approvalSecret}`
+            : 'Owner approval secret: the one you set (--oauth-approval-secret or EDU_OAUTH_APPROVAL_SECRET)');
+        }
         const stop = () => { void running.close(); };
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);

@@ -44,10 +44,19 @@ export async function loadToken(env: NodeJS.ProcessEnv, source: TokenSource = {}
 
 const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();
 
-/** Whether an Authorization header carries exactly this Bearer token. Hashing first keeps the compare length-blind. */
+/** The token an `Authorization: Bearer <token>` header carries, or undefined for any other header. */
+export function bearerToken(header: string | string[] | undefined): string | undefined {
+  if (typeof header !== 'string') return undefined;
+  return /^Bearer ([^\s]+)$/i.exec(header.trim())?.[1];
+}
+
+/** Whether two secrets are equal. Hashing first keeps the compare constant-time and length-blind. */
+export function secretsMatch(presented: string, expected: string): boolean {
+  return timingSafeEqual(digest(presented), digest(expected));
+}
+
+/** Whether an Authorization header carries exactly this Bearer token. */
 export function bearerMatches(header: string | string[] | undefined, token: string): boolean {
-  if (typeof header !== 'string') return false;
-  const presented = /^Bearer ([^\s]+)$/i.exec(header.trim())?.[1];
-  if (!presented) return false;
-  return timingSafeEqual(digest(presented), digest(token));
+  const presented = bearerToken(header);
+  return presented !== undefined && secretsMatch(presented, token);
 }
