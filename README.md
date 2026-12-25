@@ -184,6 +184,7 @@ edu setup
 # Antigravity (agy)
 agy plugin install "$(npm root -g)/edu-agent/plugins/agy"
 ```
+- **Manual plugin installation** still requires you to run `edu setup` once so Edu initializes your brain and host configuration.
 - **Codex custom home/profile:** pin `--home` and `--profile` on `edu mcp` in `${CODEX_HOME:-$HOME/.codex}/config.toml` while keeping `env_vars` (including `EDU_CREW_JOB`) and `env = { EDU_AGENT = "codex" }`. See the [Migration Guide](docs/MIGRATION-7-to-8.md#3-switch-codex-to-explicit---home-and---profile).
 
 #### Gemini CLI, Grok, Cursor, Pi, OpenCode & Others
@@ -268,7 +269,7 @@ Start with three commands. Unlock advanced workflows only when you need them.
 
 | Command | What It Does |
 |---|---|
-| `edu join <repo-url>` | Attach an **empty or verified same-profile `EDU_HOME`** to its matching brain repo (never reuse another profile's home, or `join` can import local notes into the wrong repo): `EDU_HOME="$HOME/.edu" edu join <personal-repo> --profile personal --subdir 01-CONOCIMIENTO` or `EDU_HOME="/path/to/work-home" edu join <work-repo> --profile cheil --subdir _CONOCIMIENTO`. |
+| `edu join <repo-url>` | Attach an **empty or verified same-profile `EDU_HOME`** to its matching brain repo (never reuse another profile's home, or `join` can import local notes into the wrong repo): `EDU_HOME="$HOME/.edu" edu join https://github.com/EduardoMoraga/edu-vault.git --profile personal --subdir 01-CONOCIMIENTO` or `EDU_HOME="/path/to/work-home" edu join https://github.com/EduardoMCheil/cheil-vault.git --profile cheil --subdir _CONOCIMIENTO`. |
 | `edu mcp` | Serve the brain over local `stdio` (default) or remote Streamable HTTP (`--http`), with `--home`, `--profile`, `--readonly`, `--readwrite`, `--write-folders` (`EDU_MCP_WRITE_FOLDERS`), and `--oauth`. |
 | `edu sync` | Commit, rebase, and push your Markdown vault with Git. Regenerated indexes never block sync; real conflicts keep both sides. |
 
