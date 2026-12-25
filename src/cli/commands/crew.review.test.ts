@@ -93,6 +93,8 @@ describe('edu crew review', () => {
     await writeFile(join(captured.dirs.cwd, 'plan.md'), '# Plan\n');
     for (const [argv, message] of [
       [['--cli', 'gpt'], 'Unknown CLI "gpt"'],
+      [['--cli', 'Codex'], 'Unknown CLI "Codex"'],
+      [['--cli', ' codex '], 'Unknown CLI " codex "'],
       [['--cli', 'agy'], 'agy is not installed (installed: claude, codex)'],
       [['--reviewers', '0'], 'reviewers must be a whole number of at least 1'],
       [['--reviewers', 'many'], 'reviewers must be a whole number of at least 1'],

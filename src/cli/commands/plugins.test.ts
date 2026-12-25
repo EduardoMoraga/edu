@@ -51,3 +51,14 @@ it('default one-host setup skips a Codex-only custom bundle without blocking Cla
     expect(await readFile(join(c.dirs.home, '.claude/skills/edu-brief/SKILL.md'), 'utf8')).toContain('name: edu-brief');
   } finally { await rm(base, { recursive: true, force: true }); }
 });
+it('rejects empty comma-separated segments in setup --cli', async () => {
+  for (const raw of ['codex,,pi', ',codex', 'codex,', '']) {
+    const c = await captureContext({ detected: ['codex'] });
+    const base = dirname(c.dirs.home);
+    try {
+      await runCli(c, ['setup', '--cli', raw, '--dry-run']);
+      expect(c.exitCode).toBe(1);
+      expect(c.stderr.join('\n')).toContain('--cli needs at least one CLI');
+    } finally { await rm(base, { recursive: true, force: true }); }
+  }
+});

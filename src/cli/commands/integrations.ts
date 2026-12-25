@@ -1,4 +1,4 @@
-/** `edu brief`, `edu mcp`, `edu statusline`, `edu hook session-start|session-end|codex-notify`. */
+/** `edu brief`, `edu statusline`, `edu hook session-start|session-end|codex-notify`. */
 import { Argument, Option, type Command } from 'commander';
 import { resolveGlobals, type CliContext } from '../context.js';
 import { agySessionStart, codexNotify, safeHook, sessionEnd, sessionStart, workspaceBrief } from '../hooks.js';
@@ -30,16 +30,6 @@ export function registerIntegrations(program: Command, ctx: CliContext): void {
         ctx.out(t(g.lang, 'brief.relevant', { query }));
         if (!hits.length) ctx.out(`- ${t(g.lang, 'brain.empty')}`);
         for (const h of hits) ctx.out(`- [[${h.note.meta.id}]] ${h.note.meta.title}${h.note.meta.band ? ` (${h.note.meta.band})` : ''}`);
-      }),
-    );
-
-  program
-    .command('mcp')
-    .description('serve the brain over MCP (stdio) for any MCP-capable CLI')
-    .action(
-      action(ctx, async ({ g }) => {
-        const { runStdioServer } = await import('../../mcp/stdio.js');
-        await runStdioServer({ cwd: g.cwd, env: { ...ctx.env, HOME: ctx.env.HOME ?? ctx.home } });
       }),
     );
 

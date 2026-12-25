@@ -1,6 +1,6 @@
 import {
   createCommandHandler
-} from "./chunk-GZ6CN6O6.js";
+} from "./chunk-Y5TD6TFA.js";
 import {
   createPlainFormatter
 } from "./chunk-ECRVBJKY.js";
@@ -8,12 +8,11 @@ import {
   t
 } from "./chunk-RRYWWZZB.js";
 import "./chunk-QNEUTXM7.js";
-import "./chunk-WXEJTOZM.js";
-import "./chunk-4IQPXQLE.js";
 import {
   getGlyphs
 } from "./chunk-IK4YS5DS.js";
-import "./chunk-T7GCSWBT.js";
+import "./chunk-EJNODNER.js";
+import "./chunk-4IQPXQLE.js";
 import "./chunk-P2LRCMTP.js";
 import "./chunk-D4XEW6AN.js";
 import "./chunk-H7MNQKTR.js";
@@ -77,4 +76,4 @@ export {
   watchInTui,
   watchPlain
 };
-//# sourceMappingURL=watch-64B6UJDA.js.map
+//# sourceMappingURL=watch-RZAPM4OV.js.map

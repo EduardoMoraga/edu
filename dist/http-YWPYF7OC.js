@@ -1646,10 +1646,12 @@ function isLoopbackHost(host) {
   if (bare === "localhost" || bare === "::1") return true;
   return isIP2(bare) === 4 && bare.startsWith("127.");
 }
-function assertBindAllowed(host, allowRemote, token, oauth = false) {
+function assertBindAllowed(host, allowRemote, token, oauthOrFlag = false, remoteFlagArg = "--allow-remote") {
+  const oauth = typeof oauthOrFlag === "boolean" ? oauthOrFlag : false;
+  const remoteFlag = typeof oauthOrFlag === "string" ? oauthOrFlag : remoteFlagArg;
   if (isLoopbackHost(host)) return;
-  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote and set EDU_MCP_TOKEN (or EDU_MCP_TOKEN_FILE) to serve the brain beyond this machine.`);
-  if (!token && !oauth) throw new Error(`Refusing to bind ${host}: --allow-remote needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth.`);
+  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote (or --remote <host>) and set EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE to serve the brain beyond this machine.`);
+  if (!token && !oauth) throw new Error(`Refusing to bind ${host}: ${remoteFlag} needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth.`);
 }
 function assertProfileAllowed(profile, allowCheilHttp) {
   if (profile.id === "cheil" && !allowCheilHttp) throw new Error("Refusing to serve the cheil profile over HTTP. Pass --allow-cheil-http only if this endpoint is approved for Cheil work data.");
@@ -1837,14 +1839,16 @@ async function assertBrainsBelongToProfile(locations, profile, isForeignPath, ex
 var policyKey = (policy) => JSON.stringify([policy.readonly, [...policy.writeFolders ?? []].sort()]);
 async function startHttpServer(opts) {
   const env = opts.env ?? process.env;
-  const host = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const rawHost = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const bareHost = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  const host = rawHost !== bareHost && isIP2(bareHost) === 6 ? bareHost : rawHost;
   const port = opts.port ?? DEFAULT_HTTP_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error("HTTP MCP needs an explicit tool policy");
   const token = await loadToken(env, opts.tokenSource);
   const oauthOptions = opts.oauth;
   if (oauthOptions && env.EDU_OAUTH_ISSUER?.trim()) throw new Error("EDU_OAUTH_ISSUER points clients at an external authorization server; unset it to use --oauth");
-  assertBindAllowed(host, Boolean(opts.allowRemote), token, Boolean(oauthOptions));
+  assertBindAllowed(host, Boolean(opts.allowRemote), token, Boolean(oauthOptions), opts.remoteFlag);
   const loopback = isLoopbackHost(host);
   const fixedIssuer = oauthOptions?.issuer ? builtInIssuer(oauthOptions.issuer) : void 0;
   if (oauthOptions && !loopback && !fixedIssuer) throw new Error(`--oauth on ${host} needs --oauth-issuer: the https origin clients reach this server at`);
@@ -2195,4 +2199,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-652ROI2C.js.map
+//# sourceMappingURL=http-YWPYF7OC.js.map
