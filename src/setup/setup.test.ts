@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, vi, describe, expect, it } from 'vitest';
 import { applySetup, OPENCODE_TUI_PLUGIN, planSetup, uninstallSetup, type SetupCommand, type SetupRunner } from './index.js';
 import { applyInstall } from '../adapters/installer.js';
 import { UNION } from '../adapters/merge.js';
@@ -11,6 +11,12 @@ import { captureContext, out as output, runCli } from '../test-support/cli.js';
 
 const packageRoot = process.cwd();
 const dirs: string[] = [];
+// Exercise the defaults relative to each fixture's explicit home.
+beforeEach(() => {
+  vi.stubEnv('EDU_HOME', undefined);
+  vi.stubEnv('CODEX_HOME', undefined);
+});
+afterEach(() => vi.unstubAllEnvs());
 async function tempHome(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'edu-setup-'));
   dirs.push(root);

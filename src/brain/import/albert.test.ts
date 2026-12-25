@@ -18,17 +18,17 @@ describe('read-only brain importers', () => {
     expect(albertPathSegments(root, `${root}\\2-EPISODICO\\note.md`, win32.relative)).toEqual(['2-EPISODICO', 'note.md']);
   });
 
-  it.skipIf(!process.env.EDU_ALBERT_VAULT)('reports aggregate counts from a live Albert vault without copying its content', async () => {
-    const source = process.env.EDU_ALBERT_VAULT!;
-    const target = process.env.EDU_HOME!;
-    roots.push(target);
-    const report = await importAlbert(source, openBrain([{ scope: 'project', root: target }]));
-    const counts = (notes: typeof report.imported, field: 'tier' | 'kind' | 'status') => Object.fromEntries(
-      [...new Set(notes.map(note => note.meta[field]).filter((value): value is string => Boolean(value)))].sort().map(value => [value, notes.filter(note => note.meta[field] === value).length]),
-    );
-    console.info(`LIVE_ALBERT_IMPORT_COUNTS ${JSON.stringify({ total: report.imported.length, errors: report.errors.length, tiers: counts(report.imported, 'tier'), kinds: counts(report.imported, 'kind'), statuses: counts(report.imported, 'status') })}`);
-    expect(report.imported.length).toBeGreaterThan(0);
+  it('imports into a separate brain without modifying the Albert source', async () => {
+    const source = await temp();
+    const file = join(source, '3-TRANSITIVO', 'L-001_lesson.md');
+    const original = '---\ntipo: aprendizaje\ntitulo: Private lesson\n---\n\nOriginal body.\n';
+    await mkdir(join(source, '3-TRANSITIVO'));
+    await writeFile(file, original);
+    const report = await importAlbert(source, openBrain([{ scope: 'project', root: await temp() }]));
+    expect(report.imported).toHaveLength(1);
+    expect(await readFile(file, 'utf8')).toBe(original);
   });
+
   it('accepts the vault folder, the _ALBERT folder itself, or a folder holding the layers directly', async () => {
     const vault = await temp();
     const file = join(vault, '_ALBERT', '3-TRANSITIVO', 'L-001_lesson.md');
