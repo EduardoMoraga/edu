@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -96,14 +96,14 @@ describe('v8 migration and security documentation', () => {
     ]);
     // Concise doc: no hand-rolled TOML parser embedded in Markdown
     expect(mig).not.toContain('function parseToml');
-    expect(mig.split('\n').length).toBeLessThanOrEqual(480);
+    expect(mig.split('\n').length).toBeLessThanOrEqual(540);
     const psBlocks = fences(mig, 'powershell');
     expect(psBlocks.length).toBeGreaterThanOrEqual(6);
     for (const ps of psBlocks) {
       expect(ps).not.toContain("'\\''");
       expect(ps).not.toContain('Resolve-Path');
     }
-    // Round 7 PowerShell & Bash requirements
+    // Round 7 & 8 PowerShell & Bash requirements
     expect(psBlocks[0]).toContain('GetUnresolvedProviderPathFromPSPath');
     expect(psBlocks[0]).toContain('Copy-Item -LiteralPath');
     expect(psBlocks[0]).toContain('$env:EDU_STATUS_JSON');
@@ -111,7 +111,10 @@ describe('v8 migration and security documentation', () => {
     expect(mig).toContain('codex-config.toml.bak');
     expect(mig).toContain('codex-config.absent');
     expect(mig).toContain('diff -u');
-    expect(mig).toContain('Compare-Object');
+    expect(mig).toContain('git --no-pager diff --no-index --');
+    expect(mig).not.toContain('Compare-Object');
+    expect(mig).toContain('had no `mcp_servers.edu` entry');
+    expect(mig).toContain('dotted-key, or inline forms');
     expect(mig).not.toContain('export EDU_HOME="$(');
     // Antigravity `edu setup` guard and `agy plugin install` are separate fences
     const agyBash = fences(sectionBody(mig, 'Optional: Antigravity'), 'bash');
@@ -218,10 +221,65 @@ describe('v8 migration and security documentation', () => {
     }
 
     // Run Step 5 PowerShell rollback: pins linkEduHome, runs update/setup/doctor, leaves config.toml untouched byte-for-byte
-    const mutatedCodex = rawCodex + '\n# added after upgrade\n';
-    await writeFile(codexConfig, mutatedCodex, 'utf8');
+    const rollbackPsBlocks = fences(sectionBody(mig, '5. Rollback'), 'powershell');
     const rollbackPs = join(realTmp, 'step5.ps1');
-    await writeFile(rollbackPs, fences(sectionBody(mig, '5. Rollback'), 'powershell')[0]!, 'utf8');
+    const diffPs = join(realTmp, 'step5-diff.ps1');
+    await writeFile(rollbackPs, rollbackPsBlocks[0]!, 'utf8');
+    await writeFile(diffPs, rollbackPsBlocks[1]!, 'utf8');
+
+    // Same-second retry creates a distinct backup directory and never collides with the first backup
+    const psOut2 = execFileSync('pwsh', ['-NoProfile', '-File', backupPs], { cwd: dirA, env: { ...psEnv, PS_DIR_B: dirB }, encoding: 'utf8' });
+    const backupDir2 = /Backup written to: (.+)/.exec(psOut2)?.[1]?.trim();
+    expect(backupDir2).toBeTruthy();
+    expect(backupDir2).not.toBe(backupDir);
+
+    // Order-sensitive git diff detects swapped lines between Edu and another server
+    const baseSwap = '[mcp_servers.edu]\nargs = ["mcp"]\n[mcp_servers.other]\nargs = ["other"]\n';
+    const swapped = '[mcp_servers.edu]\nargs = ["other"]\n[mcp_servers.other]\nargs = ["mcp"]\n';
+    await writeFile(join(backupDir!, 'codex-config.toml.bak'), baseSwap, 'utf8');
+    await writeFile(codexConfig, swapped, 'utf8');
+    const diffOut = execFileSync('pwsh', ['-NoProfile', '-File', diffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
+    expect(diffOut).toContain('-args = ["mcp"]');
+    expect(diffOut).toContain('+[mcp_servers.other]');
+    expect(diffOut).toContain('+args = ["mcp"]');
+
+    // Identical files also exit 0 with empty diff
+    await writeFile(codexConfig, baseSwap, 'utf8');
+    const sameOut = execFileSync('pwsh', ['-NoProfile', '-File', diffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, encoding: 'utf8' });
+    expect(sameOut.trim()).toBe('');
+
+    // Unreadable .bak aborts PowerShell rollback BEFORE any CLI call and aborts the PowerShell diff block
+    if (process.platform !== 'win32') {
+      const bakFile = join(backupDir!, 'codex-config.toml.bak');
+      await chmod(bakFile, 0o000);
+      try {
+        await writeFile(stubLog, '');
+        expect(() => execFileSync('pwsh', ['-NoProfile', '-File', rollbackPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, stdio: 'pipe' })).toThrow();
+        expect(await readFile(stubLog, 'utf8')).toBe('');
+        expect(() => execFileSync('pwsh', ['-NoProfile', '-File', diffPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, stdio: 'pipe' })).toThrow();
+      } finally {
+        await chmod(bakFile, 0o600);
+      }
+
+      // Inaccessible CODEX_HOME aborts PowerShell Step 1 without writing codex-config.absent
+      const inaccessibleRoot = join(realTmp, 'ps-inaccessible-backups');
+      await chmod(codexDir, 0o000);
+      try {
+        expect(() => execFileSync('pwsh', ['-NoProfile', '-File', backupPs], { cwd: dirA, env: { ...psEnv, PS_DIR_B: dirB, BACKUP_ROOT: inaccessibleRoot }, stdio: 'pipe' })).toThrow();
+      } finally {
+        await chmod(codexDir, 0o700);
+      }
+      const createdDirs = await readdir(inaccessibleRoot);
+      for (const d of createdDirs) {
+        const entries = await readdir(join(inaccessibleRoot, d));
+        expect(entries).not.toContain('codex-config.absent');
+        expect(entries).not.toContain('edu-home.txt');
+      }
+    }
+
+    const mutatedCodex = rawCodex + '\n# added after upgrade\n';
+    await writeFile(join(backupDir!, 'codex-config.toml.bak'), rawCodex, 'utf8');
+    await writeFile(codexConfig, mutatedCodex, 'utf8');
     await writeFile(stubLog, '');
     execFileSync('pwsh', ['-NoProfile', '-File', rollbackPs], { env: { ...psEnv, EDU_BACKUP: backupDir! }, stdio: 'pipe' });
     expect(await readFile(codexConfig, 'utf8')).toBe(mutatedCodex);
@@ -235,7 +293,9 @@ describe('v8 migration and security documentation', () => {
     const backupSnippet = fences(sectionBody(mig, '1. Pin'), 'bash')[0]!;
     const agySetupSnippet = fences(sectionBody(mig, 'Optional: Antigravity'), 'bash')[0]!;
     const codexSetupSnippet = fences(sectionBody(mig, '3. Switch Codex'), 'bash')[0]!;
-    const rollbackSnippet = fences(sectionBody(mig, '5. Rollback'), 'bash')[0]!;
+    const rollbackFences = fences(sectionBody(mig, '5. Rollback'), 'bash');
+    const rollbackSnippet = rollbackFences[0]!;
+    const rollbackDiffSnippet = rollbackFences[1]!;
 
     const tmp = await mkdtemp(join(tmpdir(), 'edu-mig-doc-'));
     temps.push(tmp);
@@ -324,7 +384,7 @@ describe('v8 migration and security documentation', () => {
     expect((await stat(join(backupDir!, 'codex-config.toml.bak'))).mode & 0o777).toBe(0o600);
     expect((await stat(join(backupDir!, 'edu-home.txt'))).mode & 0o777).toBe(0o600);
 
-    // 3) Step 5 rollback pins linkEduHome, runs update/setup/doctor, preserves config.toml untouched, and aborts on missing/ambiguous markers
+    // 3) Step 5 rollback pins linkEduHome, runs update/setup/doctor, preserves config.toml untouched, and aborts on missing/ambiguous/unreadable markers
     const editedCodex = rawCodex + '\n[features]\nnew_setting = true\n';
     await writeFile(codexConfig, editedCodex, 'utf8');
     await writeFile(stubLog, '');
@@ -334,12 +394,98 @@ describe('v8 migration and security documentation', () => {
     expect(rbCalls.map(c => c.args[0])).toEqual(['update', 'setup', 'doctor']);
     expect(rbCalls.every(c => c.eduHome === linkEduHome)).toBe(true);
 
+    // Bash diff allows exit 0 (identical) and exit 1 (diff) while propagating exit >= 2 (unreadable .bak)
+    const diffWithChange = execFileSync('bash', ['-c', rollbackDiffSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), encoding: 'utf8' });
+    expect(diffWithChange).toContain('+[features]');
+    await writeFile(codexConfig, rawCodex, 'utf8');
+    const diffIdentical = execFileSync('bash', ['-c', rollbackDiffSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), encoding: 'utf8' });
+    expect(diffIdentical).toBe('');
+    await writeFile(codexConfig, editedCodex, 'utf8');
+
+    const bakPath = join(backupDir!, 'codex-config.toml.bak');
+    await chmod(bakPath, 0o000);
+    try {
+      await writeFile(stubLog, '');
+      expect(() => execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' })).toThrow();
+      expect(await readFile(stubLog, 'utf8')).toBe('');
+      expect(() => execFileSync('bash', ['-c', rollbackDiffSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: backupDir }), stdio: 'pipe' })).toThrow();
+    } finally {
+      await chmod(bakPath, 0o600);
+    }
+
+    // Missing marker aborts before any CLI call
     const brokenBackup = join(realTmp, 'backup-no-marker');
     await mkdir(brokenBackup, { recursive: true });
     await writeFile(join(brokenBackup, 'edu-home.txt'), `${linkEduHome}\n`);
     await writeFile(stubLog, '');
     expect(() => execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: brokenBackup }), stdio: 'pipe' })).toThrow();
     expect(await readFile(stubLog, 'utf8')).toBe('');
+
+    // Ambiguous markers (BOTH .bak and .absent present) abort before any CLI call
+    const ambiguousBackup = join(realTmp, 'backup-both-markers');
+    await mkdir(ambiguousBackup, { recursive: true });
+    await writeFile(join(ambiguousBackup, 'edu-home.txt'), `${linkEduHome}\n`);
+    await writeFile(join(ambiguousBackup, 'codex-config.toml.bak'), rawCodex);
+    await writeFile(join(ambiguousBackup, 'codex-config.absent'), '');
+    await writeFile(stubLog, '');
+    expect(() => execFileSync('bash', ['-c', rollbackSnippet], { cwd: otherCwd, env: runEnv({ EDU_BACKUP: ambiguousBackup }), stdio: 'pipe' })).toThrow();
+    expect(await readFile(stubLog, 'utf8')).toBe('');
+
+    // 3b) First-copy failure aborts Step 1 without publishing edu-home.txt or EDU_BACKUP
+    const failCpBin = join(realTmp, 'fail-cp-bin');
+    const failCpRoot = join(realTmp, 'fail-cp-backups');
+    await mkdir(failCpBin, { recursive: true });
+    await writeFile(join(failCpBin, 'cp'), '#!/bin/sh\nexit 1\n');
+    await chmod(join(failCpBin, 'cp'), 0o755);
+    let failCpOut = '';
+    let failCpThrew = false;
+    try {
+      failCpOut = execFileSync('bash', ['-c', backupSnippet], {
+        cwd: realTmp,
+        env: runEnv({ PATH: `${failCpBin}${delimiter}${bin}${delimiter}${process.env.PATH ?? ''}`, BACKUP_ROOT: failCpRoot }),
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch { failCpThrew = true; }
+    expect(failCpThrew).toBe(true);
+    expect(failCpOut).not.toContain('Backup written to:');
+    for (const d of await readdir(failCpRoot)) {
+      const entries = await readdir(join(failCpRoot, d));
+      expect(entries).not.toContain('edu-home.txt');
+      expect(entries).not.toContain('codex-config.toml.bak');
+    }
+
+    // 3c) Inaccessible CODEX_HOME and symlinked config.toml abort Step 1 without writing codex-config.absent
+    const accessFailRoot = join(realTmp, 'access-fail-backups');
+    await chmod(codexDir, 0o000);
+    try {
+      expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ BACKUP_ROOT: accessFailRoot }), stdio: 'pipe' })).toThrow();
+    } finally {
+      await chmod(codexDir, 0o700);
+    }
+    for (const d of await readdir(accessFailRoot)) {
+      const entries = await readdir(join(accessFailRoot, d));
+      expect(entries).not.toContain('codex-config.absent');
+      expect(entries).not.toContain('edu-home.txt');
+    }
+    const symCodexDir = join(realTmp, 'sym-codex');
+    await mkdir(symCodexDir, { recursive: true });
+    await symlink(codexConfig, join(symCodexDir, 'config.toml'));
+    expect(() => execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ CODEX_HOME: symCodexDir, BACKUP_ROOT: accessFailRoot }), stdio: 'pipe' })).toThrow();
+
+    // 3d) Same-second retry after removing config.toml produces a distinct directory and never leaves both markers
+    const retryRoot = join(realTmp, 'retry-backups');
+    const retryOut1 = execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ BACKUP_ROOT: retryRoot }), encoding: 'utf8' });
+    const retryDir1 = /Backup written to: (.+)/.exec(retryOut1)?.[1]?.trim();
+    await unlink(codexConfig);
+    const retryOut2 = execFileSync('bash', ['-c', backupSnippet], { env: runEnv({ BACKUP_ROOT: retryRoot }), encoding: 'utf8' });
+    const retryDir2 = /Backup written to: (.+)/.exec(retryOut2)?.[1]?.trim();
+    expect(retryDir1).toBeTruthy();
+    expect(retryDir2).toBeTruthy();
+    expect(retryDir2).not.toBe(retryDir1);
+    expect(await readdir(retryDir1!)).not.toContain('codex-config.absent');
+    expect(await readdir(retryDir2!)).not.toContain('codex-config.toml.bak');
+    await writeFile(codexConfig, rawCodex, { mode: 0o600 });
 
     // 4) Both Antigravity AND Codex setup fences abort with ZERO CLI calls on missing, zero-byte, and relative edu-home.txt
     const guardBackup = join(realTmp, 'backup-guard-cases');

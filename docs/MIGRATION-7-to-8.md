@@ -26,10 +26,11 @@ completely separate destinations.
   `GIT_COMMON_DIR` on every probe; confirm `edu sync --status --json` returns one plain JSON object
   whose nonempty string `vault` matches the physical Git root and normalized `owner/repo` (never
   echoing raw URLs or query tokens on mismatch).
-- **Private & atomic publication:** lock the backup directory (`0700` on POSIX; verified `icacls`
-  on Windows) **before** copying any files, copy `config.toml` verbatim to `0600`
-  `codex-config.toml.bak` (or `codex-config.absent`), and write `edu-home.txt` **last** so a failed
-  backup is never published or exported as `EDU_BACKUP`.
+- **Private & atomic publication:** create each backup directory exclusively with a unique suffix
+  and restrictive permissions (`0700` on POSIX; verified `icacls` on Windows) **before** copying
+  any files, read `config.toml` directly to copy verbatim to `0600` `codex-config.toml.bak`
+  (writing `codex-config.absent` only on `ENOENT` and aborting on access or link errors), and write
+  `edu-home.txt` **last** so a failed backup is never published or exported as `EDU_BACKUP`.
 
 **macOS / Linux (set `TARGET_EDU_HOME`, `EXPECTED_PROFILE`, `EXPECTED_REMOTE`, `BACKUP_ROOT` for other profiles):**
 
@@ -39,7 +40,9 @@ expected_profile="${EXPECTED_PROFILE:-personal}"
 resolved_home="$(TARGET="${TARGET_EDU_HOME:-$HOME/.edu}" node -e 'const fs=require("node:fs"),p=require("node:path"),a=p.resolve(process.env.TARGET);if(!fs.existsSync(a)||!fs.statSync(a).isDirectory())process.exit(1);process.stdout.write(a);')" || exit 1
 [ -n "$resolved_home" ] && [ -d "$resolved_home" ] || { echo "Verified EDU_HOME directory not found" >&2; exit 1; }
 export EDU_HOME="$resolved_home"
-backup_target="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%Y%m%d-%H%M%S)"
+backup_suffix="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(6).toString("hex"))')" || exit 1
+[ -n "$backup_suffix" ] || exit 1
+backup_target="${BACKUP_ROOT:-$HOME/edu-backups/$expected_profile}/$(date +%Y%m%d-%H%M%S)-$backup_suffix"
 
 (
   set -euo pipefail
@@ -81,17 +84,36 @@ if(real(st.vault)!==real(liveRaw))throw new Error("Cached sync vault disagrees w
 const gr=norm(originRaw); if(gr!==expRem.toLowerCase())throw new Error("Live vault origin mismatch: "+(gr||"<unrecognized>"));
 EOF
 
-  # 3) Lock backup dir to 0700 BEFORE copying, copy home + vault + verbatim Codex config (0600), publish edu-home.txt LAST
-  mkdir -p -m 700 "$backup_target" && chmod 700 "$backup_target"
-  node -e 'if((require("node:fs").statSync(process.argv[1]).mode&0o777)!==0o700)throw new Error("Backup dir is not 0700");' -- "$backup_target"
-  cp -R "$physical_home" "$backup_target/edu-home" && cp -R "$live_vault" "$backup_target/vault"
-  [ -d "$backup_target/edu-home" ] && [ -d "$backup_target/vault" ]
-  node - "$EDU_HOME" "$codex_config" "$backup_target" <<'EOF'
+  # 3) Create backup dir exclusively with 0700 BEFORE copying, copy home + vault + verbatim Codex config (0600), publish edu-home.txt LAST
+  node - "$backup_target" <<'EOF' || exit 1
+const fs=require("node:fs"),path=require("node:path"),dir=process.argv[2];
+fs.mkdirSync(path.dirname(dir),{recursive:true});
+fs.mkdirSync(dir,{mode:0o700});
+fs.chmodSync(dir,0o700);
+if((fs.statSync(dir).mode&0o777)!==0o700)throw new Error("Backup dir is not 0700");
+EOF
+  cp -R "$physical_home" "$backup_target/edu-home" || exit 1
+  cp -R "$live_vault" "$backup_target/vault" || exit 1
+  [ -d "$backup_target/edu-home" ] || { echo "Home backup directory missing" >&2; exit 1; }
+  [ -d "$backup_target/vault" ] || { echo "Vault backup directory missing" >&2; exit 1; }
+  node - "$EDU_HOME" "$codex_config" "$backup_target" <<'EOF' || exit 1
 const fs=require("node:fs"),path=require("node:path");
 const wp=(f,d)=>{const fd=fs.openSync(f,"wx",0o600);try{fs.writeFileSync(fd,d);}finally{fs.closeSync(fd);}fs.chmodSync(f,0o600);};
 const [alias,cfg,out]=process.argv.slice(2);
-if(fs.existsSync(cfg))wp(path.join(out,"codex-config.toml.bak"),fs.readFileSync(cfg));
-else wp(path.join(out,"codex-config.absent"),"");
+let fd=null;
+try{fd=fs.openSync(cfg,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+if(fd!==null){
+  try{
+    if(fs.lstatSync(cfg).isSymbolicLink()||!fs.fstatSync(fd).isFile())throw new Error("Refusing symlink or non-regular Codex config");
+    wp(path.join(out,"codex-config.toml.bak"),fs.readFileSync(fd));
+  }finally{fs.closeSync(fd);}
+}else{
+  let lst=null;try{lst=fs.lstatSync(cfg);}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+  if(lst)throw new Error("Refusing symlink or non-regular Codex config");
+  let pd=null;try{pd=fs.lstatSync(path.dirname(cfg));}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+  if(pd&&pd.isSymbolicLink()&&!fs.statSync(path.dirname(cfg)).isDirectory())throw new Error("Invalid Codex home link");
+  wp(path.join(out,"codex-config.absent"),"");
+}
 wp(path.join(out,"edu-home.txt"),alias+"\n");
 EOF
 )
@@ -159,21 +181,23 @@ const gr=norm(originRaw); if(gr!==expRem.toLowerCase())throw new Error("Live vau
   foreach ($v in $gitVars) { if ($null -eq $savedGit[$v]) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable($v, $savedGit[$v], 'Process') } }
 }
 
-# 3) Restrict backup dir BEFORE copying, copy with -LiteralPath, snapshot Codex config verbatim, publish edu-home.txt LAST
-$backup = Join-Path $backupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
-New-Item -ItemType Directory -Force -Path $backup | Out-Null
+# 3) Create backup dir exclusively with restrictive permissions BEFORE copying, copy with -LiteralPath, read Codex config directly, publish edu-home.txt LAST
+$backupSuffix = (& node -e 'process.stdout.write(require("node:crypto").randomBytes(6).toString("hex"))').Trim()
+if ($LASTEXITCODE -ne 0 -or -not $backupSuffix) { throw 'Failed to generate unique backup suffix' }
+$backup = Join-Path $backupRoot ("{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $backupSuffix)
+@'
+const fs=require("node:fs"),path=require("node:path"),dir=process.argv[2];
+fs.mkdirSync(path.dirname(dir),{recursive:true});
+fs.mkdirSync(dir,{mode:0o700});
+if(process.platform!=="win32"){fs.chmodSync(dir,0o700);if((fs.statSync(dir).mode&0o777)!==0o700)throw new Error("Backup dir is not 0700");}
+'@ | node - $backup
+if ($LASTEXITCODE -ne 0) { throw 'Failed to create exclusive backup directory with restrictive permissions' }
 if ($IsWindows -or $env:OS -eq 'Windows_NT') {
   & icacls $backup /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "icacls failed (exit $LASTEXITCODE); refusing to copy private data" }
   $sid = [System.Security.Principal.SecurityIdentifier]
   $ok = @(([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value), 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0')
   if ((Get-Acl -LiteralPath $backup).GetAccessRules($true, $true, $sid) | Where-Object { $_.AccessControlType -eq 'Allow' -and $ok -notcontains $_.IdentityReference.Value }) { throw 'Backup dir ACL grants foreign access' }
-} else {
-  @'
-const fs=require("node:fs"); fs.chmodSync(process.argv[2],0o700);
-if((fs.statSync(process.argv[2]).mode&0o777)!==0o700)throw new Error("Backup dir is not 0700");
-'@ | node - $backup
-  if ($LASTEXITCODE -ne 0) { throw 'Failed to enforce 0700 permissions on backup directory' }
 }
 $homeDest = Join-Path $backup 'edu-home'; $vaultDest = Join-Path $backup 'vault'
 Copy-Item -LiteralPath $physicalHome -Destination $homeDest -Recurse -Force
@@ -183,8 +207,20 @@ if (-not (Test-Path -LiteralPath $homeDest -PathType Container) -or -not (Test-P
 const fs=require("node:fs"),path=require("node:path");
 const wp=(f,d)=>{const fd=fs.openSync(f,"wx",0o600);try{fs.writeFileSync(fd,d);}finally{fs.closeSync(fd);}if(process.platform!=="win32")fs.chmodSync(f,0o600);};
 const [alias,cfg,out]=process.argv.slice(2);
-if(fs.existsSync(cfg))wp(path.join(out,"codex-config.toml.bak"),fs.readFileSync(cfg));
-else wp(path.join(out,"codex-config.absent"),"");
+let fd=null;
+try{fd=fs.openSync(cfg,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+if(fd!==null){
+  try{
+    if(fs.lstatSync(cfg).isSymbolicLink()||!fs.fstatSync(fd).isFile())throw new Error("Refusing symlink or non-regular Codex config");
+    wp(path.join(out,"codex-config.toml.bak"),fs.readFileSync(fd));
+  }finally{fs.closeSync(fd);}
+}else{
+  let lst=null;try{lst=fs.lstatSync(cfg);}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+  if(lst)throw new Error("Refusing symlink or non-regular Codex config");
+  let pd=null;try{pd=fs.lstatSync(path.dirname(cfg));}catch(e){if(!e||e.code!=="ENOENT")throw e;}
+  if(pd&&pd.isSymbolicLink()&&!fs.statSync(path.dirname(cfg)).isDirectory())throw new Error("Invalid Codex home link");
+  wp(path.join(out,"codex-config.absent"),"");
+}
 wp(path.join(out,"edu-home.txt"),alias+"\n");
 '@ | node - $homeAlias $codexConfig $backup
 if ($LASTEXITCODE -ne 0) { throw 'Failed to finalize backup markers' }
@@ -209,7 +245,10 @@ empty, relative, or not a directory). Restart all running coding CLIs and MCP ho
   edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
   case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
   [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
-  EDU_HOME="$edu_home" edu update --check && EDU_HOME="$edu_home" edu update v8.0.0 && edu --version && EDU_HOME="$edu_home" edu doctor
+  EDU_HOME="$edu_home" edu update --check || exit 1
+  EDU_HOME="$edu_home" edu update v8.0.0 || exit 1
+  edu --version || exit 1
+  EDU_HOME="$edu_home" edu doctor || exit 1
 )
 ```
 
@@ -239,10 +278,12 @@ Or download, verify `SHA256SUMS`, and install the tarball directly in one chaine
   edu_home="$(cat "${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}/edu-home.txt")"
   case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
   [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory not found: $edu_home" >&2; exit 1; }
-  curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/edu-agent.tgz \
-    && curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/SHA256SUMS \
-    && (sha256sum --check --ignore-missing SHA256SUMS || shasum -a 256 --check --ignore-missing SHA256SUMS) \
-    && npm install -g ./edu-agent.tgz && EDU_HOME="$edu_home" edu setup && EDU_HOME="$edu_home" edu doctor
+  curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/edu-agent.tgz || exit 1
+  curl -fsSLO https://github.com/EduardoMoraga/edu/releases/download/v8.0.0/SHA256SUMS || exit 1
+  (sha256sum --check --ignore-missing SHA256SUMS || shasum -a 256 --check --ignore-missing SHA256SUMS) || exit 1
+  npm install -g ./edu-agent.tgz || exit 1
+  EDU_HOME="$edu_home" edu setup || exit 1
+  EDU_HOME="$edu_home" edu doctor || exit 1
 )
 ```
 
@@ -394,11 +435,13 @@ edu mcp --http --host "$(tailscale ip -4)" --allow-remote
 ## 5. Rollback
 
 Rollback requires a verified `$EDU_BACKUP/edu-home.txt` **and** exactly one of
-`codex-config.toml.bak` or `codex-config.absent` **before** downgrading to v7.1.0. It never blindly
-overwrites your shared Codex `config.toml`; compare against the backup afterward and manually
-restore only the `[mcp_servers.edu]` block (or remove `[mcp_servers.edu]` if `codex-config.absent`
-exists, since v7.1.0 rejects v8's `--home` and `--profile personal|cheil`), then restart Codex and
-all MCP hosts.
+`codex-config.toml.bak` (verified readable) or `codex-config.absent` **before** downgrading to
+v7.1.0. It never blindly overwrites your shared Codex `config.toml`; compare against the backup
+afterward and manually update only the `mcp_servers.edu` entry: if `codex-config.absent` exists
+**or** the original `codex-config.toml.bak` had no `mcp_servers.edu` entry, remove the v8
+registration (since v7.1.0 rejects v8's `--home` and `--profile personal|cheil`); otherwise restore
+only its previous `mcp_servers.edu` definition (including table, dotted-key, or inline forms), then
+restart Codex and all MCP hosts.
 
 **macOS / Linux:**
 
@@ -409,16 +452,32 @@ all MCP hosts.
   edu_home="$(cat "$backup/edu-home.txt")"
   case "$edu_home" in /*) ;; *) echo "EDU_HOME must be an absolute path: $edu_home" >&2; exit 1 ;; esac
   [ -d "$edu_home" ] || { echo "Verified EDU_HOME directory missing: $edu_home" >&2; exit 1; }
-  has_bak=0; [ -f "$backup/codex-config.toml.bak" ] && has_bak=1
-  has_abs=0; [ -f "$backup/codex-config.absent" ] && has_abs=1
+  has_bak=0; if [ -f "$backup/codex-config.toml.bak" ]; then has_bak=1; fi
+  has_abs=0; if [ -f "$backup/codex-config.absent" ]; then has_abs=1; fi
   [ $((has_bak + has_abs)) -eq 1 ] || { echo "Backup must contain exactly one of codex-config.toml.bak or codex-config.absent" >&2; exit 1; }
-  EDU_HOME="$edu_home" edu update v7.1.0 && EDU_HOME="$edu_home" edu setup && EDU_HOME="$edu_home" edu doctor
+  if [ "$has_bak" -eq 1 ]; then
+    cat "$backup/codex-config.toml.bak" >/dev/null || { echo "Cannot read $backup/codex-config.toml.bak" >&2; exit 1; }
+  fi
+  EDU_HOME="$edu_home" edu update v7.1.0 || exit 1
+  EDU_HOME="$edu_home" edu setup || exit 1
+  EDU_HOME="$edu_home" edu doctor || exit 1
 )
 ```
 
 ```bash
-codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
-[ -f "$EDU_BACKUP/codex-config.toml.bak" ] && diff -u "$EDU_BACKUP/codex-config.toml.bak" "$codex_config" || true
+(
+  set -euo pipefail
+  backup="${EDU_BACKUP:?Set EDU_BACKUP to the Step 1 backup directory}"
+  codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
+  if [ -f "$backup/codex-config.toml.bak" ]; then
+    rc=0
+    diff -u "$backup/codex-config.toml.bak" "$codex_config" || rc=$?
+    [ "$rc" -le 1 ] || { echo "Diff failed (exit $rc)" >&2; exit "$rc"; }
+  elif [ ! -f "$backup/codex-config.absent" ]; then
+    echo "Backup is missing Codex config markers in $backup" >&2
+    exit 1
+  fi
+)
 ```
 
 **Windows PowerShell:**
@@ -430,9 +489,12 @@ $backup = $env:EDU_BACKUP
 $eduHome = (Get-Content -Raw -LiteralPath (Join-Path $backup 'edu-home.txt')).Trim()
 $isAbs = if ([System.IO.Path].GetMethod('IsPathFullyQualified', [type[]]@([string]))) { [System.IO.Path]::IsPathFullyQualified($eduHome) } else { $eduHome -match '^(?:[A-Za-z]:[\\/]|\\\\[^\\/]|/)' }
 if (-not $eduHome -or -not $isAbs -or -not (Test-Path -LiteralPath $eduHome -PathType Container)) { throw "Verified absolute EDU_HOME directory not found: $eduHome" }
-$hasBak = Test-Path -LiteralPath (Join-Path $backup 'codex-config.toml.bak') -PathType Leaf
-$hasAbs = Test-Path -LiteralPath (Join-Path $backup 'codex-config.absent') -PathType Leaf
+$codexBak = Join-Path $backup 'codex-config.toml.bak'
+$codexAbs = Join-Path $backup 'codex-config.absent'
+$hasBak = Test-Path -LiteralPath $codexBak -PathType Leaf
+$hasAbs = Test-Path -LiteralPath $codexAbs -PathType Leaf
 if ($hasBak -eq $hasAbs) { throw 'Backup must contain exactly one of codex-config.toml.bak or codex-config.absent' }
+if ($hasBak) { [void](Get-Content -Raw -LiteralPath $codexBak) }
 $prev = $env:EDU_HOME
 try {
   $env:EDU_HOME = $eduHome
@@ -443,11 +505,18 @@ try {
 ```
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+if (-not $env:EDU_BACKUP) { throw 'Set EDU_BACKUP to the Step 1 backup directory' }
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
 $codexConfig = Join-Path $codexHome 'config.toml'
 $codexBak = Join-Path $env:EDU_BACKUP 'codex-config.toml.bak'
-if ((Test-Path -LiteralPath $codexBak -PathType Leaf) -and (Test-Path -LiteralPath $codexConfig -PathType Leaf)) {
-  Compare-Object (Get-Content -LiteralPath $codexBak) (Get-Content -LiteralPath $codexConfig)
+$codexAbs = Join-Path $env:EDU_BACKUP 'codex-config.absent'
+if (Test-Path -LiteralPath $codexBak -PathType Leaf) {
+  & git --no-pager diff --no-index -- $codexBak $codexConfig
+  if ($LASTEXITCODE -gt 1) { throw "Diff failed (exit $LASTEXITCODE)" }
+  $global:LASTEXITCODE = 0
+} elseif (-not (Test-Path -LiteralPath $codexAbs -PathType Leaf)) {
+  throw "Backup is missing Codex config markers in $env:EDU_BACKUP"
 }
 ```
 
