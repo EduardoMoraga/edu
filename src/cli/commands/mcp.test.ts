@@ -12,7 +12,7 @@ describe('edu mcp command wiring', () => {
     expect(help).toContain('Access policy:');
     expect(help).toContain('--remote <host>');
     expect(help).toMatch(/read-only by\s+default/);
-    expect(help).toMatch(/--oauth\s+--oauth-issuer/);
+    expect(help).toMatch(/EDU_MCP_TOKEN_FILE/);
     expect(help).toMatch(/off\s+loopback/);
     // Examples are attached via addHelpText('after', ...) and rendered when outputting help.
     const out: string[] = [];

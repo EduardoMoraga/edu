@@ -147,7 +147,7 @@ describe('transport and policy flags', () => {
     });
     expect(() => resolveMcpLaunch({ remote: '   ' }, base)).toThrow('--remote needs a host address');
     expect(() => resolveMcpLaunch({ remote: '100.64.0.10', host: '0.0.0.0' }, base)).toThrow('not both');
-    for (const wildcard of ['0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0']) {
+    for (const wildcard of ['0', '0.0', '0.0.0', '0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0']) {
       expect(() => resolveMcpLaunch({ remote: wildcard }, base), wildcard).toThrow('refuses wildcard address');
     }
     for (const withPort of ['100.64.0.10:8787', 'edu.example.ts.net:9000', '[fd7a::1]:8787']) {

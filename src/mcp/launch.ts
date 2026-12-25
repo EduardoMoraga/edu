@@ -100,11 +100,12 @@ export function resolvePolicy(flags: Pick<McpFlags, 'http' | 'remote' | 'readonl
 function isWildcardHost(host: string): boolean {
   const bare = host.replace(/^\[(.*)\]$/, '$1').toLowerCase();
   if (bare === '0.0.0.0' || bare === '::') return true;
-  if (isIP(bare) === 6) {
-    try { return new URL(`http://[${bare}]`).hostname === '[::]'; }
-    catch { return false; }
+  try {
+    const normalized = new URL(isIP(bare) === 6 ? `http://[${bare}]` : `http://${bare}`).hostname;
+    return normalized === '0.0.0.0' || normalized === '[::]' || normalized === '[::ffff:0:0]';
+  } catch {
+    return false;
   }
-  return false;
 }
 
 function hasEmbeddedPort(host: string): boolean {

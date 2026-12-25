@@ -119,8 +119,8 @@ function isLoopbackHost(host) {
 }
 function assertBindAllowed(host, allowRemote, token, remoteFlag = "--allow-remote") {
   if (isLoopbackHost(host)) return;
-  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote (or --remote <host>) and set EDU_MCP_TOKEN/EDU_MCP_TOKEN_FILE or --oauth --oauth-issuer to serve the brain beyond this machine.`);
-  if (!token) throw new Error(`Refusing to bind ${host}: ${remoteFlag} needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace), or --oauth --oauth-issuer.`);
+  if (!allowRemote) throw new Error(`Refusing to bind ${host}: it is not a loopback address. Pass --allow-remote (or --remote <host>) and set EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE to serve the brain beyond this machine.`);
+  if (!token) throw new Error(`Refusing to bind ${host}: ${remoteFlag} needs a Bearer token in EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE (at least 32 characters, no whitespace).`);
 }
 function assertProfileAllowed(profile, allowCheilHttp) {
   if (profile.id === "cheil" && !allowCheilHttp) throw new Error("Refusing to serve the cheil profile over HTTP. Pass --allow-cheil-http only if this endpoint is approved for Cheil work data.");
@@ -409,4 +409,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-6DSZWNJP.js.map
+//# sourceMappingURL=http-CCE2TM45.js.map
