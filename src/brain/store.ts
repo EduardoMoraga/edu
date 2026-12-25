@@ -419,6 +419,9 @@ const unreadable = (error: unknown) => !['ENOENT', 'ENOTDIR'].includes(String((e
 export async function inspectNote(path: string, disk?: ReadonlyMap<string, CachedFile>, failures?: string[]): Promise<NoteInspection | undefined> {
   const key = resolve(path);
   try {
+    // A symlinked note is not read: readFile would follow it out of the brain. Writes already refuse the same link.
+    const linked = await lstat(path);
+    if (linked.isSymbolicLink()) return undefined;
     const info = await stat(path);
     // An empty note that is still claimed is a publish in flight (or one a crash interrupted): not a note yet.
     if (info.size === 0 && await stat(`${path}.claim`).then(() => true, () => false)) { failures?.push(path); return undefined; }
@@ -447,6 +450,11 @@ export async function readNote(path: string): Promise<Note | undefined> {
 }
 
 async function markdownFiles(dir: string, failures?: string[]): Promise<string[]> {
+  // readdir follows a directory symlink. A tier folder (or one under it) that is a link would import the target's notes.
+  let own;
+  try { own = await lstat(dir); }
+  catch (error) { if (unreadable(error)) failures?.push(dir); return []; }
+  if (own.isSymbolicLink() || !own.isDirectory()) return [];
   let entries;
   try { entries = await readdir(dir, { withFileTypes: true }); }
   catch (error) { if (unreadable(error)) failures?.push(dir); return []; }

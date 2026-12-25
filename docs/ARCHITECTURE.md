@@ -190,7 +190,7 @@ When a lower layer needs something only a higher one has, move the shared piece 
 | presence | domain | brain, core, profile |
 | context | domain | brain, core |
 | evidence | domain | brain, core, platform |
-| adapters | service | brain, core, platform, skills |
+| adapters | service | brain, context, core, platform, skills |
 | detach | service | adapters, platform |
 | doctor | service | adapters, brain, core, detach, platform, profile |
 | release | service | platform |
