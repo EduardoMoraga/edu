@@ -95,6 +95,13 @@ export const atomicFs = {
   },
 };
 interface PlaceholderId { dev: string; ino: string }
+/**
+ * What a claim records about the empty placeholder at its path: written durably before the exclusive create as
+ * `{ pendingAt }` (epoch ms: it is about to be created), then replaced by its identity once it exists. Only the
+ * identity is proof: a pending record whose writer died leaves an empty file at the path that may be anyone's,
+ * so it is never removed (the next write reports EEXIST and a warning names the file).
+ */
+type PlaceholderRecord = PlaceholderId | { pendingAt: number };
 
 /** Windows reports a target held open by another process (Obsidian, antivirus, an indexer) with these codes. */
 const LOCKED = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -164,11 +171,20 @@ export async function exclusiveWrite(path: string, content: string, options: { r
 const CLAIM_GRACE_MS = 30_000;
 const CLAIM_WAIT_MS = [10, 20, 40, 80, 160, 320];
 /**
- * Tokens of every claim this process has issued (one per publish, never forgotten: a reader may judge a claim on
- * an owner record it read just before the claim was released). A claim naming this pid with a token not in it
- * was left by an earlier process that had the same pid.
+ * Every claim token this process issued, `live` until its writer released it (one entry per publish, never
+ * forgotten: a reader may judge a claim on an owner record it read just before the claim was released). It lives
+ * on `globalThis` under `Symbol.for`, so every copy of this module in the realm (a second bundle chunk, a test's
+ * module reset) shares one registry and never judges another copy's live writer stale.
  */
-const issuedClaims = new Set<string>();
+const CLAIM_TOKENS = Symbol.for('edu.brain.store.claimTokens');
+const claimTokens: Map<string, 'live' | 'released'> = (() => {
+  const shared = globalThis as typeof globalThis & { [CLAIM_TOKENS]?: Map<string, 'live' | 'released'> };
+  return (shared[CLAIM_TOKENS] ??= new Map());
+})();
+/** When this process started. A claim with this pid made before it is a previous process's (a reused pid). */
+const PROCESS_STARTED_MS = Date.now() - process.uptime() * 1000;
+/** Clock slack around the process start: a claim this close to it is never judged a previous process's. */
+const PROCESS_START_SLACK_MS = 1_000;
 
 const pathTaken = (path: string) => Object.assign(new Error(`EEXIST: file already exists, exclusive write '${path}'`), { code: 'EEXIST' });
 
@@ -185,7 +201,7 @@ interface ClaimOwner { pid: number; host: string; token: string; at: string }
  * indeterminate. A claim with no complete owner record (a crash right after `mkdir`) is reclaimed only after
  * CLAIM_GRACE_MS. The placeholder a dead writer recorded is handed to `seen`, for the new owner to clear.
  */
-async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderId }): Promise<boolean> {
+async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderId; pending?: boolean }): Promise<boolean> {
   let info: Stats;
   let text: string;
   try { info = await stat(dir); text = await readOwnerText(dir); } catch { return false; }
@@ -195,12 +211,30 @@ async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderId }
     return Date.now() - info.mtimeMs >= CLAIM_GRACE_MS;
   }
   if (owner.host !== hostname()) return false;
-  if (owner.pid === process.pid ? issuedClaims.has(owner.token) : alive(owner.pid!)) return false;
-  try {
-    const recorded = JSON.parse(await readFile(join(dir, 'placeholder'), 'utf8')) as Partial<PlaceholderId>;
-    if (typeof recorded.dev === 'string' && typeof recorded.ino === 'string') seen.placeholder = { dev: recorded.dev, ino: recorded.ino };
-  } catch { /* no placeholder was created, or it was never recorded */ }
+  if (owner.pid === process.pid ? !samePidGone(owner as ClaimOwner) : alive(owner.pid!)) return false;
+  // The placeholder record is what lets the next writer clear the dead writer's empty file: a record that cannot
+  // be read or understood keeps the claim (and the identity in it) for a later attempt. Only ENOENT means none.
+  let record: string;
+  try { record = await readFile(join(dir, 'placeholder'), 'utf8'); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+  let recorded: Partial<PlaceholderId & { pendingAt: unknown }>;
+  try { recorded = JSON.parse(record) as typeof recorded; } catch { return false; }
+  if (typeof recorded.dev === 'string' && typeof recorded.ino === 'string') seen.placeholder = { dev: recorded.dev, ino: recorded.ino };
+  else if (typeof recorded.pendingAt === 'number' && Number.isFinite(recorded.pendingAt)) seen.pending = true;
+  else return false;
   return true;
+}
+
+/**
+ * Whether a claim naming this pid is provably no live writer's. A token in the registry is live until released.
+ * An unknown token may be another thread's (a worker shares the pid, not the registry): it is gone only when the
+ * claim was made before this process started, by a previous process with the same pid. Anything else stays live.
+ */
+function samePidGone(owner: ClaimOwner): boolean {
+  const state = claimTokens.get(owner.token);
+  if (state) return state === 'released';
+  const at = Date.parse(owner.at);
+  return Number.isFinite(at) && at < PROCESS_STARTED_MS - PROCESS_START_SLACK_MS;
 }
 
 /**
@@ -208,15 +242,16 @@ async function claimAbandoned(dir: string, seen: { placeholder?: PlaceholderId }
  * its owner record and token. An abandoned claim is reclaimed through `reclaimStaleLock`: one reclaimer at a time,
  * identity-checked, so a live claim that replaced it is never removed. A live claim after a short wait is EEXIST.
  */
-async function takeClaim(path: string): Promise<{ dir: string; token: string; recovered?: PlaceholderId }> {
+async function takeClaim(path: string): Promise<{ dir: string; token: string; recovered?: PlaceholderId; pending?: boolean }> {
   const dir = `${path}.claim`;
   let recovered: PlaceholderId | undefined;
+  let pending = false;
   for (let attempt = 0; ; attempt++) {
     try { await mkdir(dir); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const seen: { placeholder?: PlaceholderId } = {};
-      if (await reclaimStaleLock(dir, candidate => claimAbandoned(candidate, seen))) { recovered = seen.placeholder ?? recovered; continue; }
+      const seen: { placeholder?: PlaceholderId; pending?: boolean } = {};
+      if (await reclaimStaleLock(dir, candidate => claimAbandoned(candidate, seen))) { recovered = seen.placeholder ?? recovered; pending ||= !!seen.pending; continue; }
       const delay = CLAIM_WAIT_MS[attempt];
       if (delay === undefined) throw pathTaken(path);
       await atomicFs.sleep(delay);
@@ -225,20 +260,21 @@ async function takeClaim(path: string): Promise<{ dir: string; token: string; re
     // Registered before the owner record exists: a concurrent writer in this process that reads the record must
     // see a claim this process issued, never "this pid with an unknown token" (a reused pid's leftover).
     const token = randomUUID();
-    issuedClaims.add(token);
+    claimTokens.set(token, 'live');
     try {
       const owner: ClaimOwner = { pid: process.pid, host: hostname(), token, at: new Date().toISOString() };
       await writeFile(join(dir, 'owner'), JSON.stringify(owner));
       await writeFile(join(dir, 'token'), token);
-    } catch (error) { await rm(dir, { recursive: true, force: true }); throw error; }
-    if (!await holdsLock(dir, token)) continue;
-    return { dir, token, ...(recovered ? { recovered } : {}) };
+    } catch (error) { claimTokens.set(token, 'released'); await rm(dir, { recursive: true, force: true }); throw error; }
+    if (!await holdsLock(dir, token)) { claimTokens.set(token, 'released'); continue; }
+    return { dir, token, ...(recovered ? { recovered } : {}), ...(pending ? { pending } : {}) };
   }
 }
 
 /**
- * Removes the empty placeholder a writer that died left at `path`: only while it is still an empty file with the
- * recorded device and inode. Renamed aside and checked again first, so nothing else is ever deleted.
+ * Removes the empty placeholder a writer that died left at `path`: only while it is still an empty regular file
+ * with the recorded device and inode (no other proof counts). Renamed aside and checked again first, so nothing
+ * else is ever deleted.
  */
 async function clearPlaceholder(path: string, placeholder: PlaceholderId): Promise<void> {
   const same = async (file: string) => {
@@ -266,14 +302,37 @@ async function publishWithoutLinks(temp: string, path: string): Promise<void> {
   let placeholder: PlaceholderId | undefined;
   try {
     if (claim.recovered) await clearPlaceholder(path, claim.recovered);
+    // Recorded durably before the destination exists: a crash right after the create still leaves proof of it.
+    // A record that cannot be written throws here, before anything is created at `path`.
+    await recordPlaceholder(claim.dir, { pendingAt: Date.now() });
     try { placeholder = await atomicFs.createEmpty(path); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw pathTaken(path); throw error; }
-    await writeFile(join(claim.dir, 'placeholder'), JSON.stringify(placeholder));
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // A writer died between recording it was about to create the placeholder and recording its identity: the
+      // empty file here may be its placeholder or anyone's, so it stays and the write is refused.
+      if (claim.pending) process.emitWarning(`${path} may be an empty placeholder a crashed Edu write left; it was not removed (delete it if it is empty and unused)`, 'EduWarning');
+      throw pathTaken(path);
+    }
+    await recordPlaceholder(claim.dir, placeholder);
     await atomicFs.rename(temp, path);
     placeholder = undefined;
   } finally {
     if (placeholder) await clearPlaceholder(path, placeholder).catch(() => { /* left for the next writer */ });
-    await releaseLock(claim.dir, claim.token, () => rm(claim.dir, { recursive: true, force: true })).catch(() => { /* reclaimed by the next writer */ });
+    await releaseLock(claim.dir, claim.token, () => rm(claim.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })).catch(() => { /* reclaimed by the next writer */ });
+    claimTokens.set(claim.token, 'released');
+  }
+}
+
+/** Replaces the claim's placeholder record whole (temp file flushed, then renamed): never a torn record. */
+async function recordPlaceholder(dir: string, record: PlaceholderRecord): Promise<void> {
+  const file = join(dir, 'placeholder');
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    const handle = await open(temp, 'wx');
+    try { await handle.writeFile(JSON.stringify(record)); await handle.sync(); } finally { await handle.close(); }
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true }).catch(() => { /* renamed into place, or left inside the claim */ });
   }
 }
 
@@ -346,11 +405,16 @@ export type NoteInspection = { note: Note } | { problem: string };
 /** A quarantined file of a brain location. */
 export interface NoteProblem { path: string; problem: string; scope: BrainLocation['scope'] }
 
+/** A read failure that is not "nothing there": EIO, EBUSY, EPERM, EACCES… The file may well exist. */
+const unreadable = (error: unknown) => !['ENOENT', 'ENOTDIR'].includes(String((error as NodeJS.ErrnoException | undefined)?.code));
+
 /**
  * Reads and validates one note file. Undefined when there is no readable file at `path` (missing, a folder,
- * no permission); `{ problem }` when the file exists but is not a valid note (see `note-schema.ts`).
+ * no permission); `{ problem }` when the file exists but is not a valid note (see `note-schema.ts`). With
+ * `failures`, every path that was not confirmed missing but could not be read (EIO, EBUSY, EPERM, a publish still
+ * in flight) is added to it, so a caller can tell "no note" from "could not tell".
  */
-export async function inspectNote(path: string, disk?: ReadonlyMap<string, CachedFile>): Promise<NoteInspection | undefined> {
+export async function inspectNote(path: string, disk?: ReadonlyMap<string, CachedFile>, failures?: string[]): Promise<NoteInspection | undefined> {
   const key = resolve(path);
   try {
     // A symlinked note is not read: readFile would follow it out of the brain. Writes already refuse the same link.
@@ -358,7 +422,7 @@ export async function inspectNote(path: string, disk?: ReadonlyMap<string, Cache
     if (linked.isSymbolicLink()) return undefined;
     const info = await stat(path);
     // An empty note that is still claimed is a publish in flight (or one a crash interrupted): not a note yet.
-    if (info.size === 0 && await stat(`${path}.claim`).then(() => true, () => false)) return undefined;
+    if (info.size === 0 && await stat(`${path}.claim`).then(() => true, () => false)) { failures?.push(path); return undefined; }
     const cached = noteCache.get(key);
     if (sameFile(cached, info)) return handOut(cached!, path);
     const stored = disk?.get(key);
@@ -370,7 +434,11 @@ export async function inspectNote(path: string, disk?: ReadonlyMap<string, Cache
       ...('problem' in read ? { problem: read.problem } : { note: { meta: normalizeLegacyMeta(read.meta), body: read.body } }) };
     noteCache.set(key, entry);
     return handOut(entry, path);
-  } catch { noteCache.delete(key); return undefined; }
+  } catch (error) {
+    noteCache.delete(key);
+    if (unreadable(error)) failures?.push(path);
+    return undefined;
+  }
 }
 
 /** The note at `path`, or undefined when there is none or the file is quarantined. */
@@ -379,41 +447,45 @@ export async function readNote(path: string): Promise<Note | undefined> {
   return read && 'note' in read ? read.note : undefined;
 }
 
-async function markdownFiles(dir: string): Promise<string[]> {
+async function markdownFiles(dir: string, failures?: string[]): Promise<string[]> {
   // readdir follows a directory symlink. A tier folder (or one under it) that is a link would import the target's notes.
-  const own = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
-    throw error;
-  });
-  if (!own || own.isSymbolicLink() || !own.isDirectory()) return [];
+  let own;
+  try { own = await lstat(dir); }
+  catch (error) { if (unreadable(error)) failures?.push(dir); return []; }
+  if (own.isSymbolicLink() || !own.isDirectory()) return [];
   let entries;
-  try { entries = await readdir(dir, { withFileTypes: true }); } catch { return []; }
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (error) { if (unreadable(error)) failures?.push(dir); return []; }
   const paths: string[] = [];
   for (const entry of entries) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) paths.push(...await markdownFiles(path));
+    if (entry.isDirectory()) paths.push(...await markdownFiles(path, failures));
     else if (entry.isFile() && entry.name.endsWith('.md') && !entry.name.endsWith('.base.md')) paths.push(path);
   }
   return paths;
 }
 
 /** Inspects files with bounded concurrency, keeping their order. */
-async function inspectAll(paths: string[], disk: ReadonlyMap<string, CachedFile>): Promise<(NoteInspection | undefined)[]> {
+async function inspectAll(paths: string[], disk: ReadonlyMap<string, CachedFile>, failures: string[]): Promise<(NoteInspection | undefined)[]> {
   const results = new Array<NoteInspection | undefined>(paths.length);
   let next = 0;
-  const worker = async () => { for (let index = next++; index < paths.length; index = next++) results[index] = await inspectNote(paths[index]!, disk); };
+  const worker = async () => { for (let index = next++; index < paths.length; index = next++) results[index] = await inspectNote(paths[index]!, disk, failures); };
   await Promise.all(Array.from({ length: Math.min(32, paths.length) }, worker));
   return results;
 }
 
-/** Every note of one location, plus the files quarantined there. */
-export async function scanLocation(location: BrainLocation): Promise<{ notes: Note[]; problems: NoteProblem[] }> {
+/**
+ * Every note of one location, plus the files quarantined there, and the files and folders that could not be read
+ * (`unreadable`: a note there may exist but was not listed).
+ */
+export async function scanLocation(location: BrainLocation): Promise<{ notes: Note[]; problems: NoteProblem[]; unreadable: string[] }> {
   const brain = brainPath(location);
-  const paths = (await Promise.all([TIER_DIRS.canonical, TIER_DIRS.episodic, TIER_DIRS.transitive].map(dir => markdownFiles(join(brain, dir))))).flat();
+  const unreadablePaths: string[] = [];
+  const paths = (await Promise.all([TIER_DIRS.canonical, TIER_DIRS.episodic, TIER_DIRS.transitive].map(dir => markdownFiles(join(brain, dir), unreadablePaths)))).flat();
   const root = resolve(location.root);
   let disk = diskCaches.get(root);
   if (!disk) { disk = await loadNoteCache(root); diskCaches.set(root, disk); }
-  const read = await inspectAll(paths, disk);
+  const read = await inspectAll(paths, disk, unreadablePaths);
   const notes: Note[] = [], problems: NoteProblem[] = [];
   const current = new Map<string, CachedFile>();
   read.forEach((result, index) => {
@@ -429,7 +501,7 @@ export async function scanLocation(location: BrainLocation): Promise<{ notes: No
     if (await saveNoteCache(root, current)) diskCaches.set(root, current);
   }
   locationListings++;
-  return { notes, problems };
+  return { notes, problems, unreadable: unreadablePaths };
 }
 
 export async function listLocation(location: BrainLocation): Promise<Note[]> {

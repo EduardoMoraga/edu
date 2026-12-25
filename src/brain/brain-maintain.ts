@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { Note } from '../core/contracts.js';
+import { TIER_DIRS, type Note } from '../core/contracts.js';
 import { REJECT_SOURCE, iso, pathExists, type BrainCore } from './brain-core.js';
 import type { Brain, MaintenanceReport } from './brain-types.js';
 import { warnUnsafe, writeCatalog } from './catalog.js';
@@ -13,7 +13,7 @@ import { applyLearning, assertFeedbackContext, feedbackUsage } from './learning.
 import { isClosedEpisode, validateTransition } from './lifecycle.js';
 import { brainPath, isInside } from './location.js';
 import { settleMoves } from './move-intent.js';
-import { INDEX_DIR, atomicWrite, inspectNote, listLocation, notePath, rawOverlay, readNote, slugify, supersessionIntents } from './store.js';
+import { INDEX_DIR, atomicWrite, inspectNote, listLocation, notePath, rawOverlay, readNote, scanLocation, slugify, supersessionIntents } from './store.js';
 import { writeObsidianViews } from './views.js';
 
 /** Retires the lesson a newer lesson supersedes; undefined when nothing changed. */
@@ -98,19 +98,48 @@ export function maintainMethods(core: BrainCore, self: () => Brain): { methods: 
       // old decision as reverted; this writes it). Detected on the notes as they are on disk, not as readers see them.
       const repaired = await settleMoves(core);
       // Only supersessions Edu recorded are completed, never decisions an import merely links by `supersedes`.
+      // An intent is cleared only on a confirmed outcome (the revert written, or both decisions read and nothing
+      // left to do, or a decision confirmed missing). Any read error keeps it: readers keep seeing the old decision
+      // reverted, and a later run finishes it.
       const intents = await supersessionIntents(locations);
-      const raw = intents.length ? new Map(rawOverlay(await Promise.all(locations.map(loc => listLocation(loc)))).map(note => [note.meta.id, note])) : new Map<string, Note>();
+      const scans = intents.length ? await Promise.all(locations.map(loc => scanLocation(loc))) : [];
+      const raw = new Map(rawOverlay(scans.map(scan => scan.notes)).map(note => [note.meta.id, note]));
+      const keep = (intent: { old: string; successor: string }) => process.emitWarning(`supersession of ${intent.old} by ${intent.successor} not completed (a decision could not be read or is quarantined); kept for a later run`, 'EduWarning');
+      /**
+       * Whether listings prove a decision missing: nothing in them was unreadable, and no file of the transitive
+       * tier (where decisions live) is quarantined. A malformed file there may be that very decision mid-edit.
+       */
+      const confirmsAbsence = (listed: typeof scans) => listed.every(scan => !scan.unreadable.length
+        && !scan.problems.some(problem => problem.path.split(/[\\/]/).includes(TIER_DIRS.transitive)));
+      const roots = [...new Set(locations.map(loc => loc.root))];
       for (const intent of intents) {
         const old = raw.get(intent.old), successor = raw.get(intent.successor);
-        // No successor: the crash came before it was written, so there is nothing to complete.
-        const reverted = old && successor ? await withRoots([rootOf(old.path), primary.root], async () => {
-          const [disk, next] = await Promise.all([readNote(old.path), readNote(successor.path)]);
-          if (disk?.meta.id !== old.meta.id || disk.meta.kind !== 'decision' || disk.meta.status !== 'active' || next?.meta.id !== successor.meta.id || next.meta.kind !== 'decision' || next.meta.supersedes !== disk.meta.id) return undefined;
+        if (!old || !successor) {
+          // Missing: the crash came before the successor was written, or the old decision is gone, and there is
+          // nothing to complete. Confirmed again under every root lock (no write in flight) before the intent goes;
+          // anything unreadable or quarantined there leaves it for a later run.
+          const gone = await withRoots(roots, async () => {
+            const again = await Promise.all(locations.map(loc => scanLocation(loc)));
+            const ids = new Set(again.flatMap(scan => scan.notes.map(note => note.meta.id)));
+            return confirmsAbsence(again) && (!ids.has(intent.old) || !ids.has(intent.successor));
+          });
+          if (!gone) { keep(intent); continue; }
+          await rm(intent.file, { force: true });
+          continue;
+        }
+        const outcome = await withRoots([rootOf(old.path), primary.root], async (): Promise<Note | 'clean' | 'unknown'> => {
+          const failures: string[] = [];
+          const [diskRead, nextRead] = await Promise.all([inspectNote(old.path, undefined, failures), inspectNote(successor.path, undefined, failures)]);
+          // Unreadable, quarantined, or gone since the listing (moved meanwhile): decided by a later run.
+          if (failures.length || !diskRead || !nextRead || !('note' in diskRead) || !('note' in nextRead)) return 'unknown';
+          const disk = diskRead.note, next = nextRead.note;
+          if (disk.meta.id !== old.meta.id || disk.meta.kind !== 'decision' || disk.meta.status !== 'active' || next.meta.id !== successor.meta.id || next.meta.kind !== 'decision' || next.meta.supersedes !== disk.meta.id) return 'clean';
           return persist({ ...disk, meta: { ...disk.meta, status: 'reverted', superseded_by: successor.meta.id, updated: iso() } });
-        }) : undefined;
+        });
+        if (outcome === 'unknown') { keep(intent); continue; }
         await rm(intent.file, { force: true });
-        if (!reverted) continue;
-        await log(reverted, 'supersede'); report.changed.push(reverted.meta.id); repaired.push(reverted.path);
+        if (outcome === 'clean') continue;
+        await log(outcome, 'supersede'); report.changed.push(outcome.meta.id); repaired.push(outcome.path);
       }
       if (repaired.length) await core.refreshCatalogs(repaired);
       // Load once per run (the loop used to reload the whole brain twice per note, which was quadratic on large imports).

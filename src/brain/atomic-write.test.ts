@@ -197,17 +197,111 @@ describe('exclusiveWrite where hard links are unsupported (FAT, exFAT, some shar
     } finally { child.kill(); }
   });
 
-  it('reclaims a claim whose writer is proven gone: a dead pid, or this pid with a token it never issued', async () => {
+  it('reclaims a claim whose writer is proven gone: a dead pid, or this pid from before this process started', async () => {
     noLinks();
     const dead = join(root, 'L-dead.md');
     await plantClaim(dead, owner(deadPid()));
     await exclusiveWrite(dead, note('L-dead'));
     expect(await readFile(dead, 'utf8')).toBe(note('L-dead'));
+    // A previous process that had this pid: its claim predates this process.
     const reused = join(root, 'L-reused.md');
-    await plantClaim(reused, owner(process.pid));
+    const started = Date.now() - process.uptime() * 1000;
+    await plantClaim(reused, { ...owner(process.pid), at: new Date(started - 60_000).toISOString() });
     await exclusiveWrite(reused, note('L-reused'));
     expect(await readFile(reused, 'utf8')).toBe(note('L-reused'));
     expect(await leftovers(root)).toEqual([]);
+  });
+
+  it('never takes a claim this pid made since it started with a token this copy did not issue (a worker, another module copy)', async () => {
+    noLinks();
+    const brain = join(root, 'brain', '3-transitive');
+    await mkdir(brain, { recursive: true });
+    const target = join(brain, 'L-sibling.md');
+    // A live writer elsewhere in this process: its placeholder is created and recorded, its claim is fresh.
+    await writeFile(target, '');
+    const id = await stat(target, { bigint: true });
+    await plantClaim(target, owner(process.pid), { placeholder: JSON.stringify({ dev: String(id.dev), ino: String(id.ino) }) });
+    await expect(exclusiveWrite(target, note('L-sibling'))).rejects.toMatchObject({ code: 'EEXIST' });
+    // Its placeholder and claim are untouched: it can still publish.
+    expect((await stat(target)).size).toBe(0);
+    expect(JSON.parse(await readFile(join(claimOf(target), 'owner'), 'utf8')).token).toBe(owner(process.pid).token);
+  });
+
+  it('keeps live claim tokens in one registry on globalThis shared by every copy of the module', async () => {
+    noLinks();
+    const target = join(root, 'L-registry.md');
+    const registry = () => (globalThis as unknown as Record<symbol, Map<string, string> | undefined>)[Symbol.for('edu.brain.store.claimTokens')];
+    let during: string | undefined;
+    let token = '';
+    const rename = atomicFs.rename;
+    vi.spyOn(atomicFs, 'rename').mockImplementation(async (from, to) => {
+      token = (await readFile(join(claimOf(target), 'token'), 'utf8')).trim();
+      during = registry()?.get(token);
+      await rename(from, to);
+    });
+    await exclusiveWrite(target, note('L-registry'));
+    expect(during).toBe('live');
+    expect(registry()?.get(token)).toBe('released');
+    // A second copy of the module (a module reset, a second bundle chunk) sees the same registry object.
+    const before = registry();
+    vi.resetModules();
+    await import('./store.js');
+    expect(registry()).toBe(before);
+  });
+
+  it('records the placeholder as pending before creating it, and never removes an empty file on that alone', async () => {
+    noLinks();
+    const brain = join(root, 'brain', '3-transitive');
+    await mkdir(brain, { recursive: true });
+    const target = join(brain, 'L-pending.md');
+    let recorded: unknown;
+    const createEmpty = atomicFs.createEmpty;
+    vi.spyOn(atomicFs, 'createEmpty').mockImplementation(async path => {
+      recorded = JSON.parse(await readFile(join(claimOf(target), 'placeholder'), 'utf8'));
+      return createEmpty(path);
+    });
+    await exclusiveWrite(target, note('L-pending'));
+    expect(recorded).toMatchObject({ pendingAt: expect.any(Number) });
+    vi.restoreAllMocks();
+    noLinks();
+    vi.spyOn(atomicFs, 'sleep').mockResolvedValue(undefined);
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    // A writer died with only its pending record; an empty file created at that very moment may be anyone's.
+    const ambiguous = join(brain, 'L-ambiguous.md');
+    await writeFile(ambiguous, '');
+    await plantClaim(ambiguous, owner(deadPid()), { placeholder: JSON.stringify({ pendingAt: Date.now() }) });
+    await expect(exclusiveWrite(ambiguous, note('L-ambiguous'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(ambiguous, 'utf8')).toBe('');
+    expect(warn.mock.calls.some(([message]) => String(message).includes('was not removed'))).toBe(true);
+    // Nothing was created yet when it died: the path is free and the write succeeds.
+    const free = join(brain, 'L-free.md');
+    await plantClaim(free, owner(deadPid()), { placeholder: JSON.stringify({ pendingAt: Date.now() }) });
+    await exclusiveWrite(free, note('L-free'));
+    expect(await readFile(free, 'utf8')).toBe(note('L-free'));
+  });
+
+  it('keeps a dead writer\'s claim while its placeholder record cannot be read or understood', async () => {
+    noLinks();
+    const brain = join(root, 'brain', '3-transitive');
+    await mkdir(brain, { recursive: true });
+    const target = join(brain, 'L-record.md');
+    await writeFile(target, '');
+    const id = await stat(target, { bigint: true });
+    const dir = await plantClaim(target, owner(deadPid()));
+    // A read error that is not ENOENT (here EISDIR): the identity may be there, so the claim stays.
+    await mkdir(join(dir, 'placeholder'));
+    await expect(exclusiveWrite(target, note('L-record'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await stat(dir).then(() => true, () => false)).toBe(true);
+    // A record that does not parse: kept too.
+    await rm(join(dir, 'placeholder'), { recursive: true });
+    await writeFile(join(dir, 'placeholder'), '{"dev":');
+    await expect(exclusiveWrite(target, note('L-record'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await stat(dir).then(() => true, () => false)).toBe(true);
+    // Once the record reads, the dead writer's placeholder is cleared and the write goes through.
+    await writeFile(join(dir, 'placeholder'), JSON.stringify({ dev: String(id.dev), ino: String(id.ino) }));
+    await exclusiveWrite(target, note('L-record'));
+    expect(await readFile(target, 'utf8')).toBe(note('L-record'));
+    expect(await leftovers(brain)).toEqual([]);
   });
 
   it('recovers a claim a crash left incomplete, but only after a grace period', async () => {
