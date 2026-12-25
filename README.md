@@ -55,7 +55,7 @@ Download `edu.mcpb` from [GitHub Releases](https://github.com/EduardoMoraga/edu/
 ### 3. Codex CLI & Gemini CLI / Antigravity
 
 ```bash
-# Codex CLI (passes explicit --home / --profile so env filtering never drops your brain)
+# Codex CLI
 codex plugin marketplace add EduardoMoraga/edu
 codex plugin add edu@edu
 edu setup
@@ -64,15 +64,15 @@ edu setup
 agy plugin install "$(npm root -g)/edu-agent/plugins/agy"
 ```
 
-Gemini CLI users can also load the manifest at [templates/gemini-extension.json](templates/gemini-extension.json). Also supported out of the box: [Pi](docs/guides/pi.md), [OpenCode](docs/guides/opencode.md), [Hermes](docs/guides/hermes.md), and hosts without MCP via [CLI doors](docs/guides/without-mcp.md).
+When using a non-default Codex home or profile, pin `--home` and `--profile` on `edu mcp` in `~/.codex/config.toml` so Codex environment filtering never drops `EDU_HOME` (see the [Migration Guide](docs/MIGRATION-7-to-8.md#3-switch-codex-to-explicit---home-and---profile)). Gemini CLI users can start from the manifest template at [templates/gemini-extension.json](templates/gemini-extension.json). Also supported out of the box: [Pi](docs/guides/pi.md), [OpenCode](docs/guides/opencode.md), [Hermes](docs/guides/hermes.md), and hosts without MCP via [CLI doors](docs/guides/without-mcp.md).
 
 ### 4. Remote Access over Tailscale (Streamable HTTP)
 
-Serve your personal vault directly to mobile or web MCP clients — read-only by default, loopback-only unless explicitly opened with a strong token (≥ 32 chars):
+Serve your personal vault to agents on your tailnet devices (MacBook, Omarchy, Mac mini, FFM, iPhone over Tailscale) — read-only by default, loopback-only unless explicitly opened with a strong token (≥ 32 chars). Cloud-hosted web/mobile connectors (such as Claude.ai web) require a public HTTPS URL + OAuth 2.1.
 
 ```bash
 export EDU_MCP_TOKEN="$(openssl rand -hex 32)"
-edu mcp --http --host <tailscale-ip> --port 8787 --allow-remote --readonly
+edu mcp --http --host <tailscale-ip> --allow-remote
 ```
 
 Open any connected agent and ask: **"what do you remember?"** — Edu answers from your brain with decision-ready context (`edu_brief`).
@@ -98,7 +98,7 @@ Start with the three verbs above; unlock more only when you need it:
 ## Safety & Ownership
 
 - **Hard profile isolation:** `personal` and `cheil` profiles bind separate homes, brains, schedulers, and Git remotes — they never share a process, token, remote endpoint, or path. `--http` refuses `cheil` profiles unless `--allow-cheil-http` is passed explicitly.
-- **Fail-closed remote access:** `edu mcp --http` binds to `127.0.0.1` and runs `--readonly` by default. Non-loopback binds require `--allow-remote` plus a constant-time verified Bearer token; opt-in writes (`--readwrite`) can be confined with `--write-folders`.
+- **Fail-closed remote access:** `edu mcp --http` binds to `127.0.0.1` and runs `--readonly` by default. Non-loopback binds require `--allow-remote` plus a constant-time verified Bearer token; opt-in writes (`--readwrite`) can be confined to brain-relative folders with `--write-folders` (e.g., `2-episodic,3-transitive`).
 - **Human approval on canonical memory:** `edu_propose_canonical` creates proposals; stable truth changes only when you approve it (`edu brain approve`). Autonomy has an explicit global ceiling (`~/.edu/config.json`).
 - **Quality hooks OFF by default:** standard host plugins stay lightweight with zero surprise formatters or shell guards. Enable per trusted repo only when desired ([Quality Hooks](docs/guides/quality-hooks.md)).
 - **Own your memory forever:** plain Markdown + YAML frontmatter + Git. No external database, no telemetry, reversible installs (`edu uninstall`), and your brain (`~/.edu`, `.edu/`) is never deleted.

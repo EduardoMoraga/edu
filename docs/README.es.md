@@ -55,7 +55,7 @@ Descargue `edu.mcpb` desde [GitHub Releases](https://github.com/EduardoMoraga/ed
 ### 3. Codex CLI y Gemini CLI / Antigravity
 
 ```bash
-# Codex CLI (pasa --home / --profile explícitos para que el filtrado de env no pierda su cerebro)
+# Codex CLI
 codex plugin marketplace add EduardoMoraga/edu
 codex plugin add edu@edu
 edu setup
@@ -64,15 +64,15 @@ edu setup
 agy plugin install "$(npm root -g)/edu-agent/plugins/agy"
 ```
 
-Quienes usan Gemini CLI también pueden cargar el manifiesto en [templates/gemini-extension.json](../templates/gemini-extension.json). También compatibles de serie: [Pi](guides/pi.md), [OpenCode](guides/opencode.md), [Hermes](guides/hermes.md) y hosts sin MCP mediante [puertas CLI](guides/without-mcp.md).
+Si usa un `EDU_HOME` o perfil distinto al predeterminado en Codex, fije `--home` y `--profile` explícitamente en `edu mcp` dentro de `~/.codex/config.toml` para que el filtrado de entorno no pierda `EDU_HOME` (vea la [Guía de migración](MIGRATION-7-to-8.md#3-switch-codex-to-explicit---home-and---profile)). Quienes usan Gemini CLI pueden partir desde la plantilla de manifiesto en [templates/gemini-extension.json](../templates/gemini-extension.json). También compatibles de serie: [Pi](guides/pi.md), [OpenCode](guides/opencode.md), [Hermes](guides/hermes.md) y hosts sin MCP mediante [puertas CLI](guides/without-mcp.md).
 
 ### 4. Acceso remoto por Tailscale (Streamable HTTP)
 
-Exponga su bóveda personal a clientes MCP móviles o web — solo lectura por defecto, limitado a loopback salvo que lo abra explícitamente con un token fuerte (≥ 32 caracteres):
+Exponga su bóveda personal a agentes en sus dispositivos del tailnet (MacBook, Omarchy, Mac mini, FFM, iPhone por Tailscale) — solo lectura por defecto, limitado a loopback salvo que lo abra explícitamente con un token fuerte (≥ 32 caracteres). Los conectores web/móviles alojados en la nube (como Claude.ai web) requieren una URL pública HTTPS + OAuth 2.1.
 
 ```bash
 export EDU_MCP_TOKEN="$(openssl rand -hex 32)"
-edu mcp --http --host <tailscale-ip> --port 8787 --allow-remote --readonly
+edu mcp --http --host <tailscale-ip> --allow-remote
 ```
 
 Abra cualquier agente conectado y pregunte: **"¿qué recuerdas?"** (o *"what do you remember?"*) — Edu responde desde su cerebro con contexto listo para decidir (`edu_brief`).
@@ -98,7 +98,7 @@ Empiece con los tres verbos anteriores y active lo demás solo cuando lo necesit
 ## Seguridad y propiedad de sus datos
 
 - **Aislamiento estricto de perfiles:** `personal` y `cheil` separan carpeta home, cerebro, programador de sync y remoto Git — nunca comparten proceso, token, endpoint ni ruta. `--http` rechaza el perfil `cheil` salvo que pase `--allow-cheil-http` explícitamente.
-- **Acceso remoto fail-closed:** `edu mcp --http` escucha solo en `127.0.0.1` y corre en `--readonly` por defecto. Exponerlo fuera de loopback exige `--allow-remote` más un token Bearer verificado en tiempo constante; las escrituras opcionales (`--readwrite`) pueden restringirse con `--write-folders`.
+- **Acceso remoto fail-closed:** `edu mcp --http` escucha solo en `127.0.0.1` y corre en `--readonly` por defecto. Exponerlo fuera de loopback exige `--allow-remote` más un token Bearer verificado en tiempo constante; las escrituras opcionales (`--readwrite`) pueden restringirse a carpetas relativas al cerebro con `--write-folders` (p. ej., `2-episodic,3-transitive`).
 - **Aprobación humana en memoria canónica:** `edu_propose_canonical` crea propuestas; la verdad estable cambia solo cuando usted la aprueba (`edu brain approve`). La autonomía tiene un techo global explícito (`~/.edu/config.json`).
 - **Quality hooks desactivados por defecto:** los plugins estándar se mantienen ligeros, sin formateadores ni guardias sorpresa. Actívelos por repositorio de confianza solo si los desea ([Quality Hooks](guides/quality-hooks.md)).
 - **Dueño de su memoria para siempre:** Markdown plano + YAML + Git. Sin base de datos externa, sin telemetría, desinstalación reversible (`edu uninstall`), y su cerebro (`~/.edu`, `.edu/`) nunca se elimina.

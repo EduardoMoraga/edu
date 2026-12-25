@@ -23,7 +23,7 @@ layer has one job:
 │  • Claude Desktop: .mcpb one-click bundle (`dist/edu.mcpb`)             │
 │  • Claude Code:    .claude-plugin/marketplace.json (skills, hooks, MCP) │
 │  • Codex CLI:      .agents/plugins/marketplace.json (config + skills)   │
-│  • Gemini / agy:   gemini-extension.json + SKILL.md                     │
+│  • Gemini / agy:   templates/gemini-extension.json (starter) + SKILL.md │
 │  • Cursor / Pi / OpenCode / any CLI: AGENTS.md + SKILL.md + CLI doors   │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  LAYER 2 — UNIVERSAL MCP DOOR (`edu mcp`, one server, two transports)   │
@@ -44,8 +44,10 @@ layer has one job:
 ### Why MCP + thin plugins + Markdown/Git
 
 - **MCP is the universal door.** Speaking both `stdio` (local) and `Streamable HTTP` (remote) lets
-  the same brain serve desktop terminals, Claude Desktop, and mobile/web clients without copying or
-  forking the vault.
+  the same brain serve desktop terminals, Claude Desktop, and remote agents without copying or
+  forking the vault: Tailscale connects agents on your tailnet devices (MacBook, Omarchy, Mac mini,
+  FFM, iPhone over Tailscale), while cloud-hosted web/mobile connectors (like Claude.ai web) need a
+  public HTTPS URL + OAuth 2.1.
 - **Thin host plugins deliver native habits.** Raw MCP provides tools, not workflows. Plugins
   package `SKILL.md` bundles, lightweight lifecycle hooks (`SessionStart`/`SessionEnd`), output
   styles, and one-click installers (`.mcpb`, marketplaces, `gemini-extension.json`). Quality hooks
@@ -304,8 +306,8 @@ Single sources worth knowing:
   injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md` via the MCP
   `instructions` field (`MCP_INSTRUCTIONS`) so remote clients immediately receive working rules.
 - **Hosts and packaging.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts`
-  builds `plugins/` from `templates/`, including `templates/gemini-extension.json` for Gemini CLI /
-  Antigravity) through each host's own installer, and falls back to managed files. For Claude
+  builds `plugins/` from `templates/`) through each host's own installer, and falls back to managed
+  files. `templates/gemini-extension.json` ships as a starter template for Gemini CLI. For Claude
   Desktop, `npm run build:mcpb` packages a self-contained `dist/edu.mcpb` desktop bundle running
   `edu mcp` locally over `stdio`. Quality hooks stay off by default in every generated plugin.
 
@@ -438,14 +440,18 @@ notes, approve, dispatch, cancel or switch workspaces. This is a guard for coope
 global-home location of gates and decisions is what keeps a sandboxed agent out.
 
 **Remote HTTP transport (`edu mcp --http`, fail-closed).**
-- **Loopback by default:** binds to `127.0.0.1` (default port `8787`). Binding to any non-loopback
-  address (such as a Tailscale IP or `0.0.0.0`) is refused unless `--allow-remote` is passed AND a
-  Bearer token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) is
-  configured. Tokens are compared in constant time (`crypto.timingSafeEqual`) and never logged.
+- **Loopback by default & DNS-rebinding guard:** binds to `127.0.0.1` (default port `8787`) and
+  refuses non-loopback `Host`/`Origin` headers with `403` (so `tailscale serve` in front of
+  `127.0.0.1` gets `403`). Binding to a non-loopback address (such as binding directly to a
+  Tailscale IP with `edu mcp --http --host <tailscale-ip> --allow-remote`) is refused unless
+  `--allow-remote` is passed AND a Bearer token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32
+  characters, no whitespace) is configured. Tokens are compared in constant time
+  (`crypto.timingSafeEqual`) and never logged.
 - **Read-only by default:** `--http` enables `--readonly` automatically, blocking all mutating and
   destructive MCP tools (`edu_remember`, `edu_propose_canonical`, `edu_crew_dispatch`, etc.). Opt-in
   mutations require `--readwrite`, and `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`)
-  confines writes to allowlisted relative directories while rejecting path traversal (`..`).
+  confines writes to allowlisted directories relative to the brain folder (for example
+  `2-episodic,3-transitive`, not vault-root paths) while rejecting path traversal (`..`).
 - **Hard Cheil profile guard:** `--http` refuses to start when the resolved profile is `cheil`
   unless `--allow-cheil-http` is explicitly set. `src/profile/profile.ts` invariants remain
   untouched, so personal and work vaults never share a process, token, endpoint, or path.

@@ -75,8 +75,9 @@ during install. It runs `edu mcp` over local `stdio` with no OAuth or network se
 
 ### Optional: Gemini CLI / Antigravity extension
 
-v8 adds `templates/gemini-extension.json` referencing `edu mcp` over stdio, `GEMINI.md` /
-`AGENTS.md` context, and Edu's skills. Refresh your Antigravity plugin with `edu setup` or:
+v8 includes a starter template for Gemini CLI at `templates/gemini-extension.json` referencing
+`edu mcp` over stdio, `GEMINI.md` / `AGENTS.md` context, and Edu's skills. Refresh your
+Antigravity plugin with `edu setup` or:
 
 ```bash
 agy plugin install "$(npm root -g)/edu-agent/plugins/agy"
@@ -90,8 +91,8 @@ Codex filters environment variables when spawning MCP servers, which previously 
 to be dropped in non-default setups. v8 adds `--home <path>` and `--profile <personal|cheil>`
 directly to `edu mcp`.
 
-1. Refresh the Codex plugin with `edu setup` (or update `[mcp_servers.edu]` in
-   `~/.codex/config.toml`).
+1. Refresh the Codex integration with `edu setup`, then update `[mcp_servers.edu]` in
+   `~/.codex/config.toml` if you use a non-default home or profile.
 2. Pin your home and profile explicitly via `args` instead of relying only on `EDU_HOME`:
 
 ```toml
@@ -117,6 +118,10 @@ source, vault Git remote match, and local MCP readiness.
 v8 folds `edu-cloud`'s Streamable HTTP capability directly into `edu mcp --http`, reading your real
 Markdown vault instead of a separate `~/.edu-cloud` store. You can retire any standalone
 `edu-cloud` process once verified.
+
+Binding to your Tailscale IP connects agents running on your tailnet devices (MacBook, Omarchy,
+Mac mini, FFM, iPhone over Tailscale). Cloud-hosted web/mobile connectors (such as Claude.ai web)
+cannot reach private Tailscale IPs and require a public HTTPS URL + OAuth 2.1.
 
 ### Step A — Local loopback smoke test
 
@@ -145,16 +150,14 @@ Stop the local server with `Ctrl+C`.
    export EDU_MCP_TOKEN="$(openssl rand -hex 32)"
    ```
 
-2. Find your machine's Tailscale IPv4 address (`tailscale ip -4`) and start Edu in explicit remote
-   read-only mode:
+2. Find your machine's Tailscale IPv4 address (`tailscale ip -4`) and start Edu bound directly to
+   that Tailscale IP (read-only by default):
 
    ```bash
-   edu mcp --http \
-     --host "$(tailscale ip -4)" \
-     --port 8787 \
-     --allow-remote \
-     --readonly
+   edu mcp --http --host "$(tailscale ip -4)" --allow-remote
    ```
+
+   (Default port is `8787`; pass `--port <n>` if you want another port.)
 
 3. Verify fail-closed protection from another device on your tailnet:
    - Requests without `Authorization: Bearer <token>` must be rejected (`401`).
@@ -167,11 +170,17 @@ Stop the local server with `Ctrl+C`.
 
 - **Personal profile only by default:** `--http` refuses to start on a `cheil` profile unless
   `--allow-cheil-http` is passed explicitly. Keep Cheil data local.
-- **Opt-in writes:** if you later want a remote client to capture inbox notes, pass both
-  `--readwrite` and a strict `--write-folders` allowlist (for example
-  `--write-folders "01-CONOCIMIENTO/inbox,01-KNOWLEDGE/inbox"`). Path traversal (`..`) is blocked.
-- **No public exposure without TLS:** bind to your private Tailscale IP or put a TLS reverse proxy
-  (such as `tailscale serve`) in front of loopback `127.0.0.1:8787`. Never log `EDU_MCP_TOKEN`.
+- **Opt-in writes (`--write-folders`):** if you later want a remote client to write notes, pass
+  both `--readwrite` and a strict `--write-folders` allowlist using paths **relative to the brain
+  folder** (for example `--write-folders "2-episodic,3-transitive"`). Do **not** pass vault-root
+  paths like `01-CONOCIMIENTO/inbox`, which do not match brain-relative note paths and would block
+  every write. Path traversal (`..`) is blocked.
+- **Bind directly to the Tailscale IP (do not use `tailscale serve` in front of `127.0.0.1`):**
+  loopback mode (`127.0.0.1`) enforces a DNS-rebinding guard that rejects non-loopback `Host` and
+  `Origin` headers with `403`, so proxying through `tailscale serve` to `127.0.0.1` fails with
+  `403`. Bind directly with `edu mcp --http --host <tailscale-ip> --allow-remote` (with
+  `EDU_MCP_TOKEN` set; read-only by default). For cloud-hosted web/mobile connectors like
+  Claude.ai web, deploy behind a public HTTPS URL with OAuth 2.1. Never log `EDU_MCP_TOKEN`.
 
 ---
 
