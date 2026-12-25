@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { Note } from '../core/contracts.js';
+import { TIER_DIRS, type Note } from '../core/contracts.js';
 import { REJECT_SOURCE, iso, pathExists, type BrainCore } from './brain-core.js';
 import type { Brain, MaintenanceReport } from './brain-types.js';
 import { warnUnsafe, writeCatalog } from './catalog.js';
@@ -103,15 +103,27 @@ export function maintainMethods(core: BrainCore, self: () => Brain): { methods: 
       // reverted, and a later run finishes it.
       const intents = await supersessionIntents(locations);
       const scans = intents.length ? await Promise.all(locations.map(loc => scanLocation(loc))) : [];
-      const listingIncomplete = scans.some(scan => scan.unreadable.length > 0);
       const raw = new Map(rawOverlay(scans.map(scan => scan.notes)).map(note => [note.meta.id, note]));
-      const keep = (intent: { old: string; successor: string }) => process.emitWarning(`supersession of ${intent.old} by ${intent.successor} not completed (a note could not be read); kept for a later run`, 'EduWarning');
+      const keep = (intent: { old: string; successor: string }) => process.emitWarning(`supersession of ${intent.old} by ${intent.successor} not completed (a decision could not be read or is quarantined); kept for a later run`, 'EduWarning');
+      /**
+       * Whether listings prove a decision missing: nothing in them was unreadable, and no file of the transitive
+       * tier (where decisions live) is quarantined. A malformed file there may be that very decision mid-edit.
+       */
+      const confirmsAbsence = (listed: typeof scans) => listed.every(scan => !scan.unreadable.length
+        && !scan.problems.some(problem => problem.path.split(/[\\/]/).includes(TIER_DIRS.transitive)));
+      const roots = [...new Set(locations.map(loc => loc.root))];
       for (const intent of intents) {
         const old = raw.get(intent.old), successor = raw.get(intent.successor);
         if (!old || !successor) {
-          // Missing from a complete listing: the crash came before the successor was written, or the old decision is
-          // gone; nothing to complete. Missing from a listing that skipped unreadable files: unknown.
-          if (listingIncomplete) { keep(intent); continue; }
+          // Missing: the crash came before the successor was written, or the old decision is gone, and there is
+          // nothing to complete. Confirmed again under every root lock (no write in flight) before the intent goes;
+          // anything unreadable or quarantined there leaves it for a later run.
+          const gone = await withRoots(roots, async () => {
+            const again = await Promise.all(locations.map(loc => scanLocation(loc)));
+            const ids = new Set(again.flatMap(scan => scan.notes.map(note => note.meta.id)));
+            return confirmsAbsence(again) && (!ids.has(intent.old) || !ids.has(intent.successor));
+          });
+          if (!gone) { keep(intent); continue; }
           await rm(intent.file, { force: true });
           continue;
         }

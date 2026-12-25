@@ -137,12 +137,14 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') await clearAbandonedMarker(marker);
     return false;
   }
+  // The marker's inode, taken at creation: it identifies this reclaimer's marker even before its token exists.
+  const created = await whileBusy(() => stat(marker, { bigint: true })).then(info => info.ino, () => undefined);
   let mine: string | undefined;
   try {
     try {
       await writeFile(join(marker, 'owner'), String(process.pid));
       mine = await writeLockToken(marker);
-    } catch { return false; /* the marker vanished under this reclaimer: retry */ }
+    } catch { return false; /* the marker could not be initialized (or vanished): retry */ }
     // The lock's identity is captured before it is judged, so what is removed is the very directory judged stale:
     // a lock replaced meanwhile (another process acquired it) has another inode or token and is left alone.
     const seen = await identity(dir).catch(() => undefined);
@@ -154,8 +156,11 @@ export async function reclaimStaleLock(dir: string, isStale: (dir: string) => Pr
     await reclaimSeams.afterStaleCheck?.(dir);
     return await removeIfSame(dir, seen, seen.token);
   } finally {
-    // The marker always goes: a sharing error (Windows) is retried, so no `.reclaim` outlives its reclaimer.
+    // The marker always goes: a sharing error (Windows) is retried, so no `.reclaim` outlives its reclaimer. One whose
+    // owner or token write failed still goes, by the inode it had at creation: its live pid would otherwise keep
+    // every other reclaimer out until this process exits.
     if (mine) await removeIfSame(marker, await whileBusy(() => identity(marker)).catch(() => undefined), mine).catch(() => false);
+    else if (created !== undefined) await removeIfInode(marker, created).catch(() => false);
   }
 }
 
@@ -192,10 +197,20 @@ async function clearAbandonedMarker(marker: string): Promise<void> {
  */
 async function removeIfSame(path: string, seen: DirIdentity | undefined, token: string): Promise<boolean> {
   if (!seen || seen.token !== token) return false;
+  return removeVerified(path, got => got.ino === seen.ino && got.token === token);
+}
+
+/** Removes `path` only if it is still the directory with inode `ino` (one this process created), whatever its token. */
+async function removeIfInode(path: string, ino: bigint): Promise<boolean> {
+  return removeVerified(path, got => got.ino === ino);
+}
+
+/** Renames `path` to a unique tombstone, then removes it if `same` holds for it; otherwise moves it back. */
+async function removeVerified(path: string, same: (got: DirIdentity) => boolean): Promise<boolean> {
   const claimed = `${path}.stale-${process.pid}-${randomUUID()}`;
   try { await whileBusy(() => rename(path, claimed)); } catch { return false; }
   const got = await whileBusy(() => identity(claimed)).catch(() => undefined);
-  if (!got || got.ino !== seen.ino || got.token !== token) {
+  if (!got || !same(got)) {
     await whileBusy(() => rename(claimed, path)).catch(() => { /* the path was taken again: leave the tombstone */ });
     return false;
   }

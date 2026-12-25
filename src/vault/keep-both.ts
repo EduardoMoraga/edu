@@ -13,6 +13,8 @@ export async function keepBothCopy(
   root: string, path: string, suffix: string,
   nameFor: (path: string, suffix: string) => string,
   contentFor: (suffix: string) => Buffer,
+  /** Runs right before each write: may throw to stop before anything is written. */
+  beforeWrite?: () => Promise<void>,
 ): Promise<string> {
   for (let n = 1; n <= 100; n++) {
     const candidate = n === 1 ? suffix : `${suffix}-${n}`;
@@ -20,6 +22,7 @@ export async function keepBothCopy(
     const target = join(root, name);
     const content = contentFor(candidate);
     await assertSafeTarget(root, target);
+    await beforeWrite?.();
     try {
       await writeFile(target, content, { flag: 'wx' });
       return name;

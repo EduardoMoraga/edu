@@ -585,6 +585,26 @@ describe('edu sync', () => {
       expect(text).toContain('N-race');
     });
 
+    it('writes and stages nothing once a person swaps in their own rebase mid-resolution', async () => {
+      await diverge();
+      let swapped = false;
+      const result = await syncBrain({ eduHome: b.home, host: 'b', env, hooks: { beforeAppendOnlyWrite: async () => {
+        if (swapped) return;
+        swapped = true;
+        // Edu has read the conflict and is about to write its merge: the person aborts it and starts their own.
+        git(b.vault, 'rebase', '--abort');
+        try { git(b.vault, 'rebase', 'origin/main'); } catch { /* stops on the same conflict */ }
+      } } });
+      expect(swapped).toBe(true);
+      expect(result.state).toBe('busy');
+      const dir = join(b.vault, '.git', 'rebase-merge');
+      expect(existsSync(dir)).toBe(true);
+      expect(existsSync(join(dir, REBASE_NONCE))).toBe(false);
+      // The person's conflict is exactly as Git left it: not merged, not staged.
+      expect(read(b, log)).toMatch(/<<<<<<</);
+      expect(git(b.vault, '-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=U')).toContain(log);
+    });
+
     it('keeps a line that reached the working tree during the merge', async () => {
       await diverge();
       const result = await syncBrain({ eduHome: b.home, host: 'b', env, hooks: { beforeAppendOnlyWrite: async () => {
