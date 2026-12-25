@@ -388,9 +388,10 @@ edu sync --status                     # last result, scheduler, conflict copies;
 edu sync --cloud                      # cloud sandboxes: keep usage counters and Obsidian bases local
 ```
 
-Files Edu regenerates (`0-index/`, `Panel.md`, `*.base`) never stop the sync: the GitHub copy wins
-and Edu rewrites them. Conflicts that differ only in usage counters merge on their own (largest
-counters, newest dates). A real conflict keeps both sides: GitHub's version stays at the path and
+Files Edu regenerates (`0-index/`, including its own `.base` views, and `Panel.md`) never stop the
+sync: the GitHub copy wins and Edu rewrites them. A `.base` view you made is your file and is
+synced like a note. Conflicts that differ only in usage counters merge on their own (largest
+counters, newest dates); feedback from both machines adds up and keeps every event id. A real conflict keeps both sides: GitHub's version stays at the path and
 yours is published beside it as `<name>.conflict-<host>-<sha>.md`, and your commits are also backed
 up to `sync-conflict/<host>-<sha>`. You get a desktop notification; merge what you need, delete
 the copy and sync. `edu sync --status` exits 1 while a conflict copy is tracked.

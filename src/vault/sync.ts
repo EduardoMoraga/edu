@@ -2,21 +2,25 @@
  * `edu sync`: one Git sync for the shared brain on every machine (laptops, desktops, cloud sandboxes).
  *
  * Contract: never force-push, never lose a change, never block future syncs.
- * - Files Edu regenerates (indexes, panels, Obsidian bases) never stop a sync: on conflict the
- *   upstream copy wins and Edu rewrites it on the next brain write.
- * - Counter-only conflicts merge the largest counters and newest dates.
+ * - Files Edu regenerates (indexes, panels, its own Obsidian bases in `0-index/`) never stop a sync: on conflict the
+ *   upstream copy wins and Edu rewrites it on the next brain write. A `.base` view a person made is a real file.
+ * - Counter-only conflicts merge the largest exposure counters and newest dates; feedback counters add both
+ *   sides' increments since the common version, and feedback event ids are the union of both sides.
+ * - A rebase in progress is aborted only when Edu started it (its marker names the same `onto` commit);
+ *   any other rebase makes the sync report busy and leaves the rebase alone.
  * - Other note conflicts keep upstream at the original path and publish a distinct local copy beside it.
  *   The original local commits also remain on a `sync-conflict/*` backup branch.
  * - Append-only files (`0-index/log.md`, `0-index/journal/*.md`) merge as the union of both sides, in chronological order.
- * - Cloud mode keeps usage counters and Obsidian bases local and never publishes empty session notes.
+ * - Cloud mode keeps exposure counters and Edu's bases local and never publishes empty session notes. A change
+ *   that carries feedback (wins, losses, verified outcomes, event ids) is published.
  * - The local exposure ledger (`.edu-local/`) is always ignored and never published.
  * - A profile never pushes the other profile's remote, or a path that resolves into the other profile.
  */
-import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { parseMarkdownLenient, serializeMarkdown, splitFrontmatter } from '../brain/frontmatter.js';
-import { DASHBOARD_PATHS } from '../brain/bases.js';
+import { DASHBOARD_PATHS, LEGACY_BASE_FILES, baseFileNames } from '../brain/bases.js';
 import { isInside } from '../brain/location.js';
 import { withLogLock, withUsageLock } from '../brain/note-lock.js';
 import { withHostLock } from '../platform/file-lock.js';
@@ -81,10 +85,18 @@ export function isAppendOnly(path: string): boolean {
   return /(^|\/)0-index\/(log\.md|journal\/[^/]+\.md)$/.test(path);
 }
 
-/** Paths Edu rewrites on every brain write (indexes, catalog, dashboards, bases); their conflicts never need a person. */
+/** Base file names Edu writes into `0-index/`, in every language and from older versions. */
+const EDU_BASE_NAMES = new Set<string>([...LEGACY_BASE_FILES, ...baseFileNames('es'), ...baseFileNames('en')]);
+
+/** An Obsidian base Edu writes (`<brain>/0-index/<known name>.base`). Any other `.base` is a view a person made. */
+export function isEduBase(path: string): boolean {
+  return /(^|\/)0-index\/[^/]+\.base$/.test(path) && EDU_BASE_NAMES.has(basename(path));
+}
+
+/** Paths Edu rewrites on every brain write (indexes, catalog, dashboards, its bases); their conflicts never need a person. */
 export function isGenerated(path: string): boolean {
   if (isAppendOnly(path)) return false;
-  return /(^|\/)0-index\//.test(path) || DASHBOARDS.some(dash => path === dash || path.endsWith(`/${dash}`)) || path.endsWith('.base');
+  return /(^|\/)0-index\//.test(path) || DASHBOARDS.some(dash => path === dash || path.endsWith(`/${dash}`));
 }
 
 const LOG_ENTRY = /^## \[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\]/;
@@ -190,22 +202,60 @@ const newer = (a: unknown, b: unknown): unknown => {
   return Number.isNaN(left) ? b ?? a : Number.isNaN(right) || left >= right ? a : b;
 };
 
-/** Both versions have the same content; combine their usage signals without reducing either side. */
-export function mergeCounters(upstream: string, local: string): string {
+/** Feedback counters: each increment is a distinct feedback event, so concurrent increments add up. */
+const FEEDBACK_COUNTERS = ['wins', 'losses', 'verifiedWins', 'verifiedLosses'] as const;
+
+const usageOf = (meta: Record<string, unknown>): Record<string, unknown> =>
+  typeof meta.usage === 'object' && meta.usage !== null && !Array.isArray(meta.usage) ? meta.usage as Record<string, unknown> : {};
+const eventsOf = (usage: Record<string, unknown>): string[] =>
+  Array.isArray(usage.events) ? usage.events.filter((key): key is string => typeof key === 'string') : [];
+const count = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+
+/**
+ * A feedback counter after both sides moved it. With the common version, each side's increment since then is
+ * kept (two machines recording different outcomes both count). Without one (both added the note), the larger.
+ */
+function feedbackCount(up: unknown, mine: unknown, base: unknown, known: boolean): unknown {
+  if (typeof up !== 'number' && typeof mine !== 'number') return up ?? mine;
+  if (!known) return larger(up, mine);
+  return count(up) + Math.max(0, count(mine) - count(base));
+}
+
+/**
+ * Both versions have the same content; combine their usage signals without reducing either side. Exposure
+ * counters (`uses`) take the larger value and dates the newest. Feedback counters add both sides' increments
+ * since `base` (the common version, when known), and the feedback event ids are the union of both sides, so a
+ * verified outcome recorded on either machine is never dropped and is never counted twice by a later replay.
+ */
+export function mergeCounters(upstream: string, local: string, base?: string): string {
   const up = parseMarkdownLenient(upstream);
   const mine = parseMarkdownLenient(local);
+  const known = base !== undefined;
+  const common = known ? parseMarkdownLenient(base).meta : {};
   const meta = { ...up.meta };
-  for (const key of ['uses', 'wins', 'losses']) if (key in up.meta || key in mine.meta) meta[key] = larger(up.meta[key], mine.meta[key]);
+  if ('uses' in up.meta || 'uses' in mine.meta) meta.uses = larger(up.meta.uses, mine.meta.uses);
+  for (const key of ['wins', 'losses']) if (key in up.meta || key in mine.meta) meta[key] = feedbackCount(up.meta[key], mine.meta[key], common[key], known);
   for (const key of ['lastUsed', 'updated']) if (key in up.meta || key in mine.meta) meta[key] = newer(up.meta[key], mine.meta[key]);
-  const first = typeof up.meta.usage === 'object' && up.meta.usage !== null ? up.meta.usage as Record<string, unknown> : {};
-  const second = typeof mine.meta.usage === 'object' && mine.meta.usage !== null ? mine.meta.usage as Record<string, unknown> : {};
+  const first = usageOf(up.meta);
+  const second = usageOf(mine.meta);
+  const origin = usageOf(common);
   if ('usage' in up.meta || 'usage' in mine.meta) {
     const usage = { ...first, ...second };
-    for (const key of ['uses', 'wins', 'losses']) if (key in first || key in second) usage[key] = larger(first[key], second[key]);
-    for (const key of ['lastUsed', 'updated']) if (key in first || key in second) usage[key] = newer(first[key], second[key]);
+    if ('uses' in first || 'uses' in second) usage.uses = larger(first.uses, second.uses);
+    for (const key of FEEDBACK_COUNTERS) if (key in first || key in second) usage[key] = feedbackCount(first[key], second[key], origin[key], known);
+    for (const key of ['lastUsed', 'updated', 'lastVerified']) if (key in first || key in second) usage[key] = newer(first[key], second[key]);
+    if ('events' in first || 'events' in second) usage.events = [...new Set([...eventsOf(first), ...eventsOf(second)])];
     meta.usage = usage;
   }
   return serializeMarkdown(meta, up.body);
+}
+
+/** The feedback a note carries (counters, verified outcomes, event ids), to tell feedback from exposure. */
+export function feedbackOf(text: string): string {
+  const { meta } = parseMarkdownLenient(text);
+  const usage = usageOf(meta);
+  const pick = (source: Record<string, unknown>, keys: readonly string[]) => keys.map(key => source[key] ?? null);
+  return JSON.stringify([pick(meta, ['wins', 'losses']), pick(usage, [...FEEDBACK_COUNTERS, 'lastVerified']), eventsOf(usage)]);
 }
 
 /** A new session note with nothing but the automatic end line and transcript path. */
@@ -322,7 +372,12 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
   const done = async (state: SyncState, message: string, extra: Partial<SyncResult> = {}): Promise<SyncResult> =>
     ({ ...base, vault, state, message: redact(message, env), head: (await g('rev-parse', '--short', 'HEAD')).out.trim() || undefined, ...extra });
 
-  if (await rebasing(vault)) await g('rebase', '--abort');
+  if (await rebasing(vault)) {
+    // Abort only Edu's own interrupted rebase; a rebase a person (or another tool) is in the middle of is theirs.
+    if (!await startedByEdu(vault, env)) return done('busy', 'a rebase that Edu did not start is in progress in the vault; finish it or run git rebase --abort');
+    await g('rebase', '--abort');
+  }
+  await clearRebaseMark(vault, env);
   const blocked = await foreignSync(profile, vault, env, resolvePath);
   if (blocked) return done('error', blocked);
   const branch = (await g('symbolic-ref', '--short', 'HEAD')).out.trim();
@@ -332,17 +387,15 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
     const blockedNow = await foreignSync(profile, vault, env, resolvePath);
     if (blockedNow) return blockedNow;
     if (cloud) {
-      const exclude = resolve(vault, (await g('rev-parse', '--git-path', 'info/exclude')).out.trim());
-      const rules = await readFile(exclude, 'utf8').catch(() => '');
-      if (!rules.split('\n').includes('*.base')) {
-        await mkdir(resolve(exclude, '..'), { recursive: true });
-        await writeFile(exclude, `${rules}${rules && !rules.endsWith('\n') ? '\n' : ''}*.base\n`);
-      }
-      await g('restore', '--source=HEAD', '--staged', '--worktree', '--', ':(glob)**/*.base');
+      await excludeEduBases(vault, env);
+      // Only Edu's own bases go back to the published copy; a view a person made or edited is real work.
+      const bases = lines((await g('-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=MD', 'HEAD', '--', ':(glob)**/0-index/*.base')).out).filter(isEduBase);
+      if (bases.length) await g('restore', '--source=HEAD', '--staged', '--worktree', '--', ...bases);
       for (const file of lines((await g('-c', 'core.quotepath=off', 'diff', '--name-only', '--', '*.md')).out)) {
         const before = (await g('show', `HEAD:${file}`)).out;
         const now = await readFile(join(vault, file), 'utf8').catch(() => undefined);
-        if (now !== undefined && withoutCounters(before) === withoutCounters(now)) await g('restore', '--', file);
+        // Exposure counters stay local; a change that carries feedback is published with them.
+        if (now !== undefined && withoutCounters(before) === withoutCounters(now) && feedbackOf(before) === feedbackOf(now)) await g('restore', '--', file);
       }
     }
     await ensureRepoFiles(vault, env);
@@ -383,12 +436,18 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
         if (branchResult.code !== 0) return { error: `cannot save local commits: ${branchResult.err.trim()}` };
         backedUp = true;
       }
-      if ((await g('rebase', '-q', '--autostash', upstream)).code === 0) return { ok: true };
-      let outcome: Awaited<ReturnType<typeof settle>>;
-      try { outcome = await settle(vault, env, host, originalHead, base, hooks); }
-      catch (error) { await g('rebase', '--abort'); throw error; }
-      if (outcome === 'error') { await g('rebase', '--abort'); return { error: 'rebase failed' }; }
-      return { ok: true };
+      await markRebase(vault, env, (await g('rev-parse', upstream)).out.trim());
+      try {
+        if ((await g('rebase', '-q', '--autostash', upstream)).code === 0) return { ok: true };
+        let outcome: Awaited<ReturnType<typeof settle>>;
+        try { outcome = await settle(vault, env, host, originalHead, base, hooks); }
+        catch (error) { await g('rebase', '--abort'); throw error; }
+        if (outcome === 'error') { await g('rebase', '--abort'); return { error: 'rebase failed' }; }
+        return { ok: true };
+      } finally {
+        // The marker outlives only a rebase that is still stopped (a crash): the next sync may abort that one.
+        if (!await rebasing(vault)) await clearRebaseMark(vault, env);
+      }
     });
     if ('error' in step) return done('error', step.error);
     const beforePush = await foreignSync(profile, vault, env, resolvePath);
@@ -408,6 +467,56 @@ async function run(vault: string, host: string, cloud: boolean, env: NodeJS.Proc
     await new Promise(resolve => setTimeout(resolve, attempt * 500));
   }
   return done('error', 'push rejected three times');
+}
+
+/** Git-dir file naming the rebase Edu started: `{ onto, pid, host, at }`. Never in the working tree. */
+export const REBASE_MARKER = 'edu-sync-rebase';
+
+async function gitPath(vault: string, name: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const path = (await git(vault, ['rev-parse', '--git-path', name], env)).out.trim();
+  return path ? resolve(vault, path) : undefined;
+}
+
+async function markRebase(vault: string, env: NodeJS.ProcessEnv, onto: string): Promise<void> {
+  const file = await gitPath(vault, REBASE_MARKER, env);
+  if (file) await writeFile(file, `${JSON.stringify({ onto, pid: process.pid, host: hostname(), at: new Date().toISOString() })}\n`);
+}
+
+async function clearRebaseMark(vault: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const file = await gitPath(vault, REBASE_MARKER, env);
+  if (file) await rm(file, { force: true });
+}
+
+/** The rebase in progress is the one Edu recorded: its marker exists and names the same `onto` commit. */
+async function startedByEdu(vault: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const marker = await gitPath(vault, REBASE_MARKER, env);
+  if (!marker) return false;
+  let recorded: unknown;
+  try { recorded = (JSON.parse(await readFile(marker, 'utf8')) as { onto?: unknown }).onto; } catch { return false; }
+  if (typeof recorded !== 'string' || !recorded) return false;
+  for (const name of ['rebase-merge/onto', 'rebase-apply/onto']) {
+    const file = await gitPath(vault, name, env);
+    const onto = file ? (await readFile(file, 'utf8').catch(() => '')).trim() : '';
+    if (onto) return onto === recorded;
+  }
+  return false;
+}
+
+/**
+ * Keeps Edu's own bases out of a cloud sync through `info/exclude`. Older versions wrote `*.base`, which also hid
+ * every view a person made; that rule is replaced by one line per Edu base name.
+ */
+async function excludeEduBases(vault: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const exclude = await gitPath(vault, 'info/exclude', env);
+  if (!exclude) return;
+  const rules = await readFile(exclude, 'utf8').catch(() => '');
+  const kept = rules.split('\n').filter(line => line.trim() !== '*.base');
+  const wanted = [...EDU_BASE_NAMES].map(name => `**/0-index/${name}`);
+  const missing = wanted.filter(rule => !kept.includes(rule));
+  if (!missing.length && kept.length === rules.split('\n').length) return;
+  const text = kept.join('\n');
+  await mkdir(resolve(exclude, '..'), { recursive: true });
+  await writeFile(exclude, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${missing.map(rule => `${rule}\n`).join('')}`);
 }
 
 async function rebasing(vault: string): Promise<boolean> {
@@ -462,7 +571,9 @@ async function settle(vault: string, env: NodeJS.ProcessEnv, host: string, sha: 
       if (!isGenerated(file) && counterOnly) {
         const target = join(vault, file);
         await assertSafeTarget(vault, target);
-        await writeFile(target, mergeCounters(upstream.out, local.out));
+        // Stage 1 is the common version: feedback increments since then come from both sides.
+        const common = await g('show', `:1:${file}`);
+        await writeFile(target, mergeCounters(upstream.out, local.out, common.code === 0 ? common.out : undefined));
         await g('add', '--', file);
         if (!base.merged.includes(file)) base.merged.push(file);
         continue;
