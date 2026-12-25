@@ -1,9 +1,9 @@
 import {
   loadInstructions
-} from "./chunk-7N72D66U.js";
+} from "./chunk-GDUU4SGX.js";
 import {
   createEduMcpServer
-} from "./chunk-VXZY7Y3P.js";
+} from "./chunk-QAAXE22P.js";
 import "./chunk-RKCBXUKE.js";
 import "./chunk-ANGFBJ4A.js";
 import {
@@ -19,9 +19,10 @@ import {
   getCapabilities
 } from "./chunk-VM2K73ZW.js";
 import {
+  REFRESHING_READS,
   TOOL_ANNOTATIONS,
   parseWriteFolders
-} from "./chunk-LMP7RLLR.js";
+} from "./chunk-DCADGNJR.js";
 import "./chunk-UPSPAYW3.js";
 import {
   identifyAgent
@@ -65,7 +66,7 @@ import "./chunk-U76EFX5G.js";
 // src/mcp/http.ts
 import { randomUUID } from "crypto";
 import { createServer } from "http";
-import { readFile, realpath } from "fs/promises";
+import { readFile as readFile2, realpath } from "fs/promises";
 import { isIP as isIP2 } from "net";
 import { basename, dirname as dirname2, join as join2, resolve } from "path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -141,10 +142,12 @@ import { createHash as createHash3, timingSafeEqual as timingSafeEqual2 } from "
 
 // src/mcp/oauth-store.ts
 import { createHash as createHash2, randomBytes } from "crypto";
-import { chmod, mkdir, open as open2, rename, rm } from "fs/promises";
+import { chmod, mkdir, open as open2, readFile, rename, rm } from "fs/promises";
 import { dirname, join } from "path";
 var OAUTH_STORE_FILE = "oauth-store.json";
+var OAUTH_LOCK_FILE = "oauth-store.lock";
 var STORE_VERSION = 1;
+var CLIENT_AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"];
 var hashSecret = (value) => createHash2("sha256").update(value, "utf8").digest("hex");
 var newSecret = (prefix, bytes = 32) => `${prefix}${randomBytes(bytes).toString("base64url")}`;
 var DEFAULT_IO = {
@@ -154,6 +157,47 @@ var DEFAULT_IO = {
   },
   rename
 };
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+var HELD = /* @__PURE__ */ new Set();
+async function readLock(path) {
+  try {
+    const body = JSON.parse(await readFile(path, "utf8"));
+    return Number.isInteger(body.pid) && typeof body.generation === "string" ? body : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var corrupt = (path, what) => new Error(`${path} is corrupt (${what}); move it aside to start with no clients and no tokens`);
+var isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+var isStrings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+var HASH = /^[0-9a-f]{64}$/;
+function validClient(id, value) {
+  if (!isRecord(value) || value.client_id !== id || !id) return void 0;
+  const method = value.token_endpoint_auth_method;
+  if (!CLIENT_AUTH_METHODS.includes(method)) return void 0;
+  const secret = value.client_secret_hash;
+  if (method === "none" ? secret !== void 0 : typeof secret !== "string" || !HASH.test(secret)) return void 0;
+  if (!isStrings(value.redirect_uris) || !value.redirect_uris.length || !isStrings(value.grant_types) || !value.grant_types.length) return void 0;
+  if (value.client_name !== void 0 && typeof value.client_name !== "string") return void 0;
+  if (typeof value.issued_at !== "number" || !Number.isFinite(value.issued_at)) return void 0;
+  return value;
+}
+function validToken(hash, value) {
+  if (!HASH.test(hash) || !isRecord(value)) return void 0;
+  if (value.kind !== "access" && value.kind !== "refresh") return void 0;
+  for (const field of ["family", "client_id", "resource", "profile"]) if (typeof value[field] !== "string" || !value[field]) return void 0;
+  if (!isStrings(value.scope)) return void 0;
+  if (typeof value.expires_at !== "number" || !Number.isFinite(value.expires_at)) return void 0;
+  if (value.used !== void 0 && typeof value.used !== "boolean") return void 0;
+  return value;
+}
 var stage = (state) => ({
   clients: new Map(state.clients),
   tokens: new Map([...state.tokens].map(([hash, token]) => [hash, { ...token, scope: [...token.scope] }]))
@@ -164,6 +208,7 @@ var OAuthStore = class _OAuthStore {
     this.options = options;
     this.now = options.now;
     this.io = options.io ?? DEFAULT_IO;
+    this.lockPath = join(dirname(path), OAUTH_LOCK_FILE);
   }
   path;
   options;
@@ -173,11 +218,65 @@ var OAuthStore = class _OAuthStore {
   lock = Promise.resolve();
   now;
   io;
-  /** Opens (or starts) the store in an Edu home. Throws on a corrupt, foreign or over-shared file. */
+  lockPath;
+  generation = randomBytes(16).toString("hex");
+  closed = false;
+  /**
+   * Opens (or starts) the store in an Edu home and takes its lock. Throws when another OAuth server holds the home,
+   * and on a corrupt, foreign or over-shared file (the lock is released again).
+   */
   static async open(home, options = {}) {
     const store = new _OAuthStore(join(home, OAUTH_STORE_FILE), { ...options, platform: options.platform ?? process.platform, now: options.now ?? Date.now });
-    await store.load();
+    await store.acquire(options.isAlive ?? processAlive);
+    try {
+      await store.load();
+    } catch (error) {
+      await store.close();
+      throw error;
+    }
     return store;
+  }
+  async acquire(isAlive) {
+    await mkdir(dirname(this.lockPath), { recursive: true, mode: 448 });
+    const body = JSON.stringify({ pid: process.pid, generation: this.generation });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const handle = await open2(this.lockPath, "wx", 384);
+        try {
+          await handle.writeFile(`${body}
+`, "utf8");
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        HELD.add(this.lockPath);
+        return;
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+      const holder = await readLock(this.lockPath);
+      const running = holder !== void 0 && (holder.pid === process.pid ? HELD.has(this.lockPath) : isAlive(holder.pid));
+      if (running || attempt > 0) {
+        throw new Error(`Another edu mcp --http --oauth server already uses this Edu home${holder ? ` (pid ${holder.pid})` : ""}. Stop it first; if none is running, delete ${this.lockPath}.`);
+      }
+      await rm(this.lockPath, { force: true });
+    }
+  }
+  /** Throws unless this store still holds its lock: a store whose lock was taken must not overwrite the new owner. */
+  async assertLockHeld() {
+    const holder = await readLock(this.lockPath);
+    if (this.closed || !holder || holder.pid !== process.pid || holder.generation !== this.generation) {
+      throw new Error(`${this.path} is now owned by another edu mcp --http --oauth server; this one stopped writing it`);
+    }
+  }
+  /** Waits for pending writes and releases the lock (only if it is still this store's). Idempotent. */
+  async close() {
+    if (this.closed) return;
+    await this.lock;
+    this.closed = true;
+    const holder = await readLock(this.lockPath);
+    if (holder?.pid === process.pid && holder.generation === this.generation) await rm(this.lockPath, { force: true }).catch(() => void 0);
+    HELD.delete(this.lockPath);
   }
   async load() {
     const text = await readOwnerOnlyFile(this.path, this.path, { ...this.options, noFollow: true });
@@ -186,16 +285,19 @@ var OAuthStore = class _OAuthStore {
     try {
       parsed = JSON.parse(text.replace(/^\ufeff/, ""));
     } catch {
-      throw new Error(`${this.path} is corrupt; move it aside to start with no clients and no tokens`);
+      throw corrupt(this.path, "not JSON");
     }
-    if (!parsed || parsed.version !== STORE_VERSION || typeof parsed.clients !== "object" || typeof parsed.tokens !== "object" || !parsed.clients || !parsed.tokens) {
-      throw new Error(`${this.path} is corrupt; move it aside to start with no clients and no tokens`);
+    if (!isRecord(parsed) || parsed.version !== STORE_VERSION || !isRecord(parsed.clients) || !isRecord(parsed.tokens)) throw corrupt(this.path, "unknown layout");
+    const file = parsed;
+    for (const [id, value] of Object.entries(file.clients)) {
+      const client = validClient(id, value);
+      if (!client) throw corrupt(this.path, "a client record is invalid");
+      this.state.clients.set(id, client);
     }
-    for (const [id, client] of Object.entries(parsed.clients)) {
-      if (client && client.client_id === id && Array.isArray(client.redirect_uris)) this.state.clients.set(id, client);
-    }
-    for (const [hash, token] of Object.entries(parsed.tokens)) {
-      if (token && (token.kind === "access" || token.kind === "refresh") && typeof token.family === "string" && Array.isArray(token.scope)) this.state.tokens.set(hash, token);
+    for (const [hash, value] of Object.entries(file.tokens)) {
+      const token = validToken(hash, value);
+      if (!token) throw corrupt(this.path, "a token record is invalid");
+      this.state.tokens.set(hash, token);
     }
   }
   /**
@@ -205,6 +307,7 @@ var OAuthStore = class _OAuthStore {
    */
   exclusive(change) {
     const run = async () => {
+      if (this.closed) throw new Error("the OAuth store is closed");
       const draft = stage(this.state);
       const { result, changed } = change(draft);
       if (changed) {
@@ -223,6 +326,7 @@ var OAuthStore = class _OAuthStore {
     for (const [hash, token] of draft.tokens) if (token.expires_at <= now) draft.tokens.delete(hash);
     const body = { version: STORE_VERSION, clients: Object.fromEntries(draft.clients), tokens: Object.fromEntries(draft.tokens) };
     await mkdir(dirname(this.path), { recursive: true, mode: 448 });
+    await this.assertLockHeld();
     const temp = `${this.path}.${randomBytes(12).toString("hex")}.tmp`;
     const file = await this.io.open(temp, "wx", 384);
     let open3 = true;
@@ -239,6 +343,7 @@ var OAuthStore = class _OAuthStore {
       await rm(temp, { force: true }).catch(() => void 0);
       throw error;
     }
+    if (this.options.platform !== "win32") await syncDirectory(dirname(this.path));
   }
   clientCount() {
     return this.state.clients.size;
@@ -246,10 +351,12 @@ var OAuthStore = class _OAuthStore {
   client(id) {
     return this.state.clients.get(id);
   }
-  addClient(client) {
+  /** Registers a client unless the store already holds `limit` clients (checked under the lock). False when full. */
+  addClient(client, limit = Infinity) {
     return this.exclusive((draft) => {
+      if (draft.clients.size >= limit) return { result: false, changed: false };
       draft.clients.set(client.client_id, client);
-      return { result: void 0, changed: true };
+      return { result: true, changed: true };
     });
   }
   /** A live token by its plaintext value; expired ones read as missing. Used refresh tokens are still found. */
@@ -277,7 +384,7 @@ var OAuthStore = class _OAuthStore {
       const record = draft.tokens.get(hashSecret(value));
       if (!record || record.kind !== "refresh" || record.expires_at <= this.now()) return { result: { status: "unknown" }, changed: false };
       steps.check(record);
-      if (record.used) return { result: { status: "reused" }, changed: dropFamily(draft, record.family) };
+      if (record.used) return { result: { status: "reused", family: record.family }, changed: dropFamily(draft, record.family) };
       const next = steps.successors(record);
       record.used = true;
       for (const [other, token] of draft.tokens) if (token.family === record.family && token.kind === "access") draft.tokens.delete(other);
@@ -294,6 +401,16 @@ var OAuthStore = class _OAuthStore {
     return this.exclusive((draft) => ({ result: void 0, changed: dropFamily(draft, family) }));
   }
 };
+async function syncDirectory(dir) {
+  let handle;
+  try {
+    handle = await open2(dir, "r");
+    await handle.sync();
+  } catch {
+  } finally {
+    await handle?.close().catch(() => void 0);
+  }
+}
 function dropFamily(draft, family) {
   let changed = false;
   for (const [hash, token] of draft.tokens) if (token.family === family) {
@@ -309,7 +426,9 @@ var SCOPE_WRITE = "edu:write";
 var SCOPE_OFFLINE = "offline_access";
 var WRITE_FOLDER_PREFIX = "edu:write:";
 var PROFILE_PREFIX = "edu:profile:";
-var SCOPES_SUPPORTED = [SCOPE_READ, SCOPE_WRITE, SCOPE_OFFLINE, `${PROFILE_PREFIX}personal`, `${PROFILE_PREFIX}cheil`];
+function scopesSupported(profile, policy) {
+  return [SCOPE_READ, ...policy.readonly ? [] : [SCOPE_WRITE], SCOPE_OFFLINE, `${PROFILE_PREFIX}${profile.id}`];
+}
 var AUTHORIZATION_SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server";
 var AUTHORIZE_PATH = "/oauth/authorize";
 var TOKEN_PATH = "/oauth/token";
@@ -335,17 +454,38 @@ var CIMD_TIMEOUT_MS = 5e3;
 var CIMD_CACHE_MS = 5 * 6e4;
 var MAX_CIMD_CACHE = 64;
 var SUPPORTED_GRANTS = ["authorization_code", "refresh_token"];
+var AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"];
 var PKCE = /^[A-Za-z0-9\-._~]{43,128}$/;
 var SCOPE_TOKEN = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 var OAuthError = class extends Error {
-  constructor(code, description, status = 400) {
+  constructor(code, description, status = 400, headers = {}) {
     super(description);
     this.code = code;
     this.status = status;
+    this.headers = headers;
   }
   code;
   status;
+  headers;
 };
+var BASIC_CHALLENGE = { "www-authenticate": 'Basic realm="edu"' };
+function basicCredentials(header) {
+  if (header === void 0) return void 0;
+  const match = typeof header === "string" ? /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(header.trim()) : null;
+  if (!match) throw new OAuthError("invalid_client", "the Authorization header must carry HTTP Basic client credentials", 401, BASIC_CHALLENGE);
+  const decoded = Buffer.from(match[1], "base64").toString("utf8");
+  const colon = decoded.indexOf(":");
+  const formDecode = (value) => decodeURIComponent(value.replace(/\+/g, " "));
+  try {
+    if (colon < 1) throw new Error("no id");
+    const id = formDecode(decoded.slice(0, colon));
+    const secret = formDecode(decoded.slice(colon + 1));
+    if (!id || !secret) throw new Error("empty");
+    return { id, secret };
+  } catch {
+    throw new OAuthError("invalid_client", "malformed HTTP Basic client credentials", 401, BASIC_CHALLENGE);
+  }
+}
 function validateApprovalSecret(secret, source) {
   if (secret.length < MIN_APPROVAL_SECRET_LENGTH) throw new Error(`${source} must be at least ${MIN_APPROVAL_SECRET_LENGTH} characters`);
   if (/\s/.test(secret)) throw new Error(`${source} must not contain whitespace`);
@@ -412,7 +552,7 @@ function parseScopes(raw) {
       if (!out.includes(scope)) out.push(scope);
       continue;
     }
-    throw new OAuthError("invalid_scope", `unknown scope ${item}; supported: ${SCOPES_SUPPORTED.join(", ")}, ${WRITE_FOLDER_PREFIX}<folder>`);
+    throw new OAuthError("invalid_scope", `unknown scope ${item}; supported: ${SCOPE_READ}, ${SCOPE_WRITE}, ${WRITE_FOLDER_PREFIX}<folder>, ${SCOPE_OFFLINE}, ${PROFILE_PREFIX}<profile>`);
   }
   return out;
 }
@@ -450,9 +590,16 @@ function grantPolicy(server, scope) {
   }
   return scope.includes(SCOPE_WRITE) ? server : { readonly: true };
 }
-function scopeAllowsTool(scope, tool) {
-  if (TOOL_ANNOTATIONS[tool]?.readOnlyHint === true) return true;
-  return scope.includes(SCOPE_WRITE) || scopeFolders(scope).length > 0;
+function policyRuns(policy, tool) {
+  const annotations = TOOL_ANNOTATIONS[tool];
+  const confined = Boolean(policy.writeFolders?.length);
+  if (REFRESHING_READS.has(tool) || annotations.destructiveHint) return !policy.readonly && !confined;
+  return annotations.readOnlyHint || !policy.readonly;
+}
+function scopeAllowsTool(scope, tool, server) {
+  if (!TOOL_ANNOTATIONS[tool] || tool === "edu_project_use") return true;
+  if (policyRuns(grantPolicy(server, scope), tool)) return true;
+  return !policyRuns(grantPolicy(server, [SCOPE_READ, SCOPE_WRITE]), tool);
 }
 var BLOCKED = (() => {
   const list = new BlockList();
@@ -545,8 +692,10 @@ async function fetchClientMetadataDocument(clientId, opts = {}) {
       else callback(null, addresses[0].address, addresses[0].family);
     }, (error) => callback(error, "", 0));
   };
+  const timeoutMs = opts.timeoutMs ?? CIMD_TIMEOUT_MS;
+  let deadline;
   const body = await new Promise((done, fail) => {
-    const req = httpsRequest(url, { method: "GET", lookup: guardedLookup, headers: { accept: "application/json" }, timeout: opts.timeoutMs ?? CIMD_TIMEOUT_MS }, (res) => {
+    const req = (opts.request ?? httpsRequest)(url, { method: "GET", lookup: guardedLookup, headers: { accept: "application/json" }, timeout: timeoutMs }, (res) => {
       if (res.statusCode !== 200) {
         res.resume();
         fail(new OAuthError("invalid_client", `client metadata answered HTTP ${res.statusCode ?? 0} (redirects are not followed)`));
@@ -566,13 +715,15 @@ async function fetchClientMetadataDocument(clientId, opts = {}) {
       res.on("end", () => done(Buffer.concat(chunks).toString("utf8")));
       res.on("error", () => fail(new OAuthError("invalid_client", "client metadata could not be read")));
     });
-    req.on("timeout", () => {
+    const timedOut = () => {
       req.destroy();
       fail(new OAuthError("invalid_client", "client metadata fetch timed out"));
-    });
+    };
+    deadline = setTimeout(timedOut, timeoutMs);
+    req.on("timeout", timedOut);
     req.on("error", (error) => fail(error instanceof OAuthError ? error : new OAuthError("invalid_client", "client metadata could not be fetched")));
     req.end();
-  });
+  }).finally(() => clearTimeout(deadline));
   try {
     return JSON.parse(body);
   } catch {
@@ -685,7 +836,7 @@ function json(res, status, body, headers = {}) {
   res.end(JSON.stringify(body));
 }
 function oauthError(res, error) {
-  json(res, error.status, { error: error.code, error_description: error.message });
+  json(res, error.status, { error: error.code, error_description: error.message }, error.headers);
 }
 var OAuthServer = class {
   constructor(opts) {
@@ -714,9 +865,9 @@ var OAuthServer = class {
       response_modes_supported: ["query"],
       grant_types_supported: SUPPORTED_GRANTS,
       code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
-      revocation_endpoint_auth_methods_supported: ["none", "client_secret_post"],
-      scopes_supported: SCOPES_SUPPORTED,
+      token_endpoint_auth_methods_supported: [...AUTH_METHODS],
+      revocation_endpoint_auth_methods_supported: [...AUTH_METHODS],
+      scopes_supported: scopesSupported(this.opts.profile, this.opts.policy),
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true
     };
@@ -960,23 +1111,36 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     });
     this.redirectWith(res, 303, pending.redirectUri, { code, state: pending.state });
   }
-  /** Client authentication at the token and revocation endpoints: `none` or `client_secret_post`. */
+  /**
+   * Client authentication at the token and revocation endpoints: `none`, `client_secret_post` or
+   * `client_secret_basic`. A client must use the method it registered, and exactly one: Basic credentials and a form
+   * `client_secret` together are refused (RFC 6749 §2.3).
+   */
   async authenticateClient(req, form) {
-    if (req.headers.authorization) throw new OAuthError("invalid_client", "use client_secret_post or none; HTTP authentication is not supported", 401);
-    const clientId = single(form, "client_id");
-    if (!clientId) throw new OAuthError("invalid_client", "client_id is missing", 401);
+    const basic = basicCredentials(req.headers.authorization);
+    const formId = single(form, "client_id");
+    const formSecret = single(form, "client_secret");
+    if (basic && formSecret !== void 0) throw new OAuthError("invalid_request", "send client credentials once: HTTP Basic or client_secret, not both");
+    if (basic && formId !== void 0 && formId !== basic.id) throw new OAuthError("invalid_client", "client_id does not match the HTTP Basic credentials", 401, BASIC_CHALLENGE);
+    const clientId = basic?.id ?? formId;
+    const challenge = basic ? BASIC_CHALLENGE : void 0;
+    if (!clientId) throw new OAuthError("invalid_client", "client_id is missing", 401, challenge);
     let client;
     try {
       client = await this.resolveClient(clientId);
     } catch (error) {
-      if (error instanceof OAuthError) throw new OAuthError("invalid_client", error.message, 401);
+      if (error instanceof OAuthError) throw new OAuthError("invalid_client", error.message, 401, challenge);
       throw error;
     }
-    if (!client) throw new OAuthError("invalid_client", "unknown client", 401);
-    const secret = single(form, "client_secret");
-    if (client.authMethod === "client_secret_post") {
-      if (!secret || !client.secretHash || !sameHash(client.secretHash, secret)) throw new OAuthError("invalid_client", "client authentication failed", 401);
-    } else if (secret !== void 0) throw new OAuthError("invalid_client", "this is a public client; send no client_secret", 401);
+    if (!client) throw new OAuthError("invalid_client", "unknown client", 401, challenge);
+    const used = basic ? "client_secret_basic" : formSecret !== void 0 ? "client_secret_post" : "none";
+    if (client.authMethod === "none") {
+      if (used !== "none") throw new OAuthError("invalid_client", "this is a public client; send no client secret", 401, challenge);
+      return client;
+    }
+    if (used !== client.authMethod) throw new OAuthError("invalid_client", `this client authenticates with ${client.authMethod}`, 401, client.authMethod === "client_secret_basic" ? BASIC_CHALLENGE : void 0);
+    const secret = basic?.secret ?? formSecret ?? "";
+    if (!client.secretHash || !sameHash(client.secretHash, secret)) throw new OAuthError("invalid_client", "client authentication failed", 401, challenge);
     return client;
   }
   /** New tokens for a grant. Synchronous on purpose: callers store them before anything else can interleave. */
@@ -1010,7 +1174,8 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       const record = this.codes.get(key);
       if (!record) throw new OAuthError("invalid_grant", "unknown or expired authorization code");
       if (record.used) {
-        if (record.family) await this.opts.store.revokeFamily(record.family);
+        record.replayed = true;
+        if (record.family) await this.revokeGrant(record.family);
         throw new OAuthError("invalid_grant", "authorization code was already used; the tokens it issued are revoked");
       }
       if (record.expiresAt <= this.now()) {
@@ -1027,7 +1192,16 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       record.used = true;
       record.family = newSecret("fam_", 16);
       const { body, entries } = this.issue(client, record.family, record.scope, record.resource);
-      await this.opts.store.addTokens(entries);
+      try {
+        await this.opts.store.addTokens(entries);
+      } catch {
+        if (record.replayed) this.codes.delete(key);
+        else {
+          record.used = false;
+          delete record.family;
+        }
+        throw new OAuthError("server_error", "the tokens could not be saved; try again", 500);
+      }
       return json(res, 200, body);
     }
     if (grantType === "refresh_token") {
@@ -1054,7 +1228,11 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
         }
       });
       if (outcome.status === "unknown") throw new OAuthError("invalid_grant", "unknown, expired or revoked refresh token");
-      if (outcome.status === "reused") throw new OAuthError("invalid_grant", "refresh token reuse detected; every token of this authorization is revoked");
+      if (outcome.status === "reused") {
+        this.opts.onGrantChanged?.(outcome.family);
+        throw new OAuthError("invalid_grant", "refresh token reuse detected; every token of this authorization is revoked");
+      }
+      this.opts.onGrantChanged?.(outcome.record.family, String(body.scope).split(" "));
       return json(res, 200, body);
     }
     throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
@@ -1067,15 +1245,24 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     if (!value) throw new OAuthError("invalid_request", "token is missing");
     const record = this.opts.store.token(value);
     if (record && record.client_id === client.id) {
-      if (record.kind === "refresh") await this.opts.store.revokeFamily(record.family);
-      else await this.opts.store.revokeToken(value);
+      if (record.kind === "refresh") await this.revokeGrant(record.family);
+      else {
+        await this.opts.store.revokeToken(value);
+        this.opts.onGrantChanged?.(record.family);
+      }
     }
     res.writeHead(200, NO_STORE);
     res.end();
   }
+  /** Revokes every token of a grant, then lets the HTTP server close its sessions. */
+  async revokeGrant(family) {
+    await this.opts.store.revokeFamily(family);
+    this.opts.onGrantChanged?.(family);
+  }
   async register(req, res) {
     if (!isJson(req)) throw new OAuthError("invalid_client_metadata", "send application/json");
-    if (this.opts.store.clientCount() >= MAX_CLIENTS) throw new OAuthError("invalid_client_metadata", `this server holds its maximum of ${MAX_CLIENTS} registered clients`, 403);
+    const full = () => new OAuthError("invalid_client_metadata", `this server holds its maximum of ${MAX_CLIENTS} registered clients`, 403);
+    if (this.opts.store.clientCount() >= MAX_CLIENTS) throw full();
     let meta;
     try {
       meta = JSON.parse(await readBody(req, MAX_REGISTRATION_BYTES));
@@ -1086,31 +1273,33 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new OAuthError("invalid_client_metadata", "body must be a JSON object");
     const redirectUris = redirectUrisOf(meta.redirect_uris);
     const method = meta.token_endpoint_auth_method ?? "none";
-    if (method !== "none" && method !== "client_secret_post") throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method must be none or client_secret_post");
+    if (!AUTH_METHODS.includes(method)) throw new OAuthError("invalid_client_metadata", `token_endpoint_auth_method must be one of ${AUTH_METHODS.join(", ")}`);
+    const authMethod = method;
     if (meta.response_types !== void 0 && (!Array.isArray(meta.response_types) || meta.response_types.some((item) => item !== "code"))) {
       throw new OAuthError("invalid_client_metadata", 'response_types must be ["code"]');
     }
     const grantTypes = grantTypesOf(meta.grant_types, "invalid_client_metadata");
     const name = cleanName(meta.client_name);
     const clientId = newSecret("edu_client_", 16);
-    const secret = method === "client_secret_post" ? newSecret("edu_cs_") : void 0;
+    const secret = authMethod === "none" ? void 0 : newSecret("edu_cs_");
     const issuedAt = Math.floor(this.now() / 1e3);
-    await this.opts.store.addClient({
+    const added = await this.opts.store.addClient({
       client_id: clientId,
       ...secret ? { client_secret_hash: hashSecret(secret) } : {},
       redirect_uris: redirectUris,
       ...name ? { client_name: name } : {},
-      token_endpoint_auth_method: method,
+      token_endpoint_auth_method: authMethod,
       grant_types: grantTypes,
       issued_at: issuedAt
-    });
+    }, MAX_CLIENTS);
+    if (!added) throw full();
     json(res, 201, {
       client_id: clientId,
       ...secret ? { client_secret: secret, client_secret_expires_at: 0 } : {},
       client_id_issued_at: issuedAt,
       redirect_uris: redirectUris,
       ...name ? { client_name: name } : {},
-      token_endpoint_auth_method: method,
+      token_endpoint_auth_method: authMethod,
       grant_types: grantTypes,
       response_types: ["code"]
     });
@@ -1124,6 +1313,10 @@ var MCP_PATH = "/mcp";
 var PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
 var MAX_HTTP_SESSIONS = 16;
 var SESSION_IDLE_MS = 30 * 6e4;
+var DRAIN_MS = 5e3;
+var MCP_METHODS = ["GET", "POST", "DELETE"];
+var CORS_ALLOW_HEADERS = "authorization, content-type, mcp-session-id, mcp-protocol-version, last-event-id";
+var CORS_EXPOSE_HEADERS = "Mcp-Session-Id, WWW-Authenticate";
 function isLoopbackHost(host) {
   const bare = host.trim().replace(/^\[(.*)\]$/, "$1").toLowerCase();
   if (bare === "localhost" || bare === "::1") return true;
@@ -1187,24 +1380,39 @@ function sendJson(res, status, body, headers = {}) {
 }
 var rpcError = (res, status, message, headers) => sendJson(res, status, { jsonrpc: "2.0", error: { code: -32e3, message }, id: null }, headers);
 function hostnameOf(value) {
+  if (!value || /[@/?#\\\s\x00-\x1f\x7f]/.test(value)) return void 0;
+  let url;
   try {
-    return new URL(`http://${value}`).hostname;
+    url = new URL(`http://${value}`);
+  } catch {
+    return void 0;
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return void 0;
+  return url.hostname;
+}
+function originOf(value) {
+  const match = /^https?:\/\/(.*)$/i.exec(value);
+  if (!match || hostnameOf(match[1]) === void 0) return void 0;
+  try {
+    return new URL(value);
   } catch {
     return void 0;
   }
 }
-function loopbackRequest(req, issuer) {
+function corsOriginOf(value) {
+  const url = originOf(value.trim().replace(/\/$/, ""));
+  if (!url) throw new Error("--cors-origin must be one origin such as https://app.example (scheme, host and optional port only)");
+  return url.origin;
+}
+function loopbackRequest(req, issuer, corsOrigin) {
   const allowed = (hostname) => isLoopbackHost(hostname) || issuer !== void 0 && hostname === issuer.hostname;
-  const host = req.headers.host ? hostnameOf(req.headers.host) : void 0;
+  const host = typeof req.headers.host === "string" ? hostnameOf(req.headers.host) : void 0;
   if (!host || !allowed(host)) return false;
   const origin = req.headers.origin;
   if (origin === void 0) return true;
-  try {
-    const url = new URL(origin);
-    return isLoopbackHost(url.hostname) || issuer !== void 0 && url.origin === issuer.origin;
-  } catch {
-    return false;
-  }
+  const url = originOf(origin);
+  if (!url) return false;
+  return isLoopbackHost(url.hostname) || issuer !== void 0 && url.origin === issuer.origin || corsOrigin !== void 0 && url.origin === corsOrigin;
 }
 function calledTools(body) {
   const messages = Array.isArray(body) ? body : [body];
@@ -1255,7 +1463,7 @@ async function physicalPath(path) {
 async function declaredProfile(root) {
   let text;
   try {
-    text = await readFile(join2(root, "profile.json"), "utf8");
+    text = await readFile2(join2(root, "profile.json"), "utf8");
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return void 0;
     throw new Error(`Refusing to serve ${root}: its profile.json cannot be read`);
@@ -1312,6 +1520,7 @@ async function startHttpServer(opts) {
   if (profile?.id !== "personal" && profile?.id !== "cheil") throw new Error("HTTP MCP needs the session profile of the served home");
   if (typeof opts.isForeignPath !== "function") throw new Error("HTTP MCP needs the profile path guard of the served home");
   assertProfileAllowed(profile, Boolean(opts.allowCheilHttp));
+  const corsOrigin = opts.corsOrigin !== void 0 ? corsOriginOf(opts.corsOrigin) : void 0;
   const toolProfile = opts.toolProfile ?? env.EDU_MCP_PROFILE ?? "full";
   if (toolProfile !== "full" && toolProfile !== "memory") throw new Error("Unknown MCP tool profile; use full or memory");
   oauthDiscovery(env, "http://127.0.0.1/mcp");
@@ -1320,14 +1529,21 @@ async function startHttpServer(opts) {
   const served = await resolveServedBrain(cwd, env, project);
   await assertBrainsBelongToProfile(served.locations, profile, opts.isForeignPath, opts.instructionsPath ? [opts.instructionsPath] : []);
   const store = oauthOptions ? await OAuthStore.open(profile.home, oauthOptions.now ? { now: oauthOptions.now } : {}) : void 0;
+  const closeStore = () => store?.close().catch(() => void 0);
   const readonly = opts.policy.readonly;
-  if (!readonly) await openBrain(served.locations, { agent: identifyAgent({ env }) }).init(served.locations[0]);
+  try {
+    if (!readonly) await openBrain(served.locations, { agent: identifyAgent({ env }) }).init(served.locations[0]);
+  } catch (error) {
+    await closeStore();
+    throw error;
+  }
   const releaseCache = readonly ? suspendNoteCacheSaves() : () => void 0;
   let instructions;
   try {
     instructions = await loadInstructions({ explicit: opts.instructionsPath, fallback: served.eduMdPath });
   } catch (error) {
     releaseCache();
+    await closeStore();
     throw error;
   }
   const access = opts.policy.readonly ? "read-only" : opts.policy.writeFolders?.length ? `read-write in ${opts.policy.writeFolders.join(", ")}` : "read-write";
@@ -1349,7 +1565,18 @@ async function startHttpServer(opts) {
     ...opts.crewOptions ? { crewOptions: opts.crewOptions } : {}
   });
   const sessions = /* @__PURE__ */ new Map();
+  let reserved = 0;
+  const inflight = /* @__PURE__ */ new Set();
+  let closing = false;
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
+  const closeSession = (id, session) => {
+    sessions.delete(id);
+    void session.server.close().catch(() => void 0);
+  };
+  const grantChanged = (family, scope) => {
+    const keep = scope ? `oauth:${family}:${policyKey(grantPolicy(opts.policy, scope))}` : void 0;
+    for (const [id, session] of sessions) if (session.caller.startsWith(`oauth:${family}:`) && session.caller !== keep) closeSession(id, session);
+  };
   let discovery;
   let authServer;
   let issuerUrl;
@@ -1357,7 +1584,7 @@ async function startHttpServer(opts) {
     const parts = ['realm="edu"'];
     if (error) parts.push(`error="${error}"`);
     if (discovery) parts.push(`resource_metadata="${metadataUrl(discovery.resource)}"`);
-    if (authServer) parts.push(`scope="${SCOPE_READ}"`);
+    if (authServer) parts.push(`scope="${SCOPE_READ} ${SCOPE_OFFLINE}"`);
     return { "www-authenticate": `Bearer ${parts.join(", ")}` };
   };
   const identify = (req) => {
@@ -1371,59 +1598,101 @@ async function startHttpServer(opts) {
     return { key: `oauth:${grant.family}:${policyKey(policy)}`, policy, scope: grant.scope };
   };
   const handle = async (req, res) => {
-    if (loopback && !loopbackRequest(req, issuerUrl)) return rpcError(res, 403, "Forbidden: this server answers loopback requests only");
+    if (loopback && !loopbackRequest(req, issuerUrl, corsOrigin)) return rpcError(res, 403, "Forbidden: this server answers loopback requests only");
+    if (closing) return rpcError(res, 503, "Server is shutting down", { connection: "close" });
     const url2 = new URL(req.url ?? "/", "http://edu.invalid");
     const path = url2.pathname;
+    const method = req.method ?? "GET";
+    const cors = corsOrigin !== void 0 && req.headers.origin !== void 0 && originOf(req.headers.origin)?.origin === corsOrigin;
+    if (cors) {
+      res.setHeader("access-control-allow-origin", corsOrigin);
+      res.setHeader("access-control-expose-headers", CORS_EXPOSE_HEADERS);
+      res.setHeader("vary", "Origin");
+    }
+    if (method === "OPTIONS" && corsOrigin !== void 0) {
+      if (!cors) return sendJson(res, 403, { error: "origin_not_allowed" });
+      res.writeHead(204, {
+        "access-control-allow-methods": [...MCP_METHODS, "OPTIONS"].join(", "),
+        "access-control-allow-headers": CORS_ALLOW_HEADERS,
+        "access-control-max-age": "600",
+        "cache-control": "no-store"
+      });
+      return res.end();
+    }
     if (path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
       if (!discovery || req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 404, { error: "not_found" });
       return sendJson(res, 200, protectedResourceMetadata(discovery));
     }
     if (authServer?.handles(path)) return authServer.handle(req, res, url2);
     if (path !== MCP_PATH) return sendJson(res, 404, { error: "not_found" });
+    if (!MCP_METHODS.includes(method)) {
+      return rpcError(res, 405, "Method not allowed", { allow: [...MCP_METHODS, ...corsOrigin !== void 0 ? ["OPTIONS"] : []].join(", ") });
+    }
     const caller = identify(req);
     if (caller === void 0) return rpcError(res, 401, "Unauthorized", challenge());
     if (caller === "invalid") return rpcError(res, 401, "Unauthorized", challenge("invalid_token"));
+    const header = req.headers["mcp-session-id"];
+    const sessionId = Array.isArray(header) ? header[0] : header;
+    let session;
+    if (sessionId) {
+      session = sessions.get(sessionId);
+      if (!session || session.caller !== caller.key) return rpcError(res, 404, "Session not found");
+    } else if (method !== "POST") return rpcError(res, 400, "Bad Request: Mcp-Session-Id header is required");
     let parsed;
-    if (caller.scope && req.method === "POST" && !opts.policy.readonly) {
+    if (caller.scope && method === "POST" && !opts.policy.readonly) {
       const read = await readJsonBody(req);
       if (!read.ok) return sendJson(res, read.status, { jsonrpc: "2.0", error: { code: -32700, message: read.message }, id: null });
       parsed = { body: read.body };
       const scope = caller.scope;
-      const blocked = calledTools(read.body).find((tool) => !scopeAllowsTool(scope, tool));
+      const blocked = calledTools(read.body).find((tool) => !scopeAllowsTool(scope, tool, opts.policy));
       if (blocked) {
         return rpcError(res, 403, `Forbidden: ${blocked} needs the ${SCOPE_WRITE} scope`, {
-          "www-authenticate": `Bearer realm="edu", error="insufficient_scope", scope="${SCOPE_READ} ${SCOPE_WRITE}", resource_metadata="${metadataUrl(discovery.resource)}"`
+          "www-authenticate": `Bearer realm="edu", error="insufficient_scope", scope="${SCOPE_READ} ${SCOPE_WRITE} ${SCOPE_OFFLINE}", resource_metadata="${metadataUrl(discovery.resource)}"`
         });
       }
     }
-    const header = req.headers["mcp-session-id"];
-    const sessionId = Array.isArray(header) ? header[0] : header;
-    if (sessionId) {
-      const session = sessions.get(sessionId);
-      if (!session || session.caller !== caller.key) return rpcError(res, 404, "Session not found");
-      session.lastSeen = Date.now();
-      return session.transport.handleRequest(req, res, parsed?.body);
+    if (session) {
+      if (sessions.get(sessionId) !== session) return rpcError(res, 404, "Session not found");
+      const open3 = session;
+      open3.active += 1;
+      open3.lastSeen = Date.now();
+      res.once("close", () => {
+        open3.active -= 1;
+        open3.lastSeen = Date.now();
+      });
+      return open3.transport.handleRequest(req, res, parsed?.body);
     }
-    if (req.method !== "POST") return rpcError(res, 400, "Bad Request: Mcp-Session-Id header is required");
-    if (sessions.size >= MAX_HTTP_SESSIONS) return rpcError(res, 503, "Too many open MCP sessions; close one and retry");
-    const server = newServer(caller.policy);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key });
-      },
-      onsessionclosed: (id) => {
-        sessions.delete(id);
-      }
-    });
-    transport.onclose = () => {
-      if (transport.sessionId) sessions.delete(transport.sessionId);
-    };
-    await server.connect(transport);
-    await transport.handleRequest(req, res, parsed?.body);
-    if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+    if (sessions.size + reserved >= MAX_HTTP_SESSIONS) return rpcError(res, 503, "Too many open MCP sessions; close one and retry");
+    reserved += 1;
+    let initialized = false;
+    try {
+      const server = newServer(caller.policy);
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        onsessioninitialized: (id) => {
+          initialized = true;
+          reserved -= 1;
+          sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key, active: 0 });
+        },
+        onsessionclosed: (id) => {
+          sessions.delete(id);
+        }
+      });
+      transport.onclose = () => {
+        if (transport.sessionId) sessions.delete(transport.sessionId);
+      };
+      await server.connect(transport);
+      await transport.handleRequest(req, res, parsed?.body);
+      if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+    } finally {
+      if (!initialized) reserved -= 1;
+    }
   };
   const http = createServer((req, res) => {
+    if (req.method !== "GET" || !req.headers["mcp-session-id"]) {
+      inflight.add(res);
+      res.once("close", () => inflight.delete(res));
+    }
     handle(req, res).catch(() => {
       if (!res.headersSent) rpcError(res, 500, "Internal server error");
       else res.end();
@@ -1439,6 +1708,7 @@ async function startHttpServer(opts) {
     });
   } catch (error) {
     releaseCache();
+    await closeStore();
     throw error;
   }
   const address = http.address();
@@ -1451,7 +1721,7 @@ async function startHttpServer(opts) {
       const issuer = fixedIssuer ?? `http://${urlHost}:${boundPort}`;
       const resource = `${issuer}${MCP_PATH}`;
       issuerUrl = fixedIssuer ? new URL(fixedIssuer) : void 0;
-      discovery = { issuer, resource, scopes: SCOPES_SUPPORTED };
+      discovery = { issuer, resource, scopes: scopesSupported(profile, opts.policy) };
       authServer = new OAuthServer({
         issuer,
         resource,
@@ -1460,6 +1730,7 @@ async function startHttpServer(opts) {
         allowCheilHttp: Boolean(opts.allowCheilHttp),
         policy: opts.policy,
         store,
+        onGrantChanged: grantChanged,
         ...oauthOptions.now ? { now: oauthOptions.now } : {},
         ...oauthOptions.fetchClientMetadata ? { fetchClientMetadata: oauthOptions.fetchClientMetadata } : {}
       });
@@ -1468,14 +1739,14 @@ async function startHttpServer(opts) {
   } catch (error) {
     releaseCache();
     await new Promise((done) => http.close(() => done()));
+    await closeStore();
     throw error;
   }
   const sweep = setInterval(() => {
     const cutoff = Date.now() - idleMs;
     for (const [id, session] of sessions) {
-      if (session.lastSeen >= cutoff) continue;
-      sessions.delete(id);
-      void session.server.close().catch(() => void 0);
+      if (session.active > 0 || session.lastSeen >= cutoff) continue;
+      closeSession(id, session);
     }
   }, Math.min(idleMs, 6e4));
   sweep.unref();
@@ -1486,19 +1757,27 @@ async function startHttpServer(opts) {
     ...oauth ? { oauth } : {},
     sessionCount: () => sessions.size,
     async close() {
+      if (closing) return;
+      closing = true;
       clearInterval(sweep);
+      const closed = new Promise((done) => http.close(() => done()));
+      http.closeIdleConnections();
+      const deadline = Date.now() + (opts.drainMs ?? DRAIN_MS);
+      while (inflight.size && Date.now() < deadline) await new Promise((done) => setTimeout(done, 20));
       releaseCache();
       const open3 = [...sessions.values()];
       sessions.clear();
       await Promise.all(open3.map((session) => session.server.close().catch(() => void 0)));
       http.closeAllConnections();
-      await new Promise((done) => http.close(() => done()));
+      await closed;
+      await closeStore();
     }
   };
 }
 export {
   DEFAULT_HTTP_HOST,
   DEFAULT_HTTP_PORT,
+  DRAIN_MS,
   MAX_HTTP_SESSIONS,
   MCP_PATH,
   PROTECTED_RESOURCE_PATH,
@@ -1507,11 +1786,14 @@ export {
   assertBrainsBelongToProfile,
   assertProfileAllowed,
   builtInIssuer,
+  corsOriginOf,
+  hostnameOf,
   isLoopbackHost,
   metadataUrl,
   oauthDiscovery,
+  originOf,
   physicalPath,
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-KXXB2G6K.js.map
+//# sourceMappingURL=http-FR7HB5L7.js.map

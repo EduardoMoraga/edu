@@ -9,7 +9,8 @@
  *   fetched with an SSRF guard: no redirects, a size and time cap, and no private, loopback or link-local address);
  * - RFC 8707 resource indicators: tokens are bound to the canonical MCP URL and refused elsewhere;
  * - refresh tokens only with `offline_access`, rotated on every use; a reused refresh token revokes its family;
- * - RFC 7009 revocation.
+ * - RFC 7009 revocation;
+ * - client authentication `none`, `client_secret_post` and `client_secret_basic` (RFC 6749 §2.3.1).
  *
  * Nothing is ever auto-approved. The consent page shows the client, its redirect, the served profile and the access
  * it would get; approving needs the per-request CSRF token, the browser-binding cookie and the owner approval secret
@@ -26,7 +27,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { TOOL_ANNOTATIONS } from './tools/annotations.js';
-import { parseWriteFolders, type ToolPolicy } from './policy.js';
+import { parseWriteFolders, REFRESHING_READS, type ToolPolicy } from './policy.js';
 import { hashSecret, newSecret, type ClientAuthMethod, type OAuthStore, type TokenRecord } from './oauth-store.js';
 
 export const SCOPE_READ = 'edu:read';
@@ -34,7 +35,14 @@ export const SCOPE_WRITE = 'edu:write';
 export const SCOPE_OFFLINE = 'offline_access';
 const WRITE_FOLDER_PREFIX = 'edu:write:';
 const PROFILE_PREFIX = 'edu:profile:';
-export const SCOPES_SUPPORTED = [SCOPE_READ, SCOPE_WRITE, SCOPE_OFFLINE, `${PROFILE_PREFIX}personal`, `${PROFILE_PREFIX}cheil`];
+
+/**
+ * The scopes this server can actually grant, for RFC 8414 and RFC 9728 metadata: `edu:write` only when the server
+ * allows writes, and only the served profile. (`edu:write:<folder>` is a family, not one scope, so it is not listed.)
+ */
+export function scopesSupported(profile: { id: string }, policy: ToolPolicy): string[] {
+  return [SCOPE_READ, ...(policy.readonly ? [] : [SCOPE_WRITE]), SCOPE_OFFLINE, `${PROFILE_PREFIX}${profile.id}`];
+}
 
 export const AUTHORIZATION_SERVER_METADATA_PATH = '/.well-known/oauth-authorization-server';
 export const AUTHORIZE_PATH = '/oauth/authorize';
@@ -65,12 +73,36 @@ const CIMD_CACHE_MS = 5 * 60_000;
 const MAX_CIMD_CACHE = 64;
 
 const SUPPORTED_GRANTS = ['authorization_code', 'refresh_token'];
+const AUTH_METHODS: readonly ClientAuthMethod[] = ['none', 'client_secret_post', 'client_secret_basic'];
 const PKCE = /^[A-Za-z0-9\-._~]{43,128}$/;
 const SCOPE_TOKEN = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 
 /** An OAuth error response: `error`, `error_description`, and the HTTP status it goes out with. */
 export class OAuthError extends Error {
-  constructor(readonly code: string, description: string, readonly status = 400) { super(description); }
+  constructor(readonly code: string, description: string, readonly status = 400, readonly headers: Record<string, string> = {}) { super(description); }
+}
+
+const BASIC_CHALLENGE = { 'www-authenticate': 'Basic realm="edu"' };
+
+/**
+ * The client credentials of an `Authorization: Basic` header, or undefined when there is no such header. RFC 6749
+ * §2.3.1: the id and secret are form-urlencoded before base64, so they are decoded after the split. Any other
+ * Authorization scheme, or malformed Basic credentials, is refused.
+ */
+export function basicCredentials(header: string | string[] | undefined): { id: string; secret: string } | undefined {
+  if (header === undefined) return undefined;
+  const match = typeof header === 'string' ? /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(header.trim()) : null;
+  if (!match) throw new OAuthError('invalid_client', 'the Authorization header must carry HTTP Basic client credentials', 401, BASIC_CHALLENGE);
+  const decoded = Buffer.from(match[1]!, 'base64').toString('utf8');
+  const colon = decoded.indexOf(':');
+  const formDecode = (value: string) => decodeURIComponent(value.replace(/\+/g, ' '));
+  try {
+    if (colon < 1) throw new Error('no id');
+    const id = formDecode(decoded.slice(0, colon));
+    const secret = formDecode(decoded.slice(colon + 1));
+    if (!id || !secret) throw new Error('empty');
+    return { id, secret };
+  } catch { throw new OAuthError('invalid_client', 'malformed HTTP Basic client credentials', 401, BASIC_CHALLENGE); }
 }
 
 /** Throws unless the owner approval secret is long enough and holds no whitespace. Never echoes the value. */
@@ -139,7 +171,7 @@ export function parseScopes(raw: string | undefined): string[] {
       if (!out.includes(scope)) out.push(scope);
       continue;
     }
-    throw new OAuthError('invalid_scope', `unknown scope ${item}; supported: ${SCOPES_SUPPORTED.join(', ')}, ${WRITE_FOLDER_PREFIX}<folder>`);
+    throw new OAuthError('invalid_scope', `unknown scope ${item}; supported: ${SCOPE_READ}, ${SCOPE_WRITE}, ${WRITE_FOLDER_PREFIX}<folder>, ${SCOPE_OFFLINE}, ${PROFILE_PREFIX}<profile>`);
   }
   return out;
 }
@@ -192,10 +224,25 @@ export function grantPolicy(server: ToolPolicy, scope: readonly string[]): ToolP
   return scope.includes(SCOPE_WRITE) ? server : { readonly: true };
 }
 
-/** Whether a grant may run this tool, as far as scopes can tell (folders are the policy guard's job). */
-export function scopeAllowsTool(scope: readonly string[], tool: string): boolean {
-  if (TOOL_ANNOTATIONS[tool]?.readOnlyHint === true) return true;
-  return scope.includes(SCOPE_WRITE) || scopeFolders(scope).length > 0;
+/** Whether a policy lets this (known) tool run, as far as the policy guard decides without the tool's input. */
+function policyRuns(policy: ToolPolicy, tool: string): boolean {
+  const annotations = TOOL_ANNOTATIONS[tool]!;
+  const confined = Boolean(policy.writeFolders?.length);
+  // Crew-refreshing reads and agent tools have effects no folder can confine: they need the full write policy.
+  if (REFRESHING_READS.has(tool) || annotations.destructiveHint) return !policy.readonly && !confined;
+  return annotations.readOnlyHint || !policy.readonly;
+}
+
+/**
+ * Whether a call needs no step-up: false only when this grant's scope is what refuses the tool and `edu:write`
+ * would let it run on this server. Anything else is the server's to answer (an unknown tool, `edu_project_use` on a
+ * locked HTTP workspace, a tool this server refuses whatever the scope, folder checks), never a 403 asking for a
+ * scope that would not help.
+ */
+export function scopeAllowsTool(scope: readonly string[], tool: string, server: ToolPolicy): boolean {
+  if (!TOOL_ANNOTATIONS[tool] || tool === 'edu_project_use') return true;
+  if (policyRuns(grantPolicy(server, scope), tool)) return true;
+  return !policyRuns(grantPolicy(server, [SCOPE_READ, SCOPE_WRITE]), tool);
 }
 
 /** Private, loopback, link-local, shared, documentation, multicast and reserved ranges: never fetched. */
@@ -252,6 +299,8 @@ export interface MetadataFetchOptions {
   lookup?: (hostname: string) => Promise<LookupAddress[]>;
   timeoutMs?: number;
   maxBytes?: number;
+  /** The HTTPS request function (tests inject a slow server). */
+  request?: typeof httpsRequest;
 }
 
 const defaultLookup = (hostname: string) => new Promise<LookupAddress[]>((done, fail) => {
@@ -285,8 +334,10 @@ export async function fetchClientMetadataDocument(clientId: string, opts: Metada
       else callback(null, addresses[0]!.address, addresses[0]!.family);
     }, (error: Error) => callback(error as NodeJS.ErrnoException, '', 0));
   };
+  const timeoutMs = opts.timeoutMs ?? CIMD_TIMEOUT_MS;
+  let deadline: NodeJS.Timeout | undefined;
   const body = await new Promise<string>((done, fail) => {
-    const req = httpsRequest(url, { method: 'GET', lookup: guardedLookup, headers: { accept: 'application/json' }, timeout: opts.timeoutMs ?? CIMD_TIMEOUT_MS }, (res) => {
+    const req = (opts.request ?? httpsRequest)(url, { method: 'GET', lookup: guardedLookup, headers: { accept: 'application/json' }, timeout: timeoutMs }, (res) => {
       if (res.statusCode !== 200) { res.resume(); fail(new OAuthError('invalid_client', `client metadata answered HTTP ${res.statusCode ?? 0} (redirects are not followed)`)); return; }
       let size = 0;
       const chunks: Buffer[] = [];
@@ -298,10 +349,13 @@ export async function fetchClientMetadataDocument(clientId: string, opts: Metada
       res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
       res.on('error', () => fail(new OAuthError('invalid_client', 'client metadata could not be read')));
     });
-    req.on('timeout', () => { req.destroy(); fail(new OAuthError('invalid_client', 'client metadata fetch timed out')); });
+    // `timeout` only fires on an idle socket; a server dripping one byte at a time is stopped by this total deadline.
+    const timedOut = () => { req.destroy(); fail(new OAuthError('invalid_client', 'client metadata fetch timed out')); };
+    deadline = setTimeout(timedOut, timeoutMs);
+    req.on('timeout', timedOut);
     req.on('error', (error) => fail(error instanceof OAuthError ? error : new OAuthError('invalid_client', 'client metadata could not be fetched')));
     req.end();
-  });
+  }).finally(() => clearTimeout(deadline));
   try { return JSON.parse(body); }
   catch { throw new OAuthError('invalid_client', 'client metadata is not JSON'); }
 }
@@ -408,6 +462,8 @@ interface CodeRecord {
   expiresAt: number;
   used: boolean;
   family?: string;
+  /** A replay arrived while the code's tokens were being saved: the code stays consumed even if the save fails. */
+  replayed?: boolean;
 }
 
 /** An authenticated OAuth access token: its family (one authorization) and granted scope. */
@@ -427,6 +483,11 @@ export interface OAuthServerOptions {
   now?: () => number;
   /** Replaces the guarded CIMD fetch (tests). Returns the parsed document. */
   fetchClientMetadata?: (clientId: string) => Promise<unknown>;
+  /**
+   * Called once a grant changed in the store: `scope` undefined when its tokens were revoked, else the scope it now
+   * carries (after a refresh). The HTTP server closes the sessions the grant no longer covers.
+   */
+  onGrantChanged?: (family: string, scope?: readonly string[]) => void;
 }
 
 type Params = URLSearchParams;
@@ -474,7 +535,7 @@ function json(res: ServerResponse, status: number, body: unknown, headers: Recor
 }
 
 function oauthError(res: ServerResponse, error: OAuthError): void {
-  json(res, error.status, { error: error.code, error_description: error.message });
+  json(res, error.status, { error: error.code, error_description: error.message }, error.headers);
 }
 
 export class OAuthServer {
@@ -504,9 +565,9 @@ export class OAuthServer {
       response_modes_supported: ['query'],
       grant_types_supported: SUPPORTED_GRANTS,
       code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
-      revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
-      scopes_supported: SCOPES_SUPPORTED,
+      token_endpoint_auth_methods_supported: [...AUTH_METHODS],
+      revocation_endpoint_auth_methods_supported: [...AUTH_METHODS],
+      scopes_supported: scopesSupported(this.opts.profile, this.opts.policy),
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     };
@@ -745,19 +806,32 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     this.redirectWith(res, 303, pending.redirectUri, { code, state: pending.state });
   }
 
-  /** Client authentication at the token and revocation endpoints: `none` or `client_secret_post`. */
+  /**
+   * Client authentication at the token and revocation endpoints: `none`, `client_secret_post` or
+   * `client_secret_basic`. A client must use the method it registered, and exactly one: Basic credentials and a form
+   * `client_secret` together are refused (RFC 6749 §2.3).
+   */
   private async authenticateClient(req: IncomingMessage, form: Params): Promise<ResolvedClient> {
-    if (req.headers.authorization) throw new OAuthError('invalid_client', 'use client_secret_post or none; HTTP authentication is not supported', 401);
-    const clientId = single(form, 'client_id');
-    if (!clientId) throw new OAuthError('invalid_client', 'client_id is missing', 401);
+    const basic = basicCredentials(req.headers.authorization);
+    const formId = single(form, 'client_id');
+    const formSecret = single(form, 'client_secret');
+    if (basic && formSecret !== undefined) throw new OAuthError('invalid_request', 'send client credentials once: HTTP Basic or client_secret, not both');
+    if (basic && formId !== undefined && formId !== basic.id) throw new OAuthError('invalid_client', 'client_id does not match the HTTP Basic credentials', 401, BASIC_CHALLENGE);
+    const clientId = basic?.id ?? formId;
+    const challenge = basic ? BASIC_CHALLENGE : undefined;
+    if (!clientId) throw new OAuthError('invalid_client', 'client_id is missing', 401, challenge);
     let client: ResolvedClient | undefined;
     try { client = await this.resolveClient(clientId); }
-    catch (error) { if (error instanceof OAuthError) throw new OAuthError('invalid_client', error.message, 401); throw error; }
-    if (!client) throw new OAuthError('invalid_client', 'unknown client', 401);
-    const secret = single(form, 'client_secret');
-    if (client.authMethod === 'client_secret_post') {
-      if (!secret || !client.secretHash || !sameHash(client.secretHash, secret)) throw new OAuthError('invalid_client', 'client authentication failed', 401);
-    } else if (secret !== undefined) throw new OAuthError('invalid_client', 'this is a public client; send no client_secret', 401);
+    catch (error) { if (error instanceof OAuthError) throw new OAuthError('invalid_client', error.message, 401, challenge); throw error; }
+    if (!client) throw new OAuthError('invalid_client', 'unknown client', 401, challenge);
+    const used: ClientAuthMethod = basic ? 'client_secret_basic' : formSecret !== undefined ? 'client_secret_post' : 'none';
+    if (client.authMethod === 'none') {
+      if (used !== 'none') throw new OAuthError('invalid_client', 'this is a public client; send no client secret', 401, challenge);
+      return client;
+    }
+    if (used !== client.authMethod) throw new OAuthError('invalid_client', `this client authenticates with ${client.authMethod}`, 401, client.authMethod === 'client_secret_basic' ? BASIC_CHALLENGE : undefined);
+    const secret = basic?.secret ?? formSecret ?? '';
+    if (!client.secretHash || !sameHash(client.secretHash, secret)) throw new OAuthError('invalid_client', 'client authentication failed', 401, challenge);
     return client;
   }
 
@@ -794,7 +868,8 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       if (!record) throw new OAuthError('invalid_grant', 'unknown or expired authorization code');
       if (record.used) {
         // RFC 6749 §4.1.2: a replayed code revokes what it already issued.
-        if (record.family) await this.opts.store.revokeFamily(record.family);
+        record.replayed = true;
+        if (record.family) await this.revokeGrant(record.family);
         throw new OAuthError('invalid_grant', 'authorization code was already used; the tokens it issued are revoked');
       }
       if (record.expiresAt <= this.now()) { this.codes.delete(key); throw new OAuthError('invalid_grant', 'authorization code expired'); }
@@ -807,7 +882,13 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       record.used = true;
       record.family = newSecret('fam_', 16);
       const { body, entries } = this.issue(client, record.family, record.scope, record.resource);
-      await this.opts.store.addTokens(entries);
+      try { await this.opts.store.addTokens(entries); }
+      catch {
+        // Nothing was issued, so the code is not spent: the client may retry. Unless a replay was seen meanwhile.
+        if (record.replayed) this.codes.delete(key);
+        else { record.used = false; delete record.family; }
+        throw new OAuthError('server_error', 'the tokens could not be saved; try again', 500);
+      }
       return json(res, 200, body);
     }
     if (grantType === 'refresh_token') {
@@ -836,7 +917,11 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
         },
       });
       if (outcome.status === 'unknown') throw new OAuthError('invalid_grant', 'unknown, expired or revoked refresh token');
-      if (outcome.status === 'reused') throw new OAuthError('invalid_grant', 'refresh token reuse detected; every token of this authorization is revoked');
+      if (outcome.status === 'reused') {
+        this.opts.onGrantChanged?.(outcome.family);
+        throw new OAuthError('invalid_grant', 'refresh token reuse detected; every token of this authorization is revoked');
+      }
+      this.opts.onGrantChanged?.(outcome.record.family, String(body.scope).split(' '));
       return json(res, 200, body);
     }
     throw new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token');
@@ -851,38 +936,52 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     const record = this.opts.store.token(value);
     // RFC 7009 §2.2: an unknown token, or another client's, still answers 200 and changes nothing.
     if (record && record.client_id === client.id) {
-      if (record.kind === 'refresh') await this.opts.store.revokeFamily(record.family);
-      else await this.opts.store.revokeToken(value);
+      if (record.kind === 'refresh') await this.revokeGrant(record.family);
+      else {
+        await this.opts.store.revokeToken(value);
+        // The sessions this token opened belong to its grant: they close with it.
+        this.opts.onGrantChanged?.(record.family);
+      }
     }
     res.writeHead(200, NO_STORE);
     res.end();
   }
 
+  /** Revokes every token of a grant, then lets the HTTP server close its sessions. */
+  private async revokeGrant(family: string): Promise<void> {
+    await this.opts.store.revokeFamily(family);
+    this.opts.onGrantChanged?.(family);
+  }
+
   private async register(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!isJson(req)) throw new OAuthError('invalid_client_metadata', 'send application/json');
-    if (this.opts.store.clientCount() >= MAX_CLIENTS) throw new OAuthError('invalid_client_metadata', `this server holds its maximum of ${MAX_CLIENTS} registered clients`, 403);
+    const full = () => new OAuthError('invalid_client_metadata', `this server holds its maximum of ${MAX_CLIENTS} registered clients`, 403);
+    if (this.opts.store.clientCount() >= MAX_CLIENTS) throw full();
     let meta: Record<string, unknown>;
     try { meta = JSON.parse(await readBody(req, MAX_REGISTRATION_BYTES)) as Record<string, unknown>; }
     catch (error) { if (error instanceof OAuthError) throw error; throw new OAuthError('invalid_client_metadata', 'body is not JSON'); }
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new OAuthError('invalid_client_metadata', 'body must be a JSON object');
     const redirectUris = redirectUrisOf(meta.redirect_uris);
     const method = meta.token_endpoint_auth_method ?? 'none';
-    if (method !== 'none' && method !== 'client_secret_post') throw new OAuthError('invalid_client_metadata', 'token_endpoint_auth_method must be none or client_secret_post');
+    if (!AUTH_METHODS.includes(method as ClientAuthMethod)) throw new OAuthError('invalid_client_metadata', `token_endpoint_auth_method must be one of ${AUTH_METHODS.join(', ')}`);
+    const authMethod = method as ClientAuthMethod;
     if (meta.response_types !== undefined && (!Array.isArray(meta.response_types) || meta.response_types.some(item => item !== 'code'))) {
       throw new OAuthError('invalid_client_metadata', 'response_types must be ["code"]');
     }
     const grantTypes = grantTypesOf(meta.grant_types, 'invalid_client_metadata');
     const name = cleanName(meta.client_name);
     const clientId = newSecret('edu_client_', 16);
-    const secret = method === 'client_secret_post' ? newSecret('edu_cs_') : undefined;
+    const secret = authMethod === 'none' ? undefined : newSecret('edu_cs_');
     const issuedAt = Math.floor(this.now() / 1000);
-    await this.opts.store.addClient({
+    // The cap is checked again under the store lock: concurrent registrations cannot all pass the check above.
+    const added = await this.opts.store.addClient({
       client_id: clientId, ...(secret ? { client_secret_hash: hashSecret(secret) } : {}), redirect_uris: redirectUris,
-      ...(name ? { client_name: name } : {}), token_endpoint_auth_method: method, grant_types: grantTypes, issued_at: issuedAt,
-    });
+      ...(name ? { client_name: name } : {}), token_endpoint_auth_method: authMethod, grant_types: grantTypes, issued_at: issuedAt,
+    }, MAX_CLIENTS);
+    if (!added) throw full();
     json(res, 201, {
       client_id: clientId, ...(secret ? { client_secret: secret, client_secret_expires_at: 0 } : {}), client_id_issued_at: issuedAt,
-      redirect_uris: redirectUris, ...(name ? { client_name: name } : {}), token_endpoint_auth_method: method, grant_types: grantTypes, response_types: ['code'],
+      redirect_uris: redirectUris, ...(name ? { client_name: name } : {}), token_endpoint_auth_method: authMethod, grant_types: grantTypes, response_types: ['code'],
     });
   }
 }

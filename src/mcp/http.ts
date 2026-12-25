@@ -15,7 +15,9 @@
  *   oauth.ts), EDU_OAUTH_ISSUER alone only points clients at an external one;
  * - with `oauth`, every `/mcp` request needs a Bearer token (an OAuth access token, or the configured static token),
  *   loopback included; an OAuth session runs with the grant's scopes, never wider than the server's policy, and is
- *   bound to that grant: another token's requests cannot join it.
+ *   bound to that grant: another token's requests cannot join it, and revoking or narrowing the grant closes it;
+ * - Host and Origin must be a bare host (no credentials, path, query or fragment): `evil@127.0.0.1` is refused;
+ * - CORS is off unless `corsOrigin` names the one browser origin allowed to call the endpoint.
  *
  * Each MCP session gets its own server instance (its own Edu session state) over one shared, locked workspace:
  * MCP roots name folders on the client's machine, so they never rebind the brain here.
@@ -37,7 +39,7 @@ import type { CrewOptions } from '../crew/index.js';
 import { getCapabilities } from '../release/capabilities.js';
 import { bearerToken, loadToken, secretsMatch, type TokenSource } from './auth.js';
 import { loadInstructions } from './instructions.js';
-import { grantPolicy, OAuthServer, SCOPE_READ, SCOPE_WRITE, SCOPES_SUPPORTED, scopeAllowsTool, validateApprovalSecret } from './oauth.js';
+import { grantPolicy, OAuthServer, SCOPE_OFFLINE, SCOPE_READ, SCOPE_WRITE, scopeAllowsTool, scopesSupported, validateApprovalSecret } from './oauth.js';
 import { newSecret, OAuthStore } from './oauth-store.js';
 import type { ToolPolicy } from './policy.js';
 import { selectWorkspace } from './projects.js';
@@ -50,6 +52,11 @@ export const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource';
 /** Concurrent MCP sessions one server holds; more get 503 until one closes or idles out. */
 export const MAX_HTTP_SESSIONS = 16;
 export const SESSION_IDLE_MS = 30 * 60_000;
+/** How long `close()` waits for requests in flight before it cuts them off. */
+export const DRAIN_MS = 5_000;
+const MCP_METHODS = ['GET', 'POST', 'DELETE'];
+const CORS_ALLOW_HEADERS = 'authorization, content-type, mcp-session-id, mcp-protocol-version, last-event-id';
+const CORS_EXPOSE_HEADERS = 'Mcp-Session-Id, WWW-Authenticate';
 
 /** The session profile being served, as `loadSessionProfile` returns it. */
 export interface ServedProfile { readonly id: 'personal' | 'cheil'; readonly home: string }
@@ -82,6 +89,10 @@ export interface HttpServerOptions {
   crewOptions?: CrewOptions;
   /** Runs Edu's built-in OAuth 2.1 authorization server (`--oauth`). Off by default. */
   oauth?: HttpOAuthOptions;
+  /** `--cors-origin`: the one browser origin (e.g. https://inspector.example) allowed cross-origin calls. Off by default. */
+  corsOrigin?: string;
+  /** Tests: how long `close()` waits for requests in flight. */
+  drainMs?: number;
 }
 
 export interface HttpOAuthOptions {
@@ -199,25 +210,49 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: R
 const rpcError = (res: ServerResponse, status: number, message: string, headers?: Record<string, string>) =>
   sendJson(res, status, { jsonrpc: '2.0', error: { code: -32000, message }, id: null }, headers);
 
-function hostnameOf(value: string): string | undefined {
-  try { return new URL(`http://${value}`).hostname; }
+/**
+ * The hostname of a bare `host[:port]` (a Host header, or an origin's authority), or undefined for anything else.
+ * The URL parser alone is not enough: `evil@127.0.0.1` parses with hostname 127.0.0.1, so userinfo, paths, queries,
+ * fragments, backslashes, whitespace and control characters are refused before parsing, and checked again after.
+ */
+export function hostnameOf(value: string): string | undefined {
+  if (!value || /[@/?#\\\s\x00-\x1f\x7f]/.test(value)) return undefined;
+  let url: URL;
+  try { url = new URL(`http://${value}`); }
   catch { return undefined; }
+  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return undefined;
+  return url.hostname;
+}
+
+/** A browser Origin (`scheme://host[:port]`, http or https) as a URL, or undefined when it is anything else. */
+export function originOf(value: string): URL | undefined {
+  const match = /^https?:\/\/(.*)$/i.exec(value);
+  if (!match || hostnameOf(match[1]!) === undefined) return undefined;
+  try { return new URL(value); }
+  catch { return undefined; }
+}
+
+/** Validates `--cors-origin`: one http(s) origin, no path, query, fragment or credentials. Returns its canonical form. */
+export function corsOriginOf(value: string): string {
+  const url = originOf(value.trim().replace(/\/$/, ''));
+  if (!url) throw new Error('--cors-origin must be one origin such as https://app.example (scheme, host and optional port only)');
+  return url.origin;
 }
 
 /**
  * On a loopback bind, a request must also name loopback (Host, and Origin when a browser sends one). With an
- * `--oauth-issuer`, a TLS proxy in front of the loopback port forwards the issuer's own host, which is allowed too.
+ * `--oauth-issuer`, a TLS proxy in front of the loopback port forwards the issuer's own host, which is allowed too;
+ * with `--cors-origin`, that origin may call too.
  */
-function loopbackRequest(req: IncomingMessage, issuer?: URL): boolean {
+function loopbackRequest(req: IncomingMessage, issuer?: URL, corsOrigin?: string): boolean {
   const allowed = (hostname: string) => isLoopbackHost(hostname) || (issuer !== undefined && hostname === issuer.hostname);
-  const host = req.headers.host ? hostnameOf(req.headers.host) : undefined;
+  const host = typeof req.headers.host === 'string' ? hostnameOf(req.headers.host) : undefined;
   if (!host || !allowed(host)) return false;
   const origin = req.headers.origin;
   if (origin === undefined) return true;
-  try {
-    const url = new URL(origin);
-    return isLoopbackHost(url.hostname) || (issuer !== undefined && url.origin === issuer.origin);
-  } catch { return false; }
+  const url = originOf(origin);
+  if (!url) return false;
+  return isLoopbackHost(url.hostname) || (issuer !== undefined && url.origin === issuer.origin) || (corsOrigin !== undefined && url.origin === corsOrigin);
 }
 
 /** The tool names a JSON-RPC body (one message or a batch) calls. */
@@ -338,7 +373,14 @@ interface Caller { key: string; policy: ToolPolicy; scope?: readonly string[] }
 /** A stable spelling of a policy, for session binding. */
 const policyKey = (policy: ToolPolicy) => JSON.stringify([policy.readonly, [...(policy.writeFolders ?? [])].sort()]);
 
-interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number; caller: string }
+interface Session {
+  transport: StreamableHTTPServerTransport;
+  server: McpServer;
+  lastSeen: number;
+  caller: string;
+  /** Requests and streams of this session still open: a session in use is never idled out. */
+  active: number;
+}
 
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
 export async function startHttpServer(opts: HttpServerOptions): Promise<RunningHttpServer> {
@@ -362,6 +404,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   if (profile?.id !== 'personal' && profile?.id !== 'cheil') throw new Error('HTTP MCP needs the session profile of the served home');
   if (typeof opts.isForeignPath !== 'function') throw new Error('HTTP MCP needs the profile path guard of the served home');
   assertProfileAllowed(profile, Boolean(opts.allowCheilHttp));
+  const corsOrigin = opts.corsOrigin !== undefined ? corsOriginOf(opts.corsOrigin) : undefined;
   const toolProfile = opts.toolProfile ?? env.EDU_MCP_PROFILE ?? 'full';
   if (toolProfile !== 'full' && toolProfile !== 'memory') throw new Error('Unknown MCP tool profile; use full or memory');
   // Validate OAuth settings before listening; the resource default needs the bound port, so it is computed again below.
@@ -373,14 +416,17 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   // Before anything is created, read or bound: a personal server never reaches a Cheil brain, and the reverse.
   await assertBrainsBelongToProfile(served.locations, profile, opts.isForeignPath, opts.instructionsPath ? [opts.instructionsPath] : []);
   // The OAuth store sits in the Edu home, never in a brain; a corrupt or over-shared one stops the server here.
+  // It is also locked: a second OAuth server on this home is refused here.
   const store = oauthOptions ? await OAuthStore.open(profile.home, oauthOptions.now ? { now: oauthOptions.now } : {}) : undefined;
+  const closeStore = () => store?.close().catch(() => undefined);
   // A read-only server writes nothing: no brain initialization and no note-cache saves while it runs.
   const readonly = opts.policy.readonly;
-  if (!readonly) await openBrain(served.locations, { agent: identifyAgent({ env }) }).init(served.locations[0]!);
+  try { if (!readonly) await openBrain(served.locations, { agent: identifyAgent({ env }) }).init(served.locations[0]!); }
+  catch (error) { await closeStore(); throw error; }
   const releaseCache = readonly ? suspendNoteCacheSaves() : () => undefined;
   let instructions: string | undefined;
   try { instructions = await loadInstructions({ explicit: opts.instructionsPath, fallback: served.eduMdPath }); }
-  catch (error) { releaseCache(); throw error; }
+  catch (error) { releaseCache(); await closeStore(); throw error; }
   const access = opts.policy.readonly ? 'read-only' : opts.policy.writeFolders?.length ? `read-write in ${opts.policy.writeFolders.join(', ')}` : 'read-write';
   const capabilities = () => {
     const base = getCapabilities();
@@ -393,7 +439,21 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   });
 
   const sessions = new Map<string, Session>();
+  /** Sessions being initialized: they hold a slot before their first await, so the cap cannot be overrun. */
+  let reserved = 0;
+  /** Requests in flight (not idle SSE streams): `close()` lets them finish. */
+  const inflight = new Set<ServerResponse>();
+  let closing = false;
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
+  const closeSession = (id: string, session: Session) => {
+    sessions.delete(id);
+    void session.server.close().catch(() => undefined);
+  };
+  /** A grant was revoked (scope undefined) or now carries `scope`: its sessions that no live token covers close. */
+  const grantChanged = (family: string, scope?: readonly string[]) => {
+    const keep = scope ? `oauth:${family}:${policyKey(grantPolicy(opts.policy, scope))}` : undefined;
+    for (const [id, session] of sessions) if (session.caller.startsWith(`oauth:${family}:`) && session.caller !== keep) closeSession(id, session);
+  };
   let discovery: OAuthDiscovery | undefined;
   let authServer: OAuthServer | undefined;
   let issuerUrl: URL | undefined;
@@ -401,7 +461,8 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     const parts = ['realm="edu"'];
     if (error) parts.push(`error="${error}"`);
     if (discovery) parts.push(`resource_metadata="${metadataUrl(discovery.resource)}"`);
-    if (authServer) parts.push(`scope="${SCOPE_READ}"`);
+    // offline_access too: a client that may refresh asks for it up front instead of re-consenting every hour.
+    if (authServer) parts.push(`scope="${SCOPE_READ} ${SCOPE_OFFLINE}"`);
     return { 'www-authenticate': `Bearer ${parts.join(', ')}` };
   };
 
@@ -420,63 +481,108 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
-    if (loopback && !loopbackRequest(req, issuerUrl)) return rpcError(res, 403, 'Forbidden: this server answers loopback requests only');
+    if (loopback && !loopbackRequest(req, issuerUrl, corsOrigin)) return rpcError(res, 403, 'Forbidden: this server answers loopback requests only');
+    if (closing) return rpcError(res, 503, 'Server is shutting down', { connection: 'close' });
     const url = new URL(req.url ?? '/', 'http://edu.invalid');
     const path = url.pathname;
+    const method = req.method ?? 'GET';
+    // CORS only for the configured origin; any other cross-origin page gets no CORS headers, so its browser blocks it.
+    const cors = corsOrigin !== undefined && req.headers.origin !== undefined && originOf(req.headers.origin)?.origin === corsOrigin;
+    if (cors) {
+      res.setHeader('access-control-allow-origin', corsOrigin);
+      res.setHeader('access-control-expose-headers', CORS_EXPOSE_HEADERS);
+      res.setHeader('vary', 'Origin');
+    }
+    if (method === 'OPTIONS' && corsOrigin !== undefined) {
+      if (!cors) return sendJson(res, 403, { error: 'origin_not_allowed' });
+      res.writeHead(204, {
+        'access-control-allow-methods': [...MCP_METHODS, 'OPTIONS'].join(', '), 'access-control-allow-headers': CORS_ALLOW_HEADERS,
+        'access-control-max-age': '600', 'cache-control': 'no-store',
+      });
+      return res.end();
+    }
     if (path === PROTECTED_RESOURCE_PATH || path === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
       if (!discovery || (req.method !== 'GET' && req.method !== 'HEAD')) return sendJson(res, 404, { error: 'not_found' });
       return sendJson(res, 200, protectedResourceMetadata(discovery));
     }
     if (authServer?.handles(path)) return authServer.handle(req, res, url);
     if (path !== MCP_PATH) return sendJson(res, 404, { error: 'not_found' });
+    if (!MCP_METHODS.includes(method)) {
+      return rpcError(res, 405, 'Method not allowed', { allow: [...MCP_METHODS, ...(corsOrigin !== undefined ? ['OPTIONS'] : [])].join(', ') });
+    }
     const caller = identify(req);
     if (caller === undefined) return rpcError(res, 401, 'Unauthorized', challenge());
     // RFC 6750 §3.1: a token that was presented but is unknown, expired, revoked or for another resource.
     if (caller === 'invalid') return rpcError(res, 401, 'Unauthorized', challenge('invalid_token'));
 
-    // Step-up (MCP authorization, RFC 6750 insufficient_scope): a read-only grant calling a write tool on a server
-    // that allows writes is told which scope to ask for. On a read-only server the policy guard answers instead.
-    let parsed: { body: unknown } | undefined;
-    if (caller.scope && req.method === 'POST' && !opts.policy.readonly) {
-      const read = await readJsonBody(req);
-      if (!read.ok) return sendJson(res, read.status, { jsonrpc: '2.0', error: { code: -32700, message: read.message }, id: null });
-      parsed = { body: read.body };
-      const scope = caller.scope;
-      const blocked = calledTools(read.body).find(tool => !scopeAllowsTool(scope, tool));
-      if (blocked) {
-        return rpcError(res, 403, `Forbidden: ${blocked} needs the ${SCOPE_WRITE} scope`, {
-          'www-authenticate': `Bearer realm="edu", error="insufficient_scope", scope="${SCOPE_READ} ${SCOPE_WRITE}", resource_metadata="${metadataUrl(discovery!.resource)}"`,
-        });
-      }
-    }
-
+    // The session comes first, before any body is read: an unknown or foreign session costs no parsing.
     const header = req.headers['mcp-session-id'];
     const sessionId = Array.isArray(header) ? header[0] : header;
+    let session: Session | undefined;
     if (sessionId) {
-      const session = sessions.get(sessionId);
+      session = sessions.get(sessionId);
       // A session belongs to the caller that opened it, with the policy it was opened with: another grant cannot even
       // learn it exists, and a token whose policy changed (a narrower refresh) must start a new session (MCP clients
       // re-initialize on 404), which then runs with the narrower policy.
       if (!session || session.caller !== caller.key) return rpcError(res, 404, 'Session not found');
-      session.lastSeen = Date.now();
-      return session.transport.handleRequest(req, res, parsed?.body);
+    } else if (method !== 'POST') return rpcError(res, 400, 'Bad Request: Mcp-Session-Id header is required');
+
+    // Step-up (MCP authorization, RFC 6750 insufficient_scope): a grant calling a tool that only `edu:write` would
+    // let run is told which scope to ask for. On a read-only server the policy guard answers instead.
+    let parsed: { body: unknown } | undefined;
+    if (caller.scope && method === 'POST' && !opts.policy.readonly) {
+      const read = await readJsonBody(req);
+      if (!read.ok) return sendJson(res, read.status, { jsonrpc: '2.0', error: { code: -32700, message: read.message }, id: null });
+      parsed = { body: read.body };
+      const scope = caller.scope;
+      const blocked = calledTools(read.body).find(tool => !scopeAllowsTool(scope, tool, opts.policy));
+      if (blocked) {
+        return rpcError(res, 403, `Forbidden: ${blocked} needs the ${SCOPE_WRITE} scope`, {
+          'www-authenticate': `Bearer realm="edu", error="insufficient_scope", scope="${SCOPE_READ} ${SCOPE_WRITE} ${SCOPE_OFFLINE}", resource_metadata="${metadataUrl(discovery!.resource)}"`,
+        });
+      }
     }
-    if (req.method !== 'POST') return rpcError(res, 400, 'Bad Request: Mcp-Session-Id header is required');
-    if (sessions.size >= MAX_HTTP_SESSIONS) return rpcError(res, 503, 'Too many open MCP sessions; close one and retry');
-    const server = newServer(caller.policy);
-    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => { sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key }); },
-      onsessionclosed: (id) => { sessions.delete(id); },
-    });
-    transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
-    await server.connect(transport);
-    await transport.handleRequest(req, res, parsed?.body);
-    // Anything but a successful initialize leaves no session behind.
-    if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+
+    if (session) {
+      // Re-checked after the body read: the session may have been closed (revoked grant, idle sweep) meanwhile.
+      if (sessions.get(sessionId!) !== session) return rpcError(res, 404, 'Session not found');
+      const open = session;
+      open.active += 1;
+      open.lastSeen = Date.now();
+      res.once('close', () => { open.active -= 1; open.lastSeen = Date.now(); });
+      return open.transport.handleRequest(req, res, parsed?.body);
+    }
+    // The slot is taken before the first await, so concurrent initializes cannot overrun the cap.
+    if (sessions.size + reserved >= MAX_HTTP_SESSIONS) return rpcError(res, 503, 'Too many open MCP sessions; close one and retry');
+    reserved += 1;
+    let initialized = false;
+    try {
+      const server = newServer(caller.policy);
+      const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        onsessioninitialized: (id) => {
+          initialized = true;
+          reserved -= 1;
+          sessions.set(id, { transport, server, lastSeen: Date.now(), caller: caller.key, active: 0 });
+        },
+        onsessionclosed: (id) => { sessions.delete(id); },
+      });
+      transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
+      await server.connect(transport);
+      await transport.handleRequest(req, res, parsed?.body);
+      // Anything but a successful initialize leaves no session behind.
+      if (!transport.sessionId || !sessions.has(transport.sessionId)) await server.close();
+    } finally {
+      if (!initialized) reserved -= 1;
+    }
   };
 
   const http = createServer((req, res) => {
+    // Every request but an SSE stream (a GET on a session, open until the client leaves) counts as in flight.
+    if (req.method !== 'GET' || !req.headers['mcp-session-id']) {
+      inflight.add(res);
+      res.once('close', () => inflight.delete(res));
+    }
     handle(req, res).catch(() => {
       // Never echo request details (headers carry the token).
       if (!res.headersSent) rpcError(res, 500, 'Internal server error');
@@ -489,7 +595,7 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       http.once('error', rejectListen);
       http.listen(port, host, () => { http.off('error', rejectListen); resolveListen(); });
     });
-  } catch (error) { releaseCache(); throw error; }
+  } catch (error) { releaseCache(); await closeStore(); throw error; }
   const address = http.address();
   const boundPort = typeof address === 'object' && address ? address.port : port;
   const urlHost = isIP(host) === 6 ? `[${host}]` : host;
@@ -500,22 +606,21 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
       const issuer = fixedIssuer ?? `http://${urlHost}:${boundPort}`;
       const resource = `${issuer}${MCP_PATH}`;
       issuerUrl = fixedIssuer ? new URL(fixedIssuer) : undefined;
-      discovery = { issuer, resource, scopes: SCOPES_SUPPORTED };
+      discovery = { issuer, resource, scopes: scopesSupported(profile, opts.policy) };
       authServer = new OAuthServer({
-        issuer, resource, approvalSecret, profile, allowCheilHttp: Boolean(opts.allowCheilHttp), policy: opts.policy, store,
+        issuer, resource, approvalSecret, profile, allowCheilHttp: Boolean(opts.allowCheilHttp), policy: opts.policy, store, onGrantChanged: grantChanged,
         ...(oauthOptions.now ? { now: oauthOptions.now } : {}),
         ...(oauthOptions.fetchClientMetadata ? { fetchClientMetadata: oauthOptions.fetchClientMetadata } : {}),
       });
       oauth = { issuer, resource, approvalSecret, generatedSecret: providedSecret === undefined };
     } else discovery = oauthDiscovery(env, url);
-  } catch (error) { releaseCache(); await new Promise<void>(done => http.close(() => done())); throw error; }
+  } catch (error) { releaseCache(); await new Promise<void>(done => http.close(() => done())); await closeStore(); throw error; }
 
   const sweep = setInterval(() => {
     const cutoff = Date.now() - idleMs;
     for (const [id, session] of sessions) {
-      if (session.lastSeen >= cutoff) continue;
-      sessions.delete(id);
-      void session.server.close().catch(() => undefined);
+      if (session.active > 0 || session.lastSeen >= cutoff) continue;
+      closeSession(id, session);
     }
   }, Math.min(idleMs, 60_000));
   sweep.unref();
@@ -527,13 +632,21 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     ...(oauth ? { oauth } : {}),
     sessionCount: () => sessions.size,
     async close() {
+      if (closing) return;
+      closing = true;
       clearInterval(sweep);
+      // No new connections; requests in flight may finish (up to drainMs) before sessions and connections are cut.
+      const closed = new Promise<void>(done => http.close(() => done()));
+      http.closeIdleConnections();
+      const deadline = Date.now() + (opts.drainMs ?? DRAIN_MS);
+      while (inflight.size && Date.now() < deadline) await new Promise(done => setTimeout(done, 20));
       releaseCache();
       const open = [...sessions.values()];
       sessions.clear();
       await Promise.all(open.map(session => session.server.close().catch(() => undefined)));
       http.closeAllConnections();
-      await new Promise<void>(done => http.close(() => done()));
+      await closed;
+      await closeStore();
     },
   };
 }

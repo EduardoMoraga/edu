@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -33,6 +34,20 @@ describe('MCP instructions', () => {
     await writeFile(join(root, 'empty.md'), '  \n');
     expect(await loadInstructions({ fallback: join(root, 'empty.md') })).toBeUndefined();
     await expect(loadInstructions({ explicit: join(root, 'missing.md') })).rejects.toThrow('--instructions file cannot be read');
+  });
+
+  it.skipIf(process.platform === 'win32')('opens the file without following a symlink, and reads only a regular file', async () => {
+    const root = await dir();
+    await writeFile(join(root, 'real.md'), 'Real rules');
+    await symlink(join(root, 'real.md'), join(root, 'EDU.md'));
+    await expect(loadInstructions({ fallback: join(root, 'EDU.md') })).rejects.toThrow('EDU.md must not be a symlink');
+    await expect(loadInstructions({ explicit: join(root, 'EDU.md') })).rejects.toThrow('--instructions file must not be a symlink');
+    await mkdir(join(root, 'folder.md'));
+    await expect(loadInstructions({ explicit: join(root, 'folder.md') })).rejects.toThrow('must be a regular file');
+    // A FIFO would block a plain read forever; it is opened without blocking and refused.
+    execFileSync('mkfifo', [join(root, 'pipe.md')]);
+    await expect(loadInstructions({ explicit: join(root, 'pipe.md') })).rejects.toThrow('must be a regular file');
+    expect(await loadInstructions({ explicit: join(root, 'real.md') })).toBe('Real rules');
   });
 
   it('sends instructions on initialize only when given', async () => {

@@ -12,24 +12,31 @@
  * - Expired tokens are pruned on every save. Used refresh tokens are kept until they expire, so a replay is
  *   recognized as reuse and revokes its whole family.
  *
- * One server process owns a store: the lock is in-process, not across processes.
+ * One server owns a store. A lock file (`oauth-store.lock`, created exclusively, holding the owner's pid and a random
+ * generation) refuses a second OAuth server on the same home, in this process or another; a lock left by a process
+ * that is gone is taken over. Every write first checks the lock still holds this store's generation, so a store
+ * whose lock was taken never overwrites the new owner's file.
+ * - The persisted schema is checked in full on load: one malformed client or token refuses the whole file.
+ * - After the rename the directory itself is flushed on POSIX, so the new file survives a power cut.
  *
  * This file lives in the Edu home, beside `profile.json`, never inside a brain: a read-only server still writes it,
  * and still writes no note, cache or ledger.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, open, rename, rm } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readOwnerOnlyFile, type SecretFileOptions } from './auth.js';
 
 export const OAUTH_STORE_FILE = 'oauth-store.json';
+export const OAUTH_LOCK_FILE = 'oauth-store.lock';
 const STORE_VERSION = 1;
 
-export type ClientAuthMethod = 'none' | 'client_secret_post';
+export const CLIENT_AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'] as const;
+export type ClientAuthMethod = typeof CLIENT_AUTH_METHODS[number];
 
 export interface ClientRecord {
   client_id: string;
-  /** SHA-256 (hex) of the secret, for `client_secret_post` clients. */
+  /** SHA-256 (hex) of the secret, for `client_secret_post` and `client_secret_basic` clients. */
   client_secret_hash?: string;
   redirect_uris: string[];
   client_name?: string;
@@ -83,12 +90,61 @@ export interface OAuthStoreOptions extends Pick<SecretFileOptions, 'open' | 'uid
   platform?: NodeJS.Platform;
   now?: () => number;
   io?: StoreIo;
+  /** Whether the process holding a lock is still running (tests inject one). */
+  isAlive?: (pid: number) => boolean;
+}
+
+/** Whether a process exists: signal 0 checks without signalling. EPERM means it exists under another user. */
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/** Stores this process holds open, by lock path: a lock naming this pid but missing here was left by a failed start. */
+const HELD = new Set<string>();
+
+interface LockBody { pid: number; generation: string }
+
+async function readLock(path: string): Promise<LockBody | undefined> {
+  try {
+    const body = JSON.parse(await readFile(path, 'utf8')) as Partial<LockBody>;
+    return Number.isInteger(body.pid) && typeof body.generation === 'string' ? body as LockBody : undefined;
+  } catch { return undefined; }
+}
+
+const corrupt = (path: string, what: string) => new Error(`${path} is corrupt (${what}); move it aside to start with no clients and no tokens`);
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+const HASH = /^[0-9a-f]{64}$/;
+
+/** A persisted client, or undefined when any field is missing or of the wrong type. */
+function validClient(id: string, value: unknown): ClientRecord | undefined {
+  if (!isRecord(value) || value.client_id !== id || !id) return undefined;
+  const method = value.token_endpoint_auth_method;
+  if (!CLIENT_AUTH_METHODS.includes(method as ClientAuthMethod)) return undefined;
+  const secret = value.client_secret_hash;
+  if (method === 'none' ? secret !== undefined : typeof secret !== 'string' || !HASH.test(secret)) return undefined;
+  if (!isStrings(value.redirect_uris) || !value.redirect_uris.length || !isStrings(value.grant_types) || !value.grant_types.length) return undefined;
+  if (value.client_name !== undefined && typeof value.client_name !== 'string') return undefined;
+  if (typeof value.issued_at !== 'number' || !Number.isFinite(value.issued_at)) return undefined;
+  return value as unknown as ClientRecord;
+}
+
+/** A persisted token, or undefined when any field is missing or of the wrong type. */
+function validToken(hash: string, value: unknown): TokenRecord | undefined {
+  if (!HASH.test(hash) || !isRecord(value)) return undefined;
+  if (value.kind !== 'access' && value.kind !== 'refresh') return undefined;
+  for (const field of ['family', 'client_id', 'resource', 'profile'] as const) if (typeof value[field] !== 'string' || !value[field]) return undefined;
+  if (!isStrings(value.scope)) return undefined;
+  if (typeof value.expires_at !== 'number' || !Number.isFinite(value.expires_at)) return undefined;
+  if (value.used !== undefined && typeof value.used !== 'boolean') return undefined;
+  return value as unknown as TokenRecord;
 }
 
 type Entries = readonly (readonly [value: string, record: TokenRecord])[];
 
 /** What consuming a refresh token did. `reused`: it had been rotated already, and its family is now revoked. */
-export type RefreshOutcome = { status: 'rotated'; record: TokenRecord } | { status: 'unknown' } | { status: 'reused' };
+export type RefreshOutcome = { status: 'rotated'; record: TokenRecord } | { status: 'unknown' } | { status: 'reused'; family: string };
 
 export interface RefreshSteps {
   /** Runs first on a known token: who may present it and where (throws to refuse; nothing changes, nothing is revoked). */
@@ -112,17 +168,67 @@ export class OAuthStore {
   private lock: Promise<void> = Promise.resolve();
   private readonly now: () => number;
   private readonly io: StoreIo;
+  readonly lockPath: string;
+  private readonly generation = randomBytes(16).toString('hex');
+  private closed = false;
 
   private constructor(readonly path: string, private readonly options: OAuthStoreOptions & { platform: NodeJS.Platform; now: () => number }) {
     this.now = options.now;
     this.io = options.io ?? DEFAULT_IO;
+    this.lockPath = join(dirname(path), OAUTH_LOCK_FILE);
   }
 
-  /** Opens (or starts) the store in an Edu home. Throws on a corrupt, foreign or over-shared file. */
+  /**
+   * Opens (or starts) the store in an Edu home and takes its lock. Throws when another OAuth server holds the home,
+   * and on a corrupt, foreign or over-shared file (the lock is released again).
+   */
   static async open(home: string, options: OAuthStoreOptions = {}): Promise<OAuthStore> {
     const store = new OAuthStore(join(home, OAUTH_STORE_FILE), { ...options, platform: options.platform ?? process.platform, now: options.now ?? Date.now });
-    await store.load();
+    await store.acquire(options.isAlive ?? processAlive);
+    try { await store.load(); }
+    catch (error) { await store.close(); throw error; }
     return store;
+  }
+
+  private async acquire(isAlive: (pid: number) => boolean): Promise<void> {
+    await mkdir(dirname(this.lockPath), { recursive: true, mode: 0o700 });
+    const body = JSON.stringify({ pid: process.pid, generation: this.generation });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const handle = await open(this.lockPath, 'wx', 0o600);
+        try { await handle.writeFile(`${body}\n`, 'utf8'); await handle.sync(); }
+        finally { await handle.close(); }
+        HELD.add(this.lockPath);
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      const holder = await readLock(this.lockPath);
+      const running = holder !== undefined && (holder.pid === process.pid ? HELD.has(this.lockPath) : isAlive(holder.pid));
+      if (running || attempt > 0) {
+        throw new Error(`Another edu mcp --http --oauth server already uses this Edu home${holder ? ` (pid ${holder.pid})` : ''}. Stop it first; if none is running, delete ${this.lockPath}.`);
+      }
+      // A lock left by a process that is gone (or by a start in this process that failed): take it over, once.
+      await rm(this.lockPath, { force: true });
+    }
+  }
+
+  /** Throws unless this store still holds its lock: a store whose lock was taken must not overwrite the new owner. */
+  private async assertLockHeld(): Promise<void> {
+    const holder = await readLock(this.lockPath);
+    if (this.closed || !holder || holder.pid !== process.pid || holder.generation !== this.generation) {
+      throw new Error(`${this.path} is now owned by another edu mcp --http --oauth server; this one stopped writing it`);
+    }
+  }
+
+  /** Waits for pending writes and releases the lock (only if it is still this store's). Idempotent. */
+  async close(): Promise<void> {
+    if (this.closed) return;
+    await this.lock;
+    this.closed = true;
+    const holder = await readLock(this.lockPath);
+    if (holder?.pid === process.pid && holder.generation === this.generation) await rm(this.lockPath, { force: true }).catch(() => undefined);
+    HELD.delete(this.lockPath);
   }
 
   private async load(): Promise<void> {
@@ -130,17 +236,22 @@ export class OAuthStore {
     // symlink in its place is refused.
     const text = await readOwnerOnlyFile(this.path, this.path, { ...this.options, noFollow: true });
     if (text === undefined) return;
-    let parsed: StoreFile;
-    try { parsed = JSON.parse(text.replace(/^\ufeff/, '')) as StoreFile; }
-    catch { throw new Error(`${this.path} is corrupt; move it aside to start with no clients and no tokens`); }
-    if (!parsed || parsed.version !== STORE_VERSION || typeof parsed.clients !== 'object' || typeof parsed.tokens !== 'object' || !parsed.clients || !parsed.tokens) {
-      throw new Error(`${this.path} is corrupt; move it aside to start with no clients and no tokens`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(text.replace(/^\ufeff/, '')); }
+    catch { throw corrupt(this.path, 'not JSON'); }
+    // Every record is checked in full; one bad record refuses the file. Skipping it instead could drop a used refresh
+    // token (and with it reuse detection), or keep a token with no expiry alive forever.
+    if (!isRecord(parsed) || parsed.version !== STORE_VERSION || !isRecord(parsed.clients) || !isRecord(parsed.tokens)) throw corrupt(this.path, 'unknown layout');
+    const file = parsed as unknown as StoreFile;
+    for (const [id, value] of Object.entries(file.clients)) {
+      const client = validClient(id, value);
+      if (!client) throw corrupt(this.path, 'a client record is invalid');
+      this.state.clients.set(id, client);
     }
-    for (const [id, client] of Object.entries(parsed.clients)) {
-      if (client && client.client_id === id && Array.isArray(client.redirect_uris)) this.state.clients.set(id, client);
-    }
-    for (const [hash, token] of Object.entries(parsed.tokens)) {
-      if (token && (token.kind === 'access' || token.kind === 'refresh') && typeof token.family === 'string' && Array.isArray(token.scope)) this.state.tokens.set(hash, token);
+    for (const [hash, value] of Object.entries(file.tokens)) {
+      const token = validToken(hash, value);
+      if (!token) throw corrupt(this.path, 'a token record is invalid');
+      this.state.tokens.set(hash, token);
     }
   }
 
@@ -151,6 +262,7 @@ export class OAuthStore {
    */
   private exclusive<T>(change: (draft: State) => { result: T; changed: boolean }): Promise<T> {
     const run = async () => {
+      if (this.closed) throw new Error('the OAuth store is closed');
       const draft = stage(this.state);
       const { result, changed } = change(draft);
       if (changed) {
@@ -170,6 +282,7 @@ export class OAuthStore {
     for (const [hash, token] of draft.tokens) if (token.expires_at <= now) draft.tokens.delete(hash);
     const body: StoreFile = { version: STORE_VERSION, clients: Object.fromEntries(draft.clients), tokens: Object.fromEntries(draft.tokens) };
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
+    await this.assertLockHeld();
     const temp = `${this.path}.${randomBytes(12).toString('hex')}.tmp`;
     // 'wx' = O_CREAT|O_EXCL: never write through a file or symlink someone planted at the temporary name. Once the
     // open succeeds the file is ours, so any later failure (a partial write included) removes it.
@@ -187,13 +300,21 @@ export class OAuthStore {
       await rm(temp, { force: true }).catch(() => undefined);
       throw error;
     }
+    // The rename is durable only once the directory entry is: flush the directory (POSIX; Windows has no such call).
+    // The file is already in place, so a failure here is not a failed write.
+    if (this.options.platform !== 'win32') await syncDirectory(dirname(this.path));
   }
 
   clientCount(): number { return this.state.clients.size; }
   client(id: string): ClientRecord | undefined { return this.state.clients.get(id); }
 
-  addClient(client: ClientRecord): Promise<void> {
-    return this.exclusive((draft) => { draft.clients.set(client.client_id, client); return { result: undefined, changed: true }; });
+  /** Registers a client unless the store already holds `limit` clients (checked under the lock). False when full. */
+  addClient(client: ClientRecord, limit = Infinity): Promise<boolean> {
+    return this.exclusive((draft) => {
+      if (draft.clients.size >= limit) return { result: false, changed: false };
+      draft.clients.set(client.client_id, client);
+      return { result: true, changed: true };
+    });
   }
 
   /** A live token by its plaintext value; expired ones read as missing. Used refresh tokens are still found. */
@@ -223,7 +344,7 @@ export class OAuthStore {
       const record = draft.tokens.get(hashSecret(value));
       if (!record || record.kind !== 'refresh' || record.expires_at <= this.now()) return { result: { status: 'unknown' }, changed: false };
       steps.check(record);
-      if (record.used) return { result: { status: 'reused' }, changed: dropFamily(draft, record.family) };
+      if (record.used) return { result: { status: 'reused', family: record.family }, changed: dropFamily(draft, record.family) };
       const next = steps.successors(record);
       record.used = true;
       for (const [other, token] of draft.tokens) if (token.family === record.family && token.kind === 'access') draft.tokens.delete(other);
@@ -241,6 +362,13 @@ export class OAuthStore {
   revokeFamily(family: string): Promise<void> {
     return this.exclusive(draft => ({ result: undefined, changed: dropFamily(draft, family) }));
   }
+}
+
+async function syncDirectory(dir: string): Promise<void> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try { handle = await open(dir, 'r'); await handle.sync(); }
+  catch { /* some file systems cannot flush a directory; the rename itself already happened */ }
+  finally { await handle?.close().catch(() => undefined); }
 }
 
 function dropFamily(draft: State, family: string): boolean {

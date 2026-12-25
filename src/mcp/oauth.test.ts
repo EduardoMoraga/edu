@@ -1,19 +1,23 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { request } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { request, type ClientRequest } from 'node:http';
 import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadSessionProfile } from '../profile/profile.js';
-import { profilePathGuard, resolveOAuthFlags } from '../cli/commands/mcp.js';
-import { builtInIssuer, startHttpServer, type HttpOAuthOptions, type HttpServerOptions, type RunningHttpServer } from './http.js';
+import { profilePathGuard, resolveCorsFlag, resolveOAuthFlags } from '../cli/commands/mcp.js';
 import {
-  fetchClientMetadataDocument, grantPolicy, grantScopes, isBlockedAddress, MAX_CLIENTS, parseClientMetadataDocument, parseScopes,
-  pkceMatches, redirectMatches, validateApprovalSecret, validateClientMetadataUrl, validateRedirectUri,
+  builtInIssuer, corsOriginOf, hostnameOf, MAX_HTTP_SESSIONS, originOf as browserOrigin, startHttpServer,
+  type HttpOAuthOptions, type HttpServerOptions, type RunningHttpServer,
+} from './http.js';
+import {
+  basicCredentials, fetchClientMetadataDocument, scopeAllowsTool, grantPolicy, grantScopes, isBlockedAddress, MAX_CLIENTS, parseClientMetadataDocument, parseScopes,
+  pkceMatches, redirectMatches, scopesSupported, validateApprovalSecret, validateClientMetadataUrl, validateRedirectUri,
 } from './oauth.js';
-import { OAUTH_STORE_FILE, OAuthStore, type StoreIo, type TokenRecord } from './oauth-store.js';
+import { hashSecret, OAUTH_LOCK_FILE, OAUTH_STORE_FILE, OAuthStore, type StoreIo, type TokenRecord } from './oauth-store.js';
 import type { ToolPolicy } from './policy.js';
 
 const SECRET = 'owner-approval-secret-0123456789';
@@ -184,15 +188,24 @@ describe('OAuth 2.1 discovery', () => {
       issuer, authorization_endpoint: `${issuer}/oauth/authorize`, token_endpoint: `${issuer}/oauth/token`,
       registration_endpoint: `${issuer}/oauth/register`, revocation_endpoint: `${issuer}/oauth/revoke`,
       response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'],
-      code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+      code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+      revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
     });
-    expect(as.scopes_supported).toEqual(expect.arrayContaining(['edu:read', 'edu:write', 'offline_access']));
+    // Only what this server can grant: a read-only personal server offers no edu:write and no cheil profile.
+    const readOnlyScopes = ['edu:read', 'offline_access', 'edu:profile:personal'];
+    expect(as.scopes_supported).toEqual(readOnlyScopes);
     for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
       const prm = JSON.parse((await send(`${issuer}${path}`)).body);
       expect(prm).toMatchObject({ resource: running.url, authorization_servers: [issuer], bearer_methods_supported: ['header'] });
-      expect(prm.scopes_supported).toEqual(expect.arrayContaining(['edu:read', 'edu:write', 'offline_access']));
+      expect(prm.scopes_supported).toEqual(readOnlyScopes);
     }
+    await running.close();
+    const writable = await start({ env, cwd, policy: { readonly: false } });
+    const writableScopes = ['edu:read', 'edu:write', 'offline_access', 'edu:profile:personal'];
+    expect(JSON.parse((await send(`${writable.oauth!.issuer}/.well-known/oauth-authorization-server`)).body).scopes_supported).toEqual(writableScopes);
+    expect(JSON.parse((await send(`${writable.oauth!.issuer}/.well-known/oauth-protected-resource/mcp`)).body).scopes_supported).toEqual(writableScopes);
+    expect(scopesSupported({ id: 'cheil' }, { readonly: true })).toEqual(['edu:read', 'offline_access', 'edu:profile:cheil']);
   });
 
   it('answers /mcp without a token with 401 and a challenge that points at the metadata', async () => {
@@ -200,7 +213,7 @@ describe('OAuth 2.1 discovery', () => {
     const running = await start({ env, cwd });
     const denied = await mcpPost(running, undefined, initialize);
     expect(denied.status).toBe(401);
-    expect(denied.headers['www-authenticate']).toBe(`Bearer realm="edu", resource_metadata="${running.oauth!.issuer}/.well-known/oauth-protected-resource/mcp", scope="edu:read"`);
+    expect(denied.headers['www-authenticate']).toBe(`Bearer realm="edu", resource_metadata="${running.oauth!.issuer}/.well-known/oauth-protected-resource/mcp", scope="edu:read offline_access"`);
     const bad = await mcpPost(running, 'edu_at_not-a-real-token', initialize);
     expect(bad.status).toBe(401);
     expect(bad.headers['www-authenticate']).toContain('error="invalid_token"');
@@ -580,6 +593,7 @@ describe('OAuth 2.1 security', () => {
     const issued = await token(running, values);
     expect(issued.status).toBe(200);
     // Same home and store, another resource (a different port): the old audience does not match.
+    await running.close();
     const other = await start({ env, cwd });
     expect(other.url).not.toBe(running.url);
     expect((await mcpPost(other, issued.json.access_token as string, initialize)).status).toBe(401);
@@ -629,7 +643,7 @@ describe('OAuth 2.1 security', () => {
     expect(client).toBe(200);
   });
 
-  it('refuses HTTP Basic client auth, repeated parameters and unsupported grants at the token endpoint', async () => {
+  it('refuses mismatched HTTP Basic credentials, repeated parameters and unsupported grants at the token endpoint', async () => {
     const { env, cwd } = await home();
     const running = await start({ env, cwd });
     const client = await register(running);
@@ -676,7 +690,7 @@ describe('OAuth scopes, profiles and folders', () => {
     const denied = await mcpPost(running, reader.access_token, call);
     expect(denied.status).toBe(403);
     expect(denied.headers['www-authenticate']).toContain('error="insufficient_scope"');
-    expect(denied.headers['www-authenticate']).toContain('scope="edu:read edu:write"');
+    expect(denied.headers['www-authenticate']).toContain('scope="edu:read edu:write offline_access"');
     expect((await mcpPost(running, reader.access_token, '{not json')).status).toBe(400);
   });
 
@@ -758,7 +772,15 @@ describe('OAuth store and startup', () => {
     const record = (kind: TokenRecord['kind']): TokenRecord => ({ kind, family: 'fam_1', client_id: 'c1', scope: ['edu:read', 'offline_access'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 3_600_000 });
     await store.addTokens([['edu_at_one', record('access')], ['edu_rt_one', record('refresh')]]);
     const temps = async () => (await readdir(eduHome)).filter(name => name.endsWith('.tmp'));
-    const onDisk = () => OAuthStore.open(eduHome);
+    // What the file holds, read through a second store on a copy (the live store keeps the home's lock).
+    const onDisk = async () => {
+      const mirror = await mkdtemp(join(tmpdir(), 'edu-mcp-oauth-mirror-'));
+      cleanup.push(() => rm(mirror, { recursive: true, force: true }));
+      await writeFile(join(mirror, OAUTH_STORE_FILE), await readFile(join(eduHome, OAUTH_STORE_FILE)), { mode: 0o600 });
+      const view = await OAuthStore.open(mirror);
+      await view.close();
+      return view;
+    };
     const steps = (successor: string) => ({ check: () => undefined, successors: () => [[successor, record('refresh')]] as const });
 
     for (const mode of ['write', 'rename'] as const) {
@@ -786,7 +808,7 @@ describe('OAuth store and startup', () => {
     // A check that refuses runs before reuse handling: a used token presented by the wrong party revokes nothing.
     await expect(store.consumeRefresh('edu_rt_one', { check: () => { throw new Error('wrong client'); }, successors: () => [] })).rejects.toThrow('wrong client');
     expect(store.token('edu_rt_two')).toBeDefined();
-    expect(await store.consumeRefresh('edu_rt_one', steps('edu_rt_three'))).toEqual({ status: 'reused' });
+    expect(await store.consumeRefresh('edu_rt_one', steps('edu_rt_three'))).toEqual({ status: 'reused', family: 'fam_1' });
     expect(store.token('edu_rt_two')).toBeUndefined();
     expect((await onDisk()).token('edu_rt_two')).toBeUndefined();
   });
@@ -824,6 +846,7 @@ describe('OAuth store and startup', () => {
     const generated = await start({ env, cwd, oauth: { approvalSecret: undefined } });
     expect(generated.oauth!.generatedSecret).toBe(true);
     expect(generated.oauth!.approvalSecret.length).toBeGreaterThanOrEqual(32);
+    await generated.close();
     const fromEnv = await start({ env: { ...env, EDU_OAUTH_APPROVAL_SECRET: SECRET }, cwd, oauth: { approvalSecret: undefined } });
     expect(fromEnv.oauth).toMatchObject({ approvalSecret: SECRET, generatedSecret: false });
     await expect(startHttpServer(await options({ env, cwd, oauth: { approvalSecret: 'short' } }))).rejects.toThrow('at least 16 characters');
@@ -857,5 +880,389 @@ describe('OAuth store and startup', () => {
     expect(() => resolveOAuthFlags({ oauth: true })).toThrow('--oauth needs --http');
     expect(resolveOAuthFlags({ http: true, oauth: true })).toEqual({});
     expect(resolveOAuthFlags({ http: true, oauthIssuer: 'https://x.example', oauthApprovalSecret: SECRET })).toEqual({ issuer: 'https://x.example', approvalSecret: SECRET });
+  });
+});
+
+const basic = (id: string, secret: string) => `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString('base64')}`;
+const revoke = (running: RunningHttpServer, values: Record<string, string | undefined>, headers: Record<string, string> = {}) =>
+  send(`${originOf(running)}/oauth/revoke`, { method: 'POST', headers: { ...FORM, ...headers }, body: form(values) });
+const sessionOf = async (running: RunningHttpServer, bearer?: string) => {
+  const reply = await mcpPost(running, bearer, initialize);
+  expect(reply.status, reply.body).toBe(200);
+  return String(reply.headers['mcp-session-id']);
+};
+
+describe('OAuth client_secret_basic (RFC 6749 §2.3.1)', () => {
+  it('decodes form-urlencoded Basic credentials and refuses malformed ones', () => {
+    const header = `Basic ${Buffer.from('a%3Ab:p%2Bq+r%25').toString('base64')}`;
+    expect(basicCredentials(header)).toEqual({ id: 'a:b', secret: 'p+q r%' });
+    expect(basicCredentials(undefined)).toBeUndefined();
+    for (const bad of ['Bearer abc', 'Basic', `Basic ${Buffer.from('no-colon').toString('base64')}`, `Basic ${Buffer.from(':secret').toString('base64')}`,
+      `Basic ${Buffer.from('id:').toString('base64')}`, `Basic ${Buffer.from('id:%E0%A4%A').toString('base64')}`, 'Basic !!!!']) {
+      expect(() => basicCredentials(bad), bad).toThrow();
+    }
+  });
+
+  it('registers, exchanges, refreshes and revokes with HTTP Basic; one method, once', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const client = await register(running, { token_endpoint_auth_method: 'client_secret_basic' });
+    expect(client.token_endpoint_auth_method).toBe('client_secret_basic');
+    expect(client.client_secret).toMatch(/^edu_cs_/);
+    const auth = { authorization: basic(client.client_id, client.client_secret!) };
+    const { verifier, challenge } = pkce();
+    const consent = await consentPage(running, authorizeParams(client.client_id, challenge, { scope: 'edu:read offline_access' }));
+    const code = redirected(await decide(running, consent)).get('code')!;
+    const base = { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier };
+    // Both Basic and a form secret: refused before anything is checked.
+    const both = await token(running, { ...base, client_secret: client.client_secret }, auth);
+    expect(both).toMatchObject({ status: 400, json: { error: 'invalid_request' } });
+    // A Basic client sending its secret in the form uses the wrong method.
+    expect((await token(running, { ...base, client_id: client.client_id, client_secret: client.client_secret })).json.error).toBe('invalid_client');
+    const wrong = await send(`${originOf(running)}/oauth/token`, { method: 'POST', headers: { ...FORM, authorization: basic(client.client_id, 'edu_cs_wrong') }, body: form(base) });
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers['www-authenticate']).toBe('Basic realm="edu"');
+    expect((await token(running, { ...base, client_id: 'someone-else' }, auth)).json.error).toBe('invalid_client');
+    const issued = await token(running, { ...base, client_id: client.client_id }, auth);
+    expect(issued.status, JSON.stringify(issued.json)).toBe(200);
+    const refreshed = await token(running, { grant_type: 'refresh_token', refresh_token: issued.json.refresh_token as string }, auth);
+    expect(refreshed.status, JSON.stringify(refreshed.json)).toBe(200);
+    expect((await mcpPost(running, refreshed.json.access_token as string, initialize)).status).toBe(200);
+    expect((await revoke(running, { token: refreshed.json.refresh_token as string }, auth)).status).toBe(200);
+    expect((await mcpPost(running, refreshed.json.access_token as string, initialize)).status).toBe(401);
+  });
+
+  it('a public or client_secret_post client cannot switch to Basic', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const pub = await register(running);
+    const post = await register(running, { token_endpoint_auth_method: 'client_secret_post' });
+    const values = { grant_type: 'refresh_token', refresh_token: 'edu_rt_x' };
+    expect((await token(running, values, { authorization: basic(pub.client_id, 'anything') })).json.error).toBe('invalid_client');
+    expect((await token(running, values, { authorization: basic(post.client_id, post.client_secret!) })).json.error).toBe('invalid_client');
+    const bad = await send(`${originOf(running)}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'private_key_jwt' }) });
+    expect(JSON.parse(bad.body).error).toBe('invalid_client_metadata');
+  });
+});
+
+describe('OAuth store exclusivity and schema', () => {
+  it('refuses a second OAuth server on the same home until the first closes; a failed start releases the lock', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const first = await start({ env, cwd });
+    await expect(startHttpServer(await options({ env, cwd }))).rejects.toThrow('already uses this Edu home');
+    await expect(OAuthStore.open(eduHome)).rejects.toThrow('already uses this Edu home');
+    await first.close();
+    await expect(readFile(join(eduHome, OAUTH_LOCK_FILE))).rejects.toThrow();
+    // A start that fails after taking the lock (here: a missing --instructions file) gives it back.
+    await expect(startHttpServer(await options({ env, cwd, instructionsPath: join(cwd, 'missing.md') }))).rejects.toThrow('--instructions');
+    const second = await start({ env, cwd });
+    expect(second.oauth).toBeDefined();
+  });
+
+  it('takes over a lock whose process is gone, refuses one whose process runs', async () => {
+    const { home: eduHome } = await home();
+    const lock = join(eduHome, OAUTH_LOCK_FILE);
+    await writeFile(lock, JSON.stringify({ pid: process.pid + 100_000, generation: 'old' }), { mode: 0o600 });
+    await expect(OAuthStore.open(eduHome, { isAlive: () => true })).rejects.toThrow(`pid ${process.pid + 100_000}`);
+    const store = await OAuthStore.open(eduHome, { isAlive: () => false });
+    expect(JSON.parse(await readFile(lock, 'utf8')).pid).toBe(process.pid);
+    await store.close();
+    // Garbage in the lock file is not a live holder either.
+    await writeFile(lock, 'not json', { mode: 0o600 });
+    await (await OAuthStore.open(eduHome)).close();
+  });
+
+  it('a store whose lock was taken over stops writing, and its memory stays as its file', async () => {
+    const { home: eduHome } = await home();
+    const store = await OAuthStore.open(eduHome);
+    const record: TokenRecord = { kind: 'access', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+    await store.addTokens([['edu_at_one', record]]);
+    const before = await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8');
+    await writeFile(join(eduHome, OAUTH_LOCK_FILE), JSON.stringify({ pid: process.pid, generation: 'someone-else' }));
+    await expect(store.addTokens([['edu_at_two', record]])).rejects.toThrow('owned by another');
+    await expect(store.revokeToken('edu_at_one')).rejects.toThrow('owned by another');
+    expect(store.token('edu_at_two')).toBeUndefined();
+    expect(store.token('edu_at_one')).toBeDefined();
+    expect(await readFile(join(eduHome, OAUTH_STORE_FILE), 'utf8')).toBe(before);
+    // Closing leaves the new owner's lock alone.
+    await store.close();
+    expect(JSON.parse(await readFile(join(eduHome, OAUTH_LOCK_FILE), 'utf8')).generation).toBe('someone-else');
+  });
+
+  it('validates every persisted record and refuses the file on the first bad one', async () => {
+    const { home: eduHome } = await home();
+    const file = join(eduHome, OAUTH_STORE_FILE);
+    const token = { kind: 'refresh', family: 'fam_1', client_id: 'c1', scope: ['edu:read'], resource: 'http://127.0.0.1:1/mcp', profile: 'personal', expires_at: Date.now() + 60_000 };
+    const client = { client_id: 'c1', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], issued_at: 1 };
+    const hash = hashSecret('edu_rt_one');
+    const write = (clients: Record<string, unknown>, tokens: Record<string, unknown>) => writeFile(file, JSON.stringify({ version: 1, clients, tokens }), { mode: 0o600 });
+    await write({ c1: client }, { [hash]: token });
+    await (await OAuthStore.open(eduHome)).close();
+    const { expires_at: _expires, ...noExpiry } = token;
+    const badTokens: Record<string, unknown>[] = [
+      { [hash]: noExpiry }, { [hash]: { ...token, expires_at: '2099-01-01' } }, { [hash]: { ...token, expires_at: Number.NaN } },
+      { [hash]: { ...token, scope: 'edu:read' } }, { [hash]: { ...token, scope: [1] } }, { [hash]: { ...token, kind: 'code' } },
+      { [hash]: { ...token, used: 'yes' } }, { [hash]: { ...token, family: '' } }, { [hash]: { ...token, resource: undefined } }, { 'not-a-hash': token }, { [hash]: null },
+    ];
+    for (const tokens of badTokens) {
+      await write({ c1: client }, tokens);
+      await expect(OAuthStore.open(eduHome), JSON.stringify(tokens)).rejects.toThrow('corrupt');
+    }
+    const badClients: Record<string, unknown>[] = [
+      { c1: { ...client, client_id: 'c2' } }, { c1: { ...client, token_endpoint_auth_method: 'private_key_jwt' } },
+      { c1: { ...client, token_endpoint_auth_method: 'client_secret_basic' } }, { c1: { ...client, client_secret_hash: 'ab' } },
+      { c1: { ...client, redirect_uris: [] } }, { c1: { ...client, issued_at: '1' } }, { c1: { ...client, grant_types: 'authorization_code' } },
+    ];
+    for (const clients of badClients) {
+      await write(clients, {});
+      await expect(OAuthStore.open(eduHome), JSON.stringify(clients)).rejects.toThrow('corrupt');
+    }
+    // A refused file leaves no lock behind.
+    await write({ c1: client }, { [hash]: token });
+    await (await OAuthStore.open(eduHome)).close();
+  });
+
+  it('enforces the client cap under the lock: concurrent registrations cannot overrun it', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const running = await start({ env, cwd });
+    for (let i = 0; i < MAX_CLIENTS - 1; i += 1) await register(running);
+    const replies = await Promise.all(Array.from({ length: 6 }, () => send(`${originOf(running)}/oauth/register`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [REDIRECT] }),
+    })));
+    expect(replies.filter(reply => reply.status === 201)).toHaveLength(1);
+    expect(replies.filter(reply => reply.status === 403)).toHaveLength(5);
+    await running.close();
+    const store = await OAuthStore.open(eduHome);
+    expect(store.clientCount()).toBe(MAX_CLIENTS);
+    await store.close();
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a token save that fails does not spend the authorization code', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const running = await start({ env, cwd });
+    const client = await register(running);
+    const { verifier, challenge } = pkce();
+    const consent = await consentPage(running, authorizeParams(client.client_id, challenge));
+    const code = redirected(await decide(running, consent)).get('code')!;
+    const values = { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: client.client_id };
+    await chmod(eduHome, 0o500);
+    try {
+      expect(await token(running, values)).toMatchObject({ status: 500, json: { error: 'server_error' } });
+    } finally { await chmod(eduHome, 0o700); }
+    const retried = await token(running, values);
+    expect(retried.status, JSON.stringify(retried.json)).toBe(200);
+    expect((await token(running, values)).json.error).toBe('invalid_grant');
+  });
+});
+
+describe('OAuth and HTTP hardening', () => {
+  it('Host and Origin must be bare hosts: userinfo, paths and odd characters are refused', async () => {
+    expect(hostnameOf('127.0.0.1:8787')).toBe('127.0.0.1');
+    expect(hostnameOf('[::1]:8787')).toBe('[::1]');
+    for (const bad of ['evil@127.0.0.1', 'evil@edu.example.ts.net', '127.0.0.1/x', '127.0.0.1?x', '127.0.0.1#x', '127.0.0.1\\x', '127.0.0.1 x', 'a:b@127.0.0.1', '127.0.0.1\u0000', '']) {
+      expect(hostnameOf(bad), bad).toBeUndefined();
+    }
+    expect(browserOrigin('http://127.0.0.1:3000')?.origin).toBe('http://127.0.0.1:3000');
+    for (const bad of ['http://evil@127.0.0.1', 'http://127.0.0.1/path', 'null', 'file://x', 'http://127.0.0.1:3000/']) expect(browserOrigin(bad), bad).toBeUndefined();
+
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, oauth: { issuer: 'https://edu.example.ts.net' } });
+    const port = new URL(running.url).port;
+    const metadata = `http://127.0.0.1:${port}/.well-known/oauth-authorization-server`;
+    expect((await send(metadata, { headers: { host: 'edu.example.ts.net' } })).status).toBe(200);
+    for (const host of ['evil@edu.example.ts.net', `evil@127.0.0.1:${port}`, `127.0.0.1:${port}/x`]) {
+      expect((await send(metadata, { headers: { host } })).status, host).toBe(403);
+    }
+    for (const origin of [`http://evil@127.0.0.1:${port}`, 'https://evil@edu.example.ts.net', `http://127.0.0.1:${port}/x`]) {
+      expect((await send(metadata, { headers: { origin } })).status, origin).toBe(403);
+    }
+    expect((await send(metadata, { headers: { origin: 'https://edu.example.ts.net' } })).status).toBe(200);
+  });
+
+  it('step-up 403 only when edu:write would help: unknown tools, edu_project_use and refused-anyway tools pass through', async () => {
+    const read = ['edu:read', 'edu:profile:personal'];
+    const full: ToolPolicy = { readonly: false };
+    const confined: ToolPolicy = { readonly: false, writeFolders: ['2-episodic'] };
+    expect(scopeAllowsTool(read, 'edu_brief', full)).toBe(true);
+    expect(scopeAllowsTool(read, 'edu_remember', full)).toBe(false);
+    expect(scopeAllowsTool(read, 'edu_crew_status', full)).toBe(false);
+    expect(scopeAllowsTool(read, 'edu_crew_result', full)).toBe(false);
+    expect(scopeAllowsTool(read, 'edu_crew_dispatch', full)).toBe(false);
+    expect(scopeAllowsTool(read, 'edu_project_use', full)).toBe(true);
+    expect(scopeAllowsTool(read, 'edu_no_such_tool', full)).toBe(true);
+    // A folder grant can write notes, but agents and crew refreshes need the whole brain.
+    expect(scopeAllowsTool([...read, 'edu:write:2-episodic'], 'edu_remember', full)).toBe(true);
+    expect(scopeAllowsTool([...read, 'edu:write:2-episodic'], 'edu_crew_dispatch', full)).toBe(false);
+    // On a folder-confined server edu:write cannot unlock agents: the policy guard answers, not a 403.
+    expect(scopeAllowsTool(read, 'edu_crew_dispatch', confined)).toBe(true);
+    expect(scopeAllowsTool(read, 'edu_crew_status', confined)).toBe(true);
+    expect(scopeAllowsTool(read, 'edu_remember', confined)).toBe(false);
+
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, policy: full });
+    const reader = await authorize(running, { scope: 'edu:read' });
+    const session = await sessionOf(running, reader.access_token);
+    const headers = { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' };
+    await mcpPost(running, reader.access_token, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers);
+    const call = (name: string) => JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: {} } });
+    for (const name of ['edu_project_use', 'edu_no_such_tool']) expect((await mcpPost(running, reader.access_token, call(name), headers)).status, name).toBe(200);
+    for (const name of ['edu_crew_status', 'edu_remember']) expect((await mcpPost(running, reader.access_token, call(name), headers)).status, name).toBe(403);
+  });
+
+  it('checks the session before reading the body, and answers 405 to other methods', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, policy: { readonly: false } });
+    const reader = await authorize(running, { scope: 'edu:read' });
+    // An unknown session is 404 even with a body that would not parse.
+    expect((await mcpPost(running, reader.access_token, '{not json', { 'mcp-session-id': 'nope' })).status).toBe(404);
+    const put = await send(running.url, { method: 'PUT', headers: { authorization: `Bearer ${reader.access_token}` }, body: '{}' });
+    expect(put.status).toBe(405);
+    expect(put.headers.allow).toBe('GET, POST, DELETE');
+    expect((await send(running.url, { method: 'OPTIONS' })).status).toBe(405);
+  });
+
+  it('revoking or narrowing a grant closes the sessions it no longer covers', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, policy: { readonly: false } });
+    const granted = await authorize(running, { scope: 'edu:read edu:write offline_access' });
+    await sessionOf(running, granted.access_token);
+    expect(running.sessionCount()).toBe(1);
+    // Same scope on refresh: the session's policy still holds, so it stays.
+    const same = await token(running, { grant_type: 'refresh_token', refresh_token: granted.refresh_token, client_id: granted.client_id });
+    expect(running.sessionCount()).toBe(1);
+    // Narrowed: the write session closes.
+    const narrowed = await token(running, { grant_type: 'refresh_token', refresh_token: same.json.refresh_token as string, client_id: granted.client_id, scope: 'edu:read offline_access' });
+    expect(narrowed.status).toBe(200);
+    expect(running.sessionCount()).toBe(0);
+    await sessionOf(running, narrowed.json.access_token as string);
+    expect(running.sessionCount()).toBe(1);
+    expect((await revoke(running, { token: narrowed.json.refresh_token as string, client_id: granted.client_id })).status).toBe(200);
+    expect(running.sessionCount()).toBe(0);
+    // Revoking an access token closes its grant's sessions too.
+    const other = await authorize(running, { scope: 'edu:read' });
+    await sessionOf(running, other.access_token);
+    await revoke(running, { token: other.access_token, client_id: other.client_id });
+    expect(running.sessionCount()).toBe(0);
+  });
+
+  it('reserves session slots before initialize, so concurrent initializes cannot overrun the cap', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, oauth: false });
+    // Every request sends its headers and half its body, so all of them are mid-initialize at once.
+    const target = new URL(running.url);
+    const half = Math.floor(initialize.length / 2);
+    const finish: (() => void)[] = [];
+    const pending = Array.from({ length: MAX_HTTP_SESSIONS + 4 }, () => new Promise<Reply>((resolve, reject) => {
+      const req = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers: { ...MCP, 'content-length': String(Buffer.byteLength(initialize)) } }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
+      });
+      req.on('error', reject);
+      req.write(initialize.slice(0, half));
+      finish.push(() => req.end(initialize.slice(half)));
+    }));
+    await new Promise(done => setTimeout(done, 200));
+    for (const step of finish) step();
+    const replies = await Promise.all(pending);
+    expect(replies.filter(reply => reply.status === 200)).toHaveLength(MAX_HTTP_SESSIONS);
+    expect(replies.filter(reply => reply.status === 503)).toHaveLength(4);
+    expect(running.sessionCount()).toBe(MAX_HTTP_SESSIONS);
+  });
+
+  it('an open stream keeps its session from idling out; an idle one is swept', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, oauth: false, idleMs: 50 });
+    const id = await sessionOf(running);
+    await mcpPost(running, undefined, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), { 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18' });
+    const target = new URL(running.url);
+    let stream!: ClientRequest;
+    await new Promise<void>((resolve, reject) => {
+      stream = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers: { accept: 'text/event-stream', 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18' } }, (res) => {
+        expect(res.statusCode).toBe(200);
+        resolve();
+      });
+      stream.on('error', reject);
+      stream.end();
+    });
+    await new Promise(done => setTimeout(done, 300));
+    expect(running.sessionCount()).toBe(1);
+    stream.destroy();
+    await vi.waitFor(() => expect(running.sessionCount()).toBe(0), { timeout: 2_000, interval: 25 });
+  });
+
+  it('close() lets a request in flight finish before it shuts down', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, oauth: false });
+    const target = new URL(running.url);
+    const half = Math.floor(initialize.length / 2);
+    const reply = new Promise<number>((resolve, reject) => {
+      const req = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers: { ...MCP, 'content-length': String(Buffer.byteLength(initialize)) } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      req.on('error', reject);
+      req.write(initialize.slice(0, half));
+      setTimeout(() => req.end(initialize.slice(half)), 150);
+    });
+    await new Promise(done => setTimeout(done, 50));
+    await running.close();
+    expect(await reply).toBe(200);
+  });
+
+  it('CIMD fetch has a total deadline: a server dripping bytes cannot hold it open', async () => {
+    const dripping = ((_url: unknown, _options: unknown, onResponse: (res: EventEmitter & { statusCode: number; resume(): void }) => void) => {
+      const req = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        destroy() { this.destroyed = true; clearInterval(timer); return this; },
+        end() {
+          const res = Object.assign(new EventEmitter(), { statusCode: 200, resume() { /* nothing to drain */ } });
+          onResponse(res);
+          timer = setInterval(() => res.emit('data', Buffer.from(' ')), 10);
+          return this;
+        },
+      });
+      let timer: NodeJS.Timeout;
+      return req;
+    }) as unknown as typeof import('node:https').request;
+    const started = Date.now();
+    await expect(fetchClientMetadataDocument('https://slow.example.com/client.json', {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }], timeoutMs: 150, request: dripping,
+    })).rejects.toThrow('timed out');
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('--cors-origin: preflight answers 204, responses expose Mcp-Session-Id and WWW-Authenticate, other origins get nothing', async () => {
+    expect(corsOriginOf('https://app.example/')).toBe('https://app.example');
+    for (const bad of ['https://app.example/path', 'app.example', 'https://user@app.example', 'ftp://app.example']) expect(() => corsOriginOf(bad), bad).toThrow('--cors-origin');
+    expect(resolveCorsFlag({})).toBeUndefined();
+    expect(() => resolveCorsFlag({ corsOrigin: 'https://app.example' })).toThrow('--cors-origin needs --http');
+    expect(resolveCorsFlag({ http: true, corsOrigin: 'https://app.example' })).toBe('https://app.example');
+
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, corsOrigin: 'https://app.example' });
+    const origin = { origin: 'https://app.example' };
+    const preflight = await send(running.url, { method: 'OPTIONS', headers: { ...origin, 'access-control-request-method': 'POST' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers['access-control-allow-origin']).toBe('https://app.example');
+    expect(String(preflight.headers['access-control-allow-headers'])).toContain('mcp-session-id');
+    expect(String(preflight.headers['access-control-allow-headers'])).toContain('authorization');
+    expect(String(preflight.headers['access-control-allow-methods'])).toContain('DELETE');
+    const denied = await mcpPost(running, undefined, initialize, origin);
+    expect(denied.status).toBe(401);
+    expect(denied.headers['access-control-allow-origin']).toBe('https://app.example');
+    expect(denied.headers['access-control-expose-headers']).toBe('Mcp-Session-Id, WWW-Authenticate');
+    const tokens = await authorize(running);
+    const opened = await mcpPost(running, tokens.access_token, initialize, origin);
+    expect(opened.status).toBe(200);
+    expect(opened.headers['mcp-session-id']).toBeDefined();
+    expect(opened.headers['access-control-expose-headers']).toContain('Mcp-Session-Id');
+    const metadata = await send(`${originOf(running)}/.well-known/oauth-protected-resource/mcp`, { headers: origin });
+    expect(metadata.headers['access-control-allow-origin']).toBe('https://app.example');
+    // Another origin: refused on loopback, and never given CORS headers.
+    const other = await send(running.url, { method: 'OPTIONS', headers: { origin: 'https://evil.example' } });
+    expect(other.status).toBe(403);
+    expect(other.headers['access-control-allow-origin']).toBeUndefined();
   });
 });

@@ -2,8 +2,12 @@
  * MCP_INSTRUCTIONS: the working rules a client receives in `initialize` (the server `instructions` field), so a
  * remote host knows how to use the brain before its first tool call. They come from `--instructions <file>` or the
  * workspace's `.edu/EDU.md`, bounded to a token budget and cut at a line boundary.
+ *
+ * The file is opened once, without following a symlink in its last component, and read only if that very handle is
+ * a regular file: a FIFO, device or directory placed there cannot hang or redirect the server.
  */
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { estimateTokens, truncateToTokens } from '../context/tokens.js';
 
 /** Hosts put server instructions in the model's context on every turn; keep them short. */
@@ -41,13 +45,22 @@ export interface InstructionsSource {
 export async function loadInstructions(source: InstructionsSource): Promise<string | undefined> {
   const file = source.explicit ?? source.fallback;
   if (!file) return undefined;
-  let text: string;
-  try { text = await readFile(file, 'utf8'); }
+  const label = source.explicit ? '--instructions file' : 'EDU.md';
+  let handle: Awaited<ReturnType<typeof open>>;
+  // O_NONBLOCK: opening a FIFO must not wait for a writer; the regular-file check below then refuses it.
+  try { handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
   catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') throw new Error(`${label} must not be a symlink: ${file}`);
     if (source.explicit) throw new Error(`--instructions file cannot be read: ${source.explicit}`);
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if (code === 'ENOENT') return undefined;
     throw error;
   }
+  let text: string;
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`${label} must be a regular file: ${file}`);
+    text = await handle.readFile({ encoding: 'utf8' });
+  } finally { await handle.close().catch(() => undefined); }
   const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
   return clean ? boundInstructions(clean, source.budget) : undefined;
 }
