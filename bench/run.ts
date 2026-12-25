@@ -6,17 +6,20 @@
  *   npm run build && node --experimental-strip-types bench/run.ts
  *
  * Strictly isolated: creates a throwaway temp directory (fs.mkdtempSync) and
- * overrides HOME, EDU_HOME, XDG_CONFIG_HOME, and EDU_CEILING_DIRECTORIES so
- * real vaults and user configs are never read or modified.
+ * uses an allowlisted environment with isolated HOME, USERPROFILE, EDU_HOME,
+ * host CLI config dirs, XDG_*, EDU_CEILING_DIRECTORIES, and Git config vars
+ * (GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM, GIT_CONFIG_COUNT, GIT_CEILING_DIRECTORIES)
+ * so real vaults and user configs are never read or modified.
  */
 
 import { execFile, spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -27,6 +30,8 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 const CLI_PATH = join(REPO_ROOT, 'dist', 'cli.js');
+const FREEZE_CLOCK_URL = pathToFileURL(join(__dirname, 'freeze-clock.mjs')).href;
+const PINNED_EVAL_DATE = '2026-12-25T00:00:00.000Z';
 const CORPUS_DIR = join(__dirname, 'corpus');
 const QUERIES_PATH = join(__dirname, 'queries.json');
 const RESULTS_PATH = join(__dirname, 'results.json');
@@ -97,6 +102,7 @@ interface LatencyStats {
   mean: number;
   min: number;
   max: number;
+  rawSamplesMs: number[];
 }
 
 const round = (n: number, digits = 3): number => Math.round(n * 10 ** digits) / 10 ** digits;
@@ -109,7 +115,7 @@ function percentile(values: readonly number[], p: number): number {
 }
 
 function summarizeLatency(values: readonly number[]): LatencyStats {
-  if (!values.length) return { samples: 0, p50: 0, p95: 0, mean: 0, min: 0, max: 0 };
+  if (!values.length) return { samples: 0, p50: 0, p95: 0, mean: 0, min: 0, max: 0, rawSamplesMs: [] };
   const sum = values.reduce((a, b) => a + b, 0);
   return {
     samples: values.length,
@@ -118,6 +124,7 @@ function summarizeLatency(values: readonly number[]): LatencyStats {
     mean: round(sum / values.length, 2),
     min: round(Math.min(...values), 2),
     max: round(Math.max(...values), 2),
+    rawSamplesMs: values.map(v => round(v, 3)),
   };
 }
 
@@ -130,38 +137,71 @@ function countWords(text: string): number {
   return matches ? matches.length : 0;
 }
 
-function buildIsolatedEnv(tempRoot: string, homeDir: string, eduHomeDir: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  const stripKeys = [
-    'CODEX_HOME',
-    'CLAUDE_CONFIG_DIR',
-    'GEMINI_CLI_HOME',
-    'EDU_PROJECT',
-    'EDU_MCP_TOKEN',
-    'EDU_MCP_TOKEN_FILE',
-    'EDU_OAUTH_ISSUER',
-    'EDU_OAUTH_RESOURCE',
-    'EDU_MCP_PROFILE',
-    'EDU_MCP_WRITE_FOLDERS',
-    'EDU_BRIEF_TOKENS',
-    'EDU_CREW_JOB',
-    'ALBERT_CREW_JOB',
-  ];
-  for (const key of stripKeys) delete env[key];
-  env.HOME = homeDir;
-  env.USERPROFILE = homeDir;
-  env.EDU_HOME = eduHomeDir;
-  env.XDG_CONFIG_HOME = join(tempRoot, 'xdg-config');
-  env.XDG_DATA_HOME = join(tempRoot, 'xdg-data');
-  env.XDG_CACHE_HOME = join(tempRoot, 'xdg-cache');
-  env.EDU_CEILING_DIRECTORIES = tempRoot;
-  env.EDU_LANG = 'en';
+async function buildIsolatedEnv(tempRoot: string, homeDir: string, eduHomeDir: string): Promise<Record<string, string>> {
+  const gitConfigGlobal = process.platform === 'win32' ? join(tempRoot, 'gitconfig') : '/dev/null';
+  if (process.platform === 'win32') {
+    await writeFile(gitConfigGlobal, '', 'utf8');
+  }
+  const tmpSubdir = join(tempRoot, 'tmp');
+  await mkdir(tmpSubdir, { recursive: true });
+
+  // Allowlist-only environment so no real vault, CLI config, token, or Git override leaks into subprocesses.
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '',
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    EDU_HOME: eduHomeDir,
+    EDU_CEILING_DIRECTORIES: tempRoot,
+    EDU_LANG: 'en',
+    EDU_BENCH_NOW: PINNED_EVAL_DATE,
+    CODEX_HOME: join(homeDir, '.codex'),
+    CLAUDE_CONFIG_DIR: join(homeDir, '.claude'),
+    GEMINI_CLI_HOME: join(homeDir, '.gemini'),
+    PI_CODING_AGENT_DIR: join(homeDir, '.pi', 'agent'),
+    XDG_CONFIG_HOME: join(tempRoot, 'xdg-config'),
+    XDG_DATA_HOME: join(tempRoot, 'xdg-data'),
+    XDG_CACHE_HOME: join(tempRoot, 'xdg-cache'),
+    XDG_STATE_HOME: join(tempRoot, 'xdg-state'),
+    APPDATA: join(homeDir, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(homeDir, 'AppData', 'Local'),
+    TMPDIR: tmpSubdir,
+    TMP: tmpSubdir,
+    TEMP: tmpSubdir,
+    GIT_CONFIG_GLOBAL: gitConfigGlobal,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: '0',
+    GIT_CEILING_DIRECTORIES: tempRoot,
+    GIT_TERMINAL_PROMPT: '0',
+    NO_COLOR: '1',
+  };
+  if (process.platform === 'win32') {
+    for (const key of ['SYSTEMROOT', 'SYSTEMDRIVE', 'COMSPEC', 'PATHEXT', 'PROGRAMFILES']) {
+      const val = process.env[key];
+      if (val) env[key] = val;
+    }
+    env.HOMEDRIVE = homeDir.slice(0, 2);
+    env.HOMEPATH = homeDir.slice(2);
+  }
   return env;
 }
 
-async function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string; ms: number }> {
+function assertInsideRoot(root: string, candidate: string, label: string): void {
+  const norm = (p: string) => {
+    const resolved = resolve(p);
+    let real = resolved;
+    try { real = realpathSync.native(resolved); } catch { /* keep resolved if absent */ }
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  };
+  const base = norm(root);
+  const target = norm(candidate);
+  if (target !== base && !target.startsWith(`${base}${sep}`)) {
+    throw new Error(`Isolation guard failed: ${label} (${candidate}) escaped temp root (${root})`);
+  }
+}
+
+async function runCli(args: string[], env: Record<string, string>): Promise<{ stdout: string; stderr: string; ms: number }> {
   const start = performance.now();
-  const { stdout, stderr } = await execFileAsync(process.execPath, [CLI_PATH, ...args], {
+  const { stdout, stderr } = await execFileAsync(process.execPath, ['--import', FREEZE_CLOCK_URL, CLI_PATH, ...args], {
     env,
     maxBuffer: 10 * 1024 * 1024,
   });
@@ -403,19 +443,22 @@ async function getFreePort(): Promise<number> {
   });
 }
 
-async function getGitSha(): Promise<string> {
+async function getGitSha(env: Record<string, string>): Promise<string> {
   try {
-    const { stdout } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT });
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: REPO_ROOT,
+      env: { ...env, GIT_CEILING_DIRECTORIES: dirname(REPO_ROOT) },
+    });
     return stdout.trim();
   } catch {
     return 'unknown';
   }
 }
 
-async function getOsLabel(): Promise<string> {
+async function getOsLabel(env: Record<string, string>): Promise<string> {
   if (process.platform === 'darwin') {
     try {
-      const { stdout } = await execFileAsync('sw_vers', ['-productVersion']);
+      const { stdout } = await execFileAsync('sw_vers', ['-productVersion'], { env });
       return `macOS ${stdout.trim()} (${process.arch})`;
     } catch {
       return `macOS (${process.arch})`;
@@ -432,6 +475,22 @@ async function getCpuModel(): Promise<string> {
 function extractText(result: Awaited<ReturnType<Client['callTool']>>): string {
   const content = result.content as Array<{ type: string; text?: string }>;
   return content.filter(item => item.type === 'text').map(item => item.text ?? '').join('');
+}
+
+async function callToolChecked(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+  label: string,
+): Promise<{ text: string; ms: number }> {
+  const start = performance.now();
+  const res = await client.callTool({ name, arguments: args });
+  const ms = performance.now() - start;
+  const text = extractText(res);
+  if (res.isError) {
+    throw new Error(`MCP tool ${name} failed (${label}): ${text || 'unknown error'}`);
+  }
+  return { text, ms };
 }
 
 async function waitForHttpServerReady(
@@ -478,14 +537,15 @@ async function main(): Promise<void> {
     corpusDocs.filter(doc => doc.status === 'superseded' || doc.status === 'reverted').map(doc => doc.id),
   );
 
-  const tempRoot = await mkdtemp(join(os.tmpdir(), 'edu-v8-bench-'));
+  // Resolve symlinks (e.g. macOS /var -> /private/var) so EDU_CEILING_DIRECTORIES matches canonical paths.
+  const tempRoot = realpathSync.native(await mkdtemp(join(os.tmpdir(), 'edu-v8-bench-')));
   const homeDir = join(tempRoot, 'home');
   const eduHomeDir = join(tempRoot, 'edu-home');
   const projectDir = join(tempRoot, 'project');
   await mkdir(homeDir, { recursive: true });
   await mkdir(eduHomeDir, { recursive: true });
   await mkdir(projectDir, { recursive: true });
-  const env = buildIsolatedEnv(tempRoot, homeDir, eduHomeDir);
+  const env = await buildIsolatedEnv(tempRoot, homeDir, eduHomeDir);
 
   let stdioClient: Client | undefined;
   let httpClient: Client | undefined;
@@ -517,13 +577,17 @@ async function main(): Promise<void> {
 
     const totalTimeToFirstUseMs = performance.now() - ttfuStart;
 
-    // Verify all 50 notes loaded cleanly with zero quarantined files.
+    // Verify all 50 notes loaded cleanly AND every resolved brain location stays inside tempRoot.
     const statusRes = await runCli(['--lang', 'en', '--cwd', projectDir, 'brain', 'status', '--json'], env);
     const statusJson = JSON.parse(statusRes.stdout) as {
+      locations: Array<{ scope: string; root: string }>;
       total: number;
       byTier: Record<string, number>;
       byKind: Record<string, number>;
     };
+    for (const loc of statusJson.locations) {
+      assertInsideRoot(tempRoot, loc.root, `brain location (${loc.scope})`);
+    }
     if (statusJson.total !== 50) {
       throw new Error(`Expected 50 loaded notes in Edu brain status, got ${statusJson.total}`);
     }
@@ -555,10 +619,8 @@ async function main(): Promise<void> {
 
     const stdioTransport = new StdioClientTransport({
       command: process.execPath,
-      args: [CLI_PATH, '--lang', 'en', '--cwd', projectDir, 'mcp', '--readonly'],
-      env: Object.fromEntries(
-        Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-      ),
+      args: ['--import', FREEZE_CLOCK_URL, CLI_PATH, '--lang', 'en', '--cwd', projectDir, 'mcp', '--readonly'],
+      env,
       stderr: 'pipe',
     });
     stdioClient = new Client({ name: 'edu-bench-stdio', version: '1.0.0' });
@@ -566,19 +628,24 @@ async function main(): Promise<void> {
 
     // Warmup persistent MCP stdio server (3 calls)
     for (let i = 0; i < 3; i++) {
-      await stdioClient.callTool({ name: 'edu_recall', arguments: { query: queries[i]!.query, limit: 5, maxTokens: 4000 } });
+      await callToolChecked(
+        stdioClient,
+        'edu_recall',
+        { query: queries[i]!.query, limit: 5, maxTokens: 4000 },
+        `stdio-warmup-${i}`,
+      );
     }
 
     const eduMcpRuns: Array<{ ids: string[]; latencyMs: number }> = [];
     for (const q of queries) {
-      const t0 = performance.now();
-      const res = await stdioClient.callTool({
-        name: 'edu_recall',
-        arguments: { query: q.query, limit: 5, maxTokens: 4000 },
-      });
-      const elapsed = performance.now() - t0;
-      const ids = parseRecallToolOutput(extractText(res));
-      eduMcpRuns.push({ ids, latencyMs: elapsed });
+      const { text, ms } = await callToolChecked(
+        stdioClient,
+        'edu_recall',
+        { query: q.query, limit: 5, maxTokens: 4000 },
+        `stdio-eval-${q.id}`,
+      );
+      const ids = parseRecallToolOutput(text);
+      eduMcpRuns.push({ ids, latencyMs: ms });
     }
 
     // Measure cold CLI subprocess latency across the 20 queries and verify parity with MCP recall.
@@ -623,7 +690,7 @@ async function main(): Promise<void> {
     const httpPort = await getFreePort();
     httpProc = spawn(
       process.execPath,
-      [CLI_PATH, '--lang', 'en', '--cwd', projectDir, 'mcp', '--http', '--host', '127.0.0.1', '--port', String(httpPort), '--readonly'],
+      ['--import', FREEZE_CLOCK_URL, CLI_PATH, '--lang', 'en', '--cwd', projectDir, 'mcp', '--http', '--host', '127.0.0.1', '--port', String(httpPort), '--readonly'],
       { env, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const httpUrl = await waitForHttpServerReady(httpProc);
@@ -634,8 +701,18 @@ async function main(): Promise<void> {
 
     // Warmup both transports equally (5 calls each)
     for (let i = 0; i < 5; i++) {
-      await stdioClient.callTool({ name: 'edu_recall', arguments: { query: queries[i]!.query, limit: 5, maxTokens: 4000 } });
-      await httpClient.callTool({ name: 'edu_recall', arguments: { query: queries[i]!.query, limit: 5, maxTokens: 4000 } });
+      await callToolChecked(
+        stdioClient,
+        'edu_recall',
+        { query: queries[i]!.query, limit: 5, maxTokens: 4000 },
+        `transport-stdio-warmup-${i}`,
+      );
+      await callToolChecked(
+        httpClient,
+        'edu_recall',
+        { query: queries[i]!.query, limit: 5, maxTokens: 4000 },
+        `transport-http-warmup-${i}`,
+      );
     }
 
     // 40 measured edu_recall round-trips (2 passes over the 20 queries) on each transport
@@ -643,13 +720,21 @@ async function main(): Promise<void> {
     const httpRecallMs: number[] = [];
     for (let pass = 0; pass < 2; pass++) {
       for (const q of queries) {
-        const tStdio = performance.now();
-        await stdioClient.callTool({ name: 'edu_recall', arguments: { query: q.query, limit: 5, maxTokens: 4000 } });
-        stdioRecallMs.push(performance.now() - tStdio);
+        const stdioRes = await callToolChecked(
+          stdioClient,
+          'edu_recall',
+          { query: q.query, limit: 5, maxTokens: 4000 },
+          `stdio-recall-p${pass}-${q.id}`,
+        );
+        stdioRecallMs.push(stdioRes.ms);
 
-        const tHttp = performance.now();
-        await httpClient.callTool({ name: 'edu_recall', arguments: { query: q.query, limit: 5, maxTokens: 4000 } });
-        httpRecallMs.push(performance.now() - tHttp);
+        const httpRes = await callToolChecked(
+          httpClient,
+          'edu_recall',
+          { query: q.query, limit: 5, maxTokens: 4000 },
+          `http-recall-p${pass}-${q.id}`,
+        );
+        httpRecallMs.push(httpRes.ms);
       }
     }
 
@@ -657,13 +742,11 @@ async function main(): Promise<void> {
     const stdioBriefMs: number[] = [];
     const httpBriefMs: number[] = [];
     for (let i = 0; i < 20; i++) {
-      const tStdio = performance.now();
-      await stdioClient.callTool({ name: 'edu_brief', arguments: {} });
-      stdioBriefMs.push(performance.now() - tStdio);
+      const stdioRes = await callToolChecked(stdioClient, 'edu_brief', {}, `stdio-brief-${i}`);
+      stdioBriefMs.push(stdioRes.ms);
 
-      const tHttp = performance.now();
-      await httpClient.callTool({ name: 'edu_brief', arguments: {} });
-      httpBriefMs.push(performance.now() - tHttp);
+      const httpRes = await callToolChecked(httpClient, 'edu_brief', {}, `http-brief-${i}`);
+      httpBriefMs.push(httpRes.ms);
     }
 
     const stdioRecallStats = summarizeLatency(stdioRecallMs);
@@ -675,11 +758,12 @@ async function main(): Promise<void> {
     const results = {
       schema: 'edu-v8-benchmark-results/1',
       generatedAt: new Date().toISOString(),
+      pinnedEvaluationDate: PINNED_EVAL_DATE,
       command: 'npm run build && node --experimental-strip-types bench/run.ts',
       environment: {
         eduPackageVersion: pkg.version,
-        gitSha: await getGitSha(),
-        os: await getOsLabel(),
+        gitSha: await getGitSha(env),
+        os: await getOsLabel(env),
         cpu: await getCpuModel(),
         ramGb: round(os.totalmem() / (1024 ** 3), 1),
         node: process.version,
@@ -761,6 +845,7 @@ async function main(): Promise<void> {
     console.log('');
     console.log(`# Edu v8 Reproducible Benchmark Summary (${results.environment.gitSha})`);
     console.log(`Machine: ${results.environment.cpu} · ${results.environment.ramGb} GB RAM · ${results.environment.os} · Node ${results.environment.node}`);
+    console.log(`Pinned evaluation clock: ${results.pinnedEvaluationDate}`);
     console.log('');
     console.log('## 1. Time-to-First-Use (50-note corpus, cold throwaway brain)');
     console.log('| Step | Measured Time (ms) |');

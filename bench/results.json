@@ -1,10 +1,11 @@
 {
   "schema": "edu-v8-benchmark-results/1",
-  "generatedAt": "2026-12-25T02:20:38.951Z",
+  "generatedAt": "2026-12-25T03:08:14.190Z",
+  "pinnedEvaluationDate": "2026-12-25T00:00:00.000Z",
   "command": "npm run build && node --experimental-strip-types bench/run.ts",
   "environment": {
     "eduPackageVersion": "7.1.0",
-    "gitSha": "1f60190",
+    "gitSha": "e9d57b7",
     "os": "macOS 26.6.2 (arm64)",
     "cpu": "Apple M3 Pro",
     "ramGb": 18,
@@ -39,12 +40,12 @@
     "queriesCount": 20
   },
   "timeToFirstUse": {
-    "coldInitMs": 151.42,
-    "copyCorpus50NotesMs": 7.5,
-    "maintainIndexMs": 161.01,
-    "firstBriefMs": 124.13,
-    "firstRecallMs": 126.41,
-    "totalTimeToFirstUseMs": 570.51
+    "coldInitMs": 219.15,
+    "copyCorpus50NotesMs": 26.65,
+    "maintainIndexMs": 262.26,
+    "firstBriefMs": 160.87,
+    "firstRecallMs": 136.4,
+    "totalTimeToFirstUseMs": 805.41
   },
   "installSteps": {
     "eduV8DesktopMcpb": {
@@ -95,9 +96,9 @@
         "negativeFalsePositiveHits": 14,
         "supersededLeakQueries": 0,
         "latencyMs": {
-          "p50": 1.79,
-          "p95": 3.64,
-          "mean": 2.1
+          "p50": 2.59,
+          "p95": 3.77,
+          "mean": 2.6
         }
       },
       "byCategory": {
@@ -154,7 +155,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.64
+          "latencyMs": 3.47
         },
         {
           "id": "q02",
@@ -175,7 +176,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.72
+          "latencyMs": 3.63
         },
         {
           "id": "q03",
@@ -196,7 +197,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.97
+          "latencyMs": 2.6
         },
         {
           "id": "q04",
@@ -217,7 +218,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2
+          "latencyMs": 2.59
         },
         {
           "id": "q05",
@@ -239,7 +240,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.95
+          "latencyMs": 2.83
         },
         {
           "id": "q06",
@@ -260,7 +261,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.46
+          "latencyMs": 2.87
         },
         {
           "id": "q07",
@@ -281,7 +282,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2.24
+          "latencyMs": 2.97
         },
         {
           "id": "q08",
@@ -303,7 +304,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.77
+          "latencyMs": 2.69
         },
         {
           "id": "q09",
@@ -324,7 +325,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.51
+          "latencyMs": 1.95
         },
         {
           "id": "q10",
@@ -346,7 +347,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 2
+          "latencyMs": 1.95
         },
         {
           "id": "q11",
@@ -368,7 +369,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.79
+          "latencyMs": 2.88
         },
         {
           "id": "q12",
@@ -389,7 +390,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.58
+          "latencyMs": 2.14
         },
         {
           "id": "q13",
@@ -410,7 +411,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.67
+          "latencyMs": 2.23
         },
         {
           "id": "q14",
@@ -432,7 +433,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.52
+          "latencyMs": 1.98
         },
         {
           "id": "q15",
@@ -453,7 +454,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.63
+          "latencyMs": 1.97
         },
         {
           "id": "q16",
@@ -474,7 +475,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 1.45
+          "latencyMs": 1.72
         },
         {
           "id": "q17",
@@ -493,7 +494,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 1.51
+          "latencyMs": 1.82
         },
         {
           "id": "q18",
@@ -512,7 +513,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 1.58
+          "latencyMs": 1.9
         },
         {
           "id": "q19",
@@ -525,7 +526,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.93
+          "latencyMs": 3.96
         },
         {
           "id": "q20",
@@ -543,17 +544,39 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3
+          "latencyMs": 3.77
         }
       ]
     },
     "eduV8ColdCliLatencyMs": {
       "samples": 20,
-      "p50": 113.14,
-      "p95": 125.05,
-      "mean": 114.64,
-      "min": 108.34,
-      "max": 133.46
+      "p50": 134.43,
+      "p95": 177.68,
+      "mean": 140.61,
+      "min": 125.37,
+      "max": 182.34,
+      "rawSamplesMs": [
+        152.323,
+        134.427,
+        126.065,
+        132.211,
+        131.251,
+        125.874,
+        132.51,
+        139.845,
+        134.794,
+        145.189,
+        132.367,
+        130.009,
+        132.153,
+        125.365,
+        142.381,
+        143.89,
+        148.647,
+        177.682,
+        182.345,
+        142.844
+      ]
     },
     "naiveSubstringBaseline": {
       "overall": {
@@ -567,9 +590,9 @@
         "negativeFalsePositiveHits": 10,
         "supersededLeakQueries": 5,
         "latencyMs": {
-          "p50": 3.48,
-          "p95": 3.94,
-          "mean": 3.55
+          "p50": 4.86,
+          "p95": 8.17,
+          "mean": 5.47
         }
       },
       "byCategory": {
@@ -626,7 +649,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 4.17
+          "latencyMs": 10.86
         },
         {
           "id": "q02",
@@ -647,7 +670,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.63
+          "latencyMs": 4.54
         },
         {
           "id": "q03",
@@ -668,7 +691,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.48
+          "latencyMs": 3.99
         },
         {
           "id": "q04",
@@ -691,7 +714,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.51
+          "latencyMs": 3.06
         },
         {
           "id": "q05",
@@ -713,7 +736,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.63
+          "latencyMs": 5.71
         },
         {
           "id": "q06",
@@ -734,7 +757,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.8
+          "latencyMs": 6.81
         },
         {
           "id": "q07",
@@ -757,7 +780,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.94
+          "latencyMs": 8.11
         },
         {
           "id": "q08",
@@ -779,7 +802,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.53
+          "latencyMs": 6.12
         },
         {
           "id": "q09",
@@ -800,7 +823,7 @@
           "reciprocalRank": 0.5,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.58
+          "latencyMs": 3.84
         },
         {
           "id": "q10",
@@ -819,7 +842,7 @@
           "reciprocalRank": 0,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.44
+          "latencyMs": 3.89
         },
         {
           "id": "q11",
@@ -841,7 +864,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.47
+          "latencyMs": 6.56
         },
         {
           "id": "q12",
@@ -864,7 +887,7 @@
           "supersededLeaked": [
             "D-use-timescaledb-for-harbor-rollups"
           ],
-          "latencyMs": 3.47
+          "latencyMs": 8.17
         },
         {
           "id": "q13",
@@ -887,7 +910,7 @@
           "supersededLeaked": [
             "D-hs256-shared-secret-tokens"
           ],
-          "latencyMs": 3.46
+          "latencyMs": 3.55
         },
         {
           "id": "q14",
@@ -911,7 +934,7 @@
           "supersededLeaked": [
             "D-use-redis-streams-instead-of-kafka"
           ],
-          "latencyMs": 3.48
+          "latencyMs": 4.86
         },
         {
           "id": "q15",
@@ -932,7 +955,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.38
+          "latencyMs": 5.97
         },
         {
           "id": "q16",
@@ -953,7 +976,7 @@
           "reciprocalRank": 1,
           "negativeRejected": null,
           "supersededLeaked": [],
-          "latencyMs": 3.42
+          "latencyMs": 4.01
         },
         {
           "id": "q17",
@@ -972,7 +995,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.52
+          "latencyMs": 4.85
         },
         {
           "id": "q18",
@@ -991,7 +1014,7 @@
           "reciprocalRank": null,
           "negativeRejected": false,
           "supersededLeaked": [],
-          "latencyMs": 3.37
+          "latencyMs": 5.37
         },
         {
           "id": "q19",
@@ -1004,7 +1027,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.4
+          "latencyMs": 4.15
         },
         {
           "id": "q20",
@@ -1017,7 +1040,7 @@
           "reciprocalRank": null,
           "negativeRejected": true,
           "supersededLeaked": [],
-          "latencyMs": 3.41
+          "latencyMs": 5.01
         }
       ]
     }
@@ -1026,47 +1049,175 @@
     "eduRecall": {
       "stdio": {
         "samples": 40,
-        "p50": 1.71,
-        "p95": 2.3,
-        "mean": 1.81,
-        "min": 1.36,
-        "max": 2.8
+        "p50": 2.43,
+        "p95": 4.11,
+        "mean": 2.76,
+        "min": 1.95,
+        "max": 5.72,
+        "rawSamplesMs": [
+          2.597,
+          2.621,
+          2.084,
+          2.298,
+          2.901,
+          2.868,
+          2.657,
+          2.863,
+          2.431,
+          2.872,
+          4.25,
+          2.303,
+          2.301,
+          3.821,
+          2.525,
+          2.097,
+          2.236,
+          2.164,
+          3.431,
+          3.644,
+          3.019,
+          2.343,
+          2.102,
+          2.03,
+          2.085,
+          2.536,
+          2.318,
+          3.705,
+          2.371,
+          1.954,
+          2.264,
+          3.289,
+          3.294,
+          2.229,
+          2.165,
+          2.244,
+          2.019,
+          4.112,
+          5.723,
+          3.564
+        ]
       },
       "http": {
         "samples": 40,
-        "p50": 2.29,
-        "p95": 4,
-        "mean": 2.55,
-        "min": 1.97,
-        "max": 4.28
+        "p50": 3.57,
+        "p95": 5.96,
+        "mean": 3.87,
+        "min": 2.8,
+        "max": 8.09,
+        "rawSamplesMs": [
+          4.975,
+          5.434,
+          4.192,
+          4.847,
+          3.58,
+          3.572,
+          3.642,
+          4.806,
+          3.115,
+          5.959,
+          5.467,
+          2.988,
+          3.656,
+          3.146,
+          3.451,
+          3.105,
+          2.93,
+          4.88,
+          5.985,
+          4.828,
+          3.824,
+          3.566,
+          3.248,
+          2.88,
+          2.831,
+          3.071,
+          2.957,
+          3.592,
+          2.929,
+          3.314,
+          2.98,
+          3.239,
+          3.767,
+          2.855,
+          2.972,
+          2.804,
+          3.701,
+          3.098,
+          8.09,
+          4.655
+        ]
       },
       "overheadMs": {
-        "p50": 0.58,
-        "p95": 1.7,
-        "mean": 0.74
+        "p50": 1.14,
+        "p95": 1.85,
+        "mean": 1.11
       }
     },
     "eduBrief": {
       "stdio": {
         "samples": 20,
-        "p50": 6.93,
-        "p95": 7.57,
-        "mean": 7.17,
-        "min": 6.71,
-        "max": 10.35
+        "p50": 8.61,
+        "p95": 10.18,
+        "mean": 8.91,
+        "min": 7.51,
+        "max": 12.36,
+        "rawSamplesMs": [
+          12.364,
+          8.795,
+          10.185,
+          9.168,
+          9.041,
+          8.605,
+          8.104,
+          7.868,
+          7.863,
+          8.59,
+          9.501,
+          7.863,
+          8.071,
+          9.331,
+          9.787,
+          9.538,
+          7.51,
+          8.213,
+          9.677,
+          8.111
+        ]
       },
       "http": {
         "samples": 20,
-        "p50": 12.91,
-        "p95": 14.64,
-        "mean": 13.23,
-        "min": 12.07,
-        "max": 16.87
+        "p50": 15.45,
+        "p95": 19.24,
+        "mean": 16.08,
+        "min": 14.12,
+        "max": 20.4,
+        "rawSamplesMs": [
+          20.404,
+          15.787,
+          16.268,
+          15.444,
+          16.176,
+          17.211,
+          14.77,
+          15.446,
+          19.242,
+          18.108,
+          15.597,
+          14.258,
+          14.117,
+          15.229,
+          15.37,
+          15.166,
+          15.021,
+          16.23,
+          16.564,
+          15.155
+        ]
       },
       "overheadMs": {
-        "p50": 5.98,
-        "p95": 7.07,
-        "mean": 6.06
+        "p50": 6.84,
+        "p95": 9.06,
+        "mean": 7.17
       }
     }
   }

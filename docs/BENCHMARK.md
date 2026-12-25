@@ -1,19 +1,19 @@
 # Edu v8 Reproducible Benchmark & Competitive Comparison
 
-> **Strict Honesty Policy:** Every numeric benchmark result in this document comes directly from a real local execution of [`bench/run.ts`](../bench/run.ts) recorded in [`bench/results.json`](../bench/results.json). Zero numbers are estimated, extrapolated, or invented. Competitors not installed locally are compared strictly in the **Architecture & Capability Matrix** below using facts verified from their official repositories and documentation.
+> **Strict Honesty Policy:** All latency, recall, byte, character, and word measurements in this document come directly from a real local execution of [`bench/run.ts`](../bench/run.ts) recorded with full raw sample arrays in [`bench/results.json`](../bench/results.json). Token counts are derived via the deterministic `Math.ceil(chars / 4)` formula (matching Edu's internal token estimator). Zero numbers are fabricated or extrapolated. Competitors not installed locally are compared strictly in the **Architecture & Capability Matrix** below using facts verified from their official repositories and documentation.
 
 ---
 
 ## Executive Summary
 
-On a fixed, synthetic 50-note engineering brain (**Northwind Telemetry**, 10,461 estimated tokens across canonical specs, decisions, postmortems, hypotheses, commitments, and episodic sessions) evaluated over 20 labeled queries on an Apple M3 Pro (18 GB RAM, macOS 26.6.2, Node `v22.22.3`, commit `1f60190`):
+On a fixed, synthetic 50-note engineering brain (**Northwind Telemetry**, 41,843 chars / 10,461 `chars / 4` tokens across canonical specs, decisions, postmortems, hypotheses, commitments, and episodic sessions) evaluated over 20 labeled queries on an Apple M3 Pro (18 GB RAM, macOS 26.6.2, Node `v22.22.3`, commit `e9d57b7`, evaluation clock pinned to `2026-12-25T00:00:00.000Z`):
 
-- **Time-to-first-use (cold throwaway brain):** **570.5 ms** end-to-end (`edu init` → copy 50 notes → `edu brain maintain` → first `edu brief` → first `edu brain recall`), with **0** databases, **0** Docker containers, and **0** API keys.
+- **Time-to-first-use (cold throwaway brain):** **805.4 ms** end-to-end (`edu init` → copy 50 notes → `edu brain maintain` → first `edu brief` → first `edu brain recall`), with **0** databases, **0** Docker containers, and **0** API keys.
 - **Recall quality (16 positive queries):** **1.000 MRR**, **93.8% Recall@5**, **23.8% Precision@5** (against a 26.3% corpus ceiling), and **0 superseded/reverted decision leaks** — outperforming a naive grep-style substring baseline (**0.844 MRR**, **90.6% Recall@5**, **22.5% P@5**, **5 queries leaking superseded/reverted decisions**).
 - **Honest recall gap (4 out-of-scope negative queries):** Edu v8 rejected only **25.0%** (1/4) of out-of-scope queries (14 false-positive hits vs 50.0% / 10 hits for the naive baseline) because BM25 + stemming has no minimum confidence floor when generic tokens (`policy`, `quota`, `cache`) appear in unrelated notes.
-- **Recall latency:** **1.79 ms p50 / 3.64 ms p95** over persistent MCP stdio (`--readonly`), compared to **3.48 ms p50 / 3.94 ms p95** for naive disk scans and **113.14 ms p50 / 125.05 ms p95** for cold CLI subprocess invocations.
-- **Context compression (`edu brief`):** Reduces a 10,461-token corpus to **2,142 estimated tokens** (**4.88x compression**, **79.5% token savings**) at the default budget, or **2,291 estimated tokens** (**4.57x**, **78.1% savings**) with a goal query.
-- **Streamable HTTP overhead (`edu mcp --http` vs stdio):** **+0.58 ms p50 (+1.70 ms p95)** on `edu_recall` (2.29 ms vs 1.71 ms p50) and **+5.98 ms p50 (+7.07 ms p95)** on `edu_brief` (12.91 ms vs 6.93 ms p50).
+- **Recall latency:** **2.59 ms p50 / 3.77 ms p95** over persistent MCP stdio (`--readonly`), compared to **4.86 ms p50 / 8.17 ms p95** for naive disk scans and **134.43 ms p50 / 177.68 ms p95** for cold CLI subprocess invocations.
+- **Context compression (`edu brief`):** Reduces a 10,461-token corpus to **2,142 tokens** (**4.88x compression**, **79.5% token savings**) at the default budget, or **2,291 tokens** (**4.57x**, **78.1% savings**) with a goal query.
+- **Streamable HTTP overhead (`edu mcp --http` vs stdio):** **+1.14 ms p50 (+1.85 ms p95)** on `edu_recall` (3.57 ms vs 2.43 ms p50) and **+6.84 ms p50 (+9.06 ms p95)** on `edu_brief` (15.45 ms vs 8.61 ms p50).
 
 ---
 
@@ -22,12 +22,13 @@ On a fixed, synthetic 50-note engineering brain (**Northwind Telemetry**, 10,461
 | Field | Value |
 |---|---|
 | **Command** | `npm run build && node --experimental-strip-types bench/run.ts` |
-| **Edu version / Git SHA** | `7.1.0` (v8 branch `feat/v8-packaging-mcpb` base `1f60190`) |
+| **Edu version / Git SHA** | `7.1.0` (v8 branch `feat/v8-benchmark` at `e9d57b7`) |
+| **Pinned evaluation clock** | `2026-12-25T00:00:00.000Z` (via [`bench/freeze-clock.mjs`](../bench/freeze-clock.mjs)) |
 | **Machine** | Apple M3 Pro, 18 GB RAM |
 | **OS** | macOS 26.6.2 (`arm64`) |
 | **Node.js** | `v22.22.3` |
-| **Recorded run timestamp** | `2026-12-25T02:20:38.951Z` |
-| **Raw machine output** | [`bench/results.json`](../bench/results.json) |
+| **Recorded run timestamp** | `2026-12-25T03:08:14.190Z` |
+| **Raw machine output** | [`bench/results.json`](../bench/results.json) (includes raw CLI & transport sample arrays) |
 
 ### How to Reproduce
 
@@ -36,7 +37,7 @@ npm run build
 node --experimental-strip-types bench/run.ts
 ```
 
-The harness runs in a completely isolated temporary directory (`fs.mkdtempSync`) with overridden `HOME`, `USERPROFILE`, `EDU_HOME`, `XDG_*`, and `EDU_CEILING_DIRECTORIES`, and removes host CLI env vars (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`). It never reads or writes any real vault or user config, and deletes its temp workspace on exit.
+The harness runs in a completely isolated temporary directory (`fs.mkdtempSync`, canonicalized via `realpathSync.native`) with an **allowlist-only** subprocess environment isolating `HOME`, `USERPROFILE`, `EDU_HOME`, `EDU_CEILING_DIRECTORIES`, host CLI config dirs (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, `PI_CODING_AGENT_DIR`), `XDG_*`, `APPDATA`/`LOCALAPPDATA`, and Git config (`GIT_CONFIG_GLOBAL=/dev/null` or an empty temp file on Windows, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_COUNT=0`, `GIT_CEILING_DIRECTORIES`). It asserts at runtime that every brain location reported by `edu brain status --json` stays inside the temp root, pins subprocess `Date` to `2026-12-25T00:00:00.000Z` via `bench/freeze-clock.mjs` so `edu brain maintain` never drifts over time, asserts `!res.isError` on every MCP tool call, and deletes its temp workspace on exit.
 
 ### Corpus & Query Design
 
@@ -61,14 +62,14 @@ The harness runs in a completely isolated temporary directory (`fs.mkdtempSync`)
 
 | Step | Measured Time (ms) |
 |---|---:|
-| Cold `edu init --name Northwind` | 151.4 |
-| Copy 50 synthetic Markdown notes into `.edu/brain/` | 7.5 |
-| Index & catalog build (`edu brain maintain`) | 161.0 |
-| First `edu brief` | 124.1 |
-| First `edu brain recall` (limit 5, JSON) | 126.4 |
-| **Total Time-to-First-Use** | **570.5** |
+| Cold `edu init --name Northwind` | 219.2 |
+| Copy 50 synthetic Markdown notes into `.edu/brain/` | 26.6 |
+| Index & catalog build (`edu brain maintain`) | 262.3 |
+| First `edu brief` | 160.9 |
+| First `edu brain recall` (limit 5, JSON) | 136.4 |
+| **Total Time-to-First-Use** | **805.4** |
 
-All 50 notes passed schema validation (`edu brain status --json` reported `total: 50`, 0 quarantined files).
+All 50 notes passed schema validation (`edu brain status --json` reported `total: 50`, 0 quarantined files), and all resolved brain roots were verified to stay inside the throwaway temp directory.
 
 ### 2. Recall Quality & Latency (Edu v8 vs Naive Substring Baseline)
 
@@ -76,9 +77,9 @@ All 50 notes passed schema validation (`edu brain status --json` reported `total
 
 | System | P@5 (max 26.3%) | R@5 | MRR | Neg. Rejection (4 queries) | Superseded/Reverted Leaks | p50 (ms) | p95 (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Edu v8 (`edu_recall`, MCP stdio `--readonly`)** | **23.8%** | **93.8%** | **1.000** | 25.0% (14 FP hits) | **0** | **1.79** | **3.64** |
-| Naive substring baseline (grep-style disk scan) | 22.5% | 90.6% | 0.844 | **50.0%** (10 FP hits) | 5 | 3.48 | 3.94 |
-| *Edu v8 cold CLI subprocess (`dist/cli.js brain recall`)* | *23.8%* | *93.8%* | *1.000* | *25.0% (14 FP hits)* | *0* | *113.14* | *125.05* |
+| **Edu v8 (`edu_recall`, MCP stdio `--readonly`)** | **23.8%** | **93.8%** | **1.000** | 25.0% (14 FP hits) | **0** | **2.59** | **3.77** |
+| Naive substring baseline (grep-style disk scan) | 22.5% | 90.6% | 0.844 | **50.0%** (10 FP hits) | 5 | 4.86 | 8.17 |
+| *Edu v8 cold CLI subprocess (`dist/cli.js brain recall`)* | *23.8%* | *93.8%* | *1.000* | *25.0% (14 FP hits)* | *0* | *134.43* | *177.68* |
 
 #### Per-Category Breakdown
 
@@ -111,10 +112,10 @@ Both transports ran against the exact same 50-note brain (`--readonly`, 5 warmup
 
 | MCP Tool | Samples | Stdio p50 (ms) | Stdio p95 (ms) | HTTP p50 (ms) | HTTP p95 (ms) | HTTP Overhead p50 | HTTP Overhead p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `edu_recall` | 40 | 1.71 | 2.30 | 2.29 | 4.00 | **+0.58 ms** | **+1.70 ms** |
-| `edu_brief` | 20 | 6.93 | 7.57 | 12.91 | 14.64 | **+5.98 ms** | **+7.07 ms** |
+| `edu_recall` | 40 | 2.43 | 4.11 | 3.57 | 5.96 | **+1.14 ms** | **+1.85 ms** |
+| `edu_brief` | 20 | 8.61 | 10.18 | 15.45 | 19.24 | **+6.84 ms** | **+9.06 ms** |
 
-Streamable HTTP adds sub-millisecond median overhead on `edu_recall` and ~6 ms median overhead on `edu_brief` (reflecting HTTP framing and the larger ~8.5 KB brief payload), keeping both tools well under 15 ms at p95 on loopback.
+Streamable HTTP adds ~1.1 ms median overhead on `edu_recall` and ~6.8 ms median overhead on `edu_brief` (reflecting HTTP framing and the larger ~8.5 KB brief payload), keeping both tools under 20 ms at p95 on loopback. Every sample was asserted error-free (`!res.isError`) and raw sample arrays are preserved in [`bench/results.json`](../bench/results.json).
 
 ---
 
@@ -172,8 +173,8 @@ An honest benchmark must highlight where Edu v8 loses today and what to build ne
    Basic Memory Cloud offers $19/month cross-device mobile/web sync out of the box, and `obsidian-sync-mcp` reads E2E-encrypted Obsidian vaults from CouchDB 24/7 even when the user's laptop is asleep. Edu v8 currently relies on GitHub sync (`edu sync`) plus self-hosting `edu mcp --http` (e.g., over Tailscale or a reverse proxy).
 6. **Built-in OAuth 2.1 Authorization Server Still in Progress (`obsidian-sync-mcp` ships it today):**
    On this base branch (`feat/v8-packaging-mcpb`), `edu mcp --http` enforces loopback binding, Host/Origin checks, profile isolation, Bearer tokens, and RFC 9728 Protected Resource Metadata discovery, while full built-in OAuth 2.1 (PKCE S256, DCR, consent UI, refresh rotation) is being completed in Wave 3 Slice W3-1 (`feat/v8-oauth21`).
-7. **Cold CLI Subprocess Latency (~113 ms p50):**
-   While persistent MCP calls take **1.71–2.29 ms p50**, non-MCP hosts calling `edu brain recall` as a fresh Node subprocess pay ~113 ms per call in V8 startup + ESM loading.
+7. **Cold CLI Subprocess Latency (~134 ms p50):**
+   While persistent MCP calls take **2.43–3.57 ms p50**, non-MCP hosts calling `edu brain recall` as a fresh Node subprocess pay ~134 ms per call in V8 startup + ESM loading.
 
 ---
 
