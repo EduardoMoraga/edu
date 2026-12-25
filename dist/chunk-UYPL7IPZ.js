@@ -1374,7 +1374,7 @@ function registerDoctor(program, ctx) {
       const profileAt = lines.length;
       const [
         { diagnose, installProblems, quarantineProblem },
-        { formatProfileLines, inspectCopies, isolationExitCode },
+        { formatProfileLines, inspectCopies },
         { brainDir, linkPath, linkState },
         { readSyncState },
         { checkCorrections }
@@ -1465,10 +1465,10 @@ function registerDoctor(program, ctx) {
           ...extraProjects
         ]
       });
-      if (isolationExitCode(profileReport) === 1) ctx.setExitCode(1);
       const profileLines = formatProfileLines(profileReport, lang).map((line) => line.plain ? { level: line.level, text: line.text, plain: true } : { level: line.level, text: line.text });
       const active = profileReport.profiles.find((profile) => sameProfileHome(profile.home, session));
       const portable = await portableBrain(ctx, active, onPath);
+      const pinnedRemote = portable.remote === "mismatch" && await exists(join7(session, "profile.json"));
       const es = lang === "es";
       const remoteText = es ? { match: "coincide", mismatch: "no coincide", unknown: "desconocido" } : { match: "match", mismatch: "mismatch", unknown: "unknown" };
       lines.splice(
@@ -1476,7 +1476,7 @@ function registerDoctor(program, ctx) {
         0,
         { level: active ? "ok" : "fail", text: `${es ? "Perfil activo" : "Active profile"}: ${portable.profile ?? "invalid"} \xB7 EDU_HOME (${portable.homeSource}): ${session}` },
         {
-          level: portable.remote === "match" ? "ok" : portable.remote === "unknown" ? "warn" : "fail",
+          level: portable.remote === "match" ? "ok" : pinnedRemote ? "fail" : "warn",
           text: `${es ? "Remoto Git de la b\xF3veda" : "Vault Git remote"}: ${remoteText[portable.remote]} (${active?.remote ?? "-"})`
         },
         {
@@ -1500,7 +1500,7 @@ function registerDoctor(program, ctx) {
           lines.push(outcome.ok ? { level: "ok", text: t(lang, "doctor.correctionOk", vars) } : { level: "fail", text: t(lang, "doctor.correctionFail", vars) });
         }
       }
-      if (corrections.unreadable !== void 0 || corrections.outcomes.some((outcome) => !outcome.ok)) ctx.setExitCode(1);
+      if (lines.some((line) => line.level === "fail")) ctx.setExitCode(1);
       if (g.json || opts.json) {
         printJson(ctx, { node: process.version, clis, problems, projects: projects.projects, brains, vault, sync: sync ?? null, profileReport, portable, corrections, lines });
         return;
@@ -2791,4 +2791,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-D7PTVUH3.js.map
+//# sourceMappingURL=chunk-UYPL7IPZ.js.map

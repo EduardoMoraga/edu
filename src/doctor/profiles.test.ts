@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CHEIL_REMOTE, PERSONAL_REMOTE } from '../profile/profile.js';
-import { captureContext, out, runCli } from '../test-support/cli.js';
+import { captureContext, out, runCli, stubEduOnPath } from '../test-support/cli.js';
 import {
   formatProfileLines,
   inspectCopies,
@@ -390,6 +390,7 @@ describe('edu doctor profiles', () => {
 
   it('lists two profiles and exits 0 when nothing is isolated', async () => {
     const c = await captureContext();
+    await stubEduOnPath(c);
     const personalHome = c.dirs.eduHome;
     const personalBrain = path.join(personalHome, 'brain');
     const cheilHome = path.join(c.dirs.home, '.edu');
@@ -428,6 +429,7 @@ describe('edu doctor profiles', () => {
 
   it('exits 1 for a crossed remote and does not modify the fixture', async () => {
     const c = await captureContext();
+    await stubEduOnPath(c);
     const home = c.dirs.eduHome;
     const brain = path.join(home, 'brain', '3-transitive');
     await mkdir(brain, { recursive: true });
@@ -444,6 +446,7 @@ describe('edu doctor profiles', () => {
 
   it('reports the grok split as two copies and does not merge or edit them', async () => {
     const c = await captureContext();
+    await stubEduOnPath(c);
     const homeBrain = path.join(c.dirs.eduHome, 'brain');
     const vault = path.join(c.dirs.home, 'EduVault');
     await mkdir(path.join(homeBrain, '3-transitive'), { recursive: true });
