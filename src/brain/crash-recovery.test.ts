@@ -1,0 +1,162 @@
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm as removeTree, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BrainLocation } from '../core/contracts.js';
+import { openBrain } from './brain.js';
+import { readLedger, resetLedgerCache } from './ledger.js';
+import { brainPath } from './location.js';
+import { withUsageLock } from './note-lock.js';
+import { atomicFs, resetNoteCache } from './store.js';
+
+// A crash is the process dying between two steps: the step after the failure point never runs. `rm` is the
+// cleanup or final step in both compound changes, so failing it (and the step before it) leaves that state.
+const crash = vi.hoisted(() => ({ rm: undefined as undefined | ((path: string) => boolean) }));
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const rm: typeof actual.rm = async (path, options) => {
+    if (crash.rm?.(String(path))) throw Object.assign(new Error('process killed'), { code: 'EINTR' });
+    return actual.rm(path, options);
+  };
+  return { ...actual, rm, default: { ...actual, rm } };
+});
+
+const dirs: string[] = [];
+afterEach(async () => {
+  crash.rm = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache();
+  await Promise.all(dirs.splice(0).map(path => removeTree(path, { recursive: true, force: true })));
+});
+const exists = (path: string) => readFile(path).then(() => true, () => false);
+const restart = () => { crash.rm = undefined; vi.restoreAllMocks(); resetNoteCache(); resetLedgerCache(); };
+
+async function setup() {
+  const base = await mkdtemp(join(tmpdir(), 'edu-crash-')); dirs.push(base);
+  const project: BrainLocation = { scope: 'project', root: join(base, 'project', '.edu') };
+  const global: BrainLocation = { scope: 'global', root: join(base, 'home', '.edu') };
+  await openBrain([project, global]).init(project); await openBrain([global]).init(global);
+  return { project, global, brain: () => openBrain([project, global]) };
+}
+const intents = async (loc: BrainLocation) => readdir(join(brainPath(loc), '.edu-local', 'moves')).catch(() => []);
+
+describe('a supersession interrupted between creating the new decision and reverting the old one', () => {
+  async function interrupted() {
+    const env = await setup();
+    const old = await env.brain().write({ tier: 'transitive', kind: 'decision', title: 'Use MySQL', body: 'MySQL for orders.' });
+    const rename = atomicFs.rename;
+    vi.spyOn(atomicFs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === old.path) throw Object.assign(new Error('process killed'), { code: 'EIO' });
+      return rename(from, to);
+    });
+    crash.rm = path => path.includes('use-postgres');
+    await expect(env.brain().write({ tier: 'transitive', kind: 'decision', title: 'Use Postgres', body: 'Postgres for orders.', supersedes: old.meta.id })).rejects.toThrow();
+    restart();
+    return { ...env, old };
+  }
+
+  it('reads deterministically as one active decision, refuses a second successor, and maintain writes the revert', async () => {
+    const { project, brain, old } = await interrupted();
+    // On disk the crash left both decisions active.
+    expect(await readFile(old.path, 'utf8')).toMatch(/status: active/);
+    const successor = (await brain().read('D-use-postgres'))!;
+    expect(successor.meta).toMatchObject({ status: 'active', supersedes: old.meta.id });
+    // Readers already see the old one reverted by its successor.
+    expect((await brain().read(old.meta.id))?.meta).toMatchObject({ status: 'reverted', superseded_by: successor.meta.id });
+    await expect(brain().write({ tier: 'transitive', kind: 'decision', title: 'Use SQLite', body: 'x', supersedes: old.meta.id })).rejects.toThrow('only an existing active decision');
+
+    const report = await brain().maintain();
+    expect(report.changed).toContain(old.meta.id);
+    resetNoteCache();
+    const disk = await readFile(old.path, 'utf8');
+    expect(disk).toMatch(/status: reverted/);
+    expect(disk).toContain(`superseded_by: ${successor.meta.id}`);
+    const catalog = await readFile(join(brainPath(project), '0-index', 'catalog.md'), 'utf8');
+    expect(catalog).toContain(successor.meta.id);
+    expect(catalog).not.toContain('Use MySQL');
+    // Settled once: a second run changes nothing.
+    expect((await brain().maintain()).changed).not.toContain(old.meta.id);
+  });
+});
+
+describe('a move interrupted after the copy, before the source was removed', () => {
+  async function interrupted() {
+    const env = await setup();
+    const note = await env.brain().write({ tier: 'transitive', kind: 'lesson', title: 'Pin the Node runtime', body: 'Pin Node 22 in CI.' });
+    await env.brain().recordUse([note.meta.id], new Date('2026-11-01T10:00:00Z'));
+    crash.rm = path => path === note.path;
+    await expect(env.brain().move(note.meta.id, env.global.root)).rejects.toThrow('process killed');
+    restart();
+    const copy = join(brainPath(env.global), '3-transitive', note.path.split('/').at(-1)!);
+    return { ...env, note, copy };
+  }
+
+  it('leaves a recorded intent, reads one note, and maintain completes the move', async () => {
+    const { project, global, brain, note, copy } = await interrupted();
+    expect(await exists(note.path)).toBe(true);
+    expect(await exists(copy)).toBe(true);
+    expect(await intents(project)).toHaveLength(1);
+    expect((await brain().read(note.meta.id))?.path).toBe(note.path);
+
+    await brain().maintain();
+    expect(await exists(note.path)).toBe(false);
+    expect(await exists(copy)).toBe(true);
+    expect(await intents(project)).toEqual([]);
+    expect((await readLedger(global.root)).notes[note.meta.id]).toBeTruthy();
+    expect((await readLedger(project.root)).notes[note.meta.id]).toBeUndefined();
+    expect((await brain().read(note.meta.id))?.path).toBe(copy);
+  });
+
+  it('is settled by retrying the move, which then reports the note already there', async () => {
+    const { project, global, brain, note, copy } = await interrupted();
+    await expect(brain().move(note.meta.id, global.root)).rejects.toThrow('already in the global brain');
+    expect(await exists(note.path)).toBe(false);
+    expect(await readFile(copy, 'utf8')).toContain('Pin Node 22 in CI.');
+    expect(await intents(project)).toEqual([]);
+  });
+
+  it('keeps the source when readers saw it and it changed after the crash, and removes the stale copy', async () => {
+    const { project, brain, note, copy } = await interrupted();
+    await brain().update(note.meta.id, {}, 'Pin Node 24 in CI.');
+    await brain().maintain();
+    expect(await exists(copy)).toBe(false);
+    expect(await readFile(note.path, 'utf8')).toContain('Pin Node 24 in CI.');
+    expect(await intents(project)).toEqual([]);
+  });
+
+  it('never removes a file an intent names outside the brain', async () => {
+    const { project, brain } = await setup();
+    const outside = join(project.root, '..', 'keep.md');
+    await writeFile(outside, '---\nid: L-x\n---\n');
+    const dir = join(brainPath(project), '.edu-local', 'moves');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'forged.json'), JSON.stringify({ id: 'L-x', from: outside, to: outside, at: '' }));
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    await brain().maintain();
+    expect(await exists(outside)).toBe(true);
+    expect(warn.mock.calls.some(([message]) => String(message).includes('not a move Edu recorded'))).toBe(true);
+  });
+});
+
+describe('rebuildIndex and edu sync', () => {
+  it('waits for the usage lock sync holds, so it never replaces the index a sync just brought in', async () => {
+    const { project } = await setup();
+    const brain = openBrain([project]);
+    await brain.write({ tier: 'transitive', kind: 'lesson', title: 'Local lesson', body: 'x' });
+    const index = join(brainPath(project), '0-index', 'INDEX.md');
+    let rebuilt = false;
+    let rebuild!: Promise<void>;
+    // What `edu sync` does under its brain lock: merge notes (and the index) from the remote.
+    await withUsageLock(await realpath(project.root), async () => {
+      rebuild = brain.rebuildIndex().then(() => { rebuilt = true; });
+      await new Promise(resolve => setTimeout(resolve, 150));
+      expect(rebuilt).toBe(false);
+      await writeFile(join(brainPath(project), '3-transitive', 'L-synced.md'), '---\nid: L-synced\ntier: transitive\nkind: lesson\ntitle: Synced lesson\nstatus: candidate\ntags: []\nlinks: []\ncreated: 2026-12-01T00:00:00.000Z\nupdated: 2026-12-01T00:00:00.000Z\nsource: user\n---\n\nfrom the remote\n');
+      await writeFile(index, '# Brain index\n\n(synced)\n');
+    });
+    await rebuild;
+    expect(rebuilt).toBe(true);
+    // The rebuild ran after the sync: it lists the merged note instead of overwriting the index without it.
+    expect(await readFile(index, 'utf8')).toContain('Synced lesson');
+    // No nested-lock deadlock: maintain rebuilds the index itself.
+    await expect(brain.maintain()).resolves.toMatchObject({ indexRebuilt: true });
+  });
+});

@@ -12,9 +12,10 @@ import type { Brain, NoteProvenance, UpdateOptions } from './brain-types.js';
 import { CATALOG_FILE, appendLog, writeCatalog, type LogOp } from './catalog.js';
 import { cleanBody } from './clean-text.js';
 import { compileNote, type CompileReport } from './compile.js';
-import { ensureLocalIgnored, readLedger, updateLedger } from './ledger.js';
+import { ensureLocalIgnored, updateLedger } from './ledger.js';
 import { assertDecisionReversion, isClosedEpisode, validateStatus, validateTransition } from './lifecycle.js';
 import { brainPath } from './location.js';
+import { carryExposure, recordMove, settleMoves } from './move-intent.js';
 import { REDACTED_TAG, redactSecrets } from './redact.js';
 import { INDEX_DIR, NoteConflictError, atomicWrite, contentHash, createId, exclusiveWrite, isAlreadyExists, listLocation, notePath, overlayNotes, readNote } from './store.js';
 
@@ -155,8 +156,9 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
       if (meta.kind === 'decision' && meta.supersedes && !input.historical) {
         // Compound: validate the old decision is active -> create the new one -> revert the old, all under the locks of
         // the primary and the old decision's root (taken once, never nested). A competitor then finds the old one
-        // already reverted and is rejected without effects. If reverting fails the new note is removed; this is
-        // best effort, not a multi-file transaction (see report).
+        // already reverted and is rejected without effects. If reverting fails the new note is removed. A crash
+        // between the two steps leaves the new note as the durable intent: readers already see the old decision as
+        // reverted by it (store.ts `overlay`), and the next `maintain` writes that revert.
         for (let attempt = 0; attempt < 4 && !created; attempt++) {
           const seen = await find(meta.supersedes);
           if (!seen) throw new Error('A decision can supersede only an existing active decision');
@@ -237,6 +239,9 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
     async move(id, targetRoot) {
       const target = locations.find(loc => resolve(loc.root) === resolve(targetRoot));
       if (!target) throw new Error(`Not a location of this brain: ${targetRoot}`);
+      // A move a crash interrupted (this one, retried, or another) is settled before a new one starts.
+      const settled = await settleMoves(core);
+      if (settled.length) await refreshCatalogs(settled);
       const seen = await find(id); if (!seen) throw new Error(`Note not found: ${id}`);
       const source = locationOf(seen.path);
       if (source === target) throw new Error(`${id} is already in the ${target.scope} brain (${target.root})`);
@@ -246,22 +251,28 @@ export function writeMethods(core: BrainCore, self: () => Brain, retireSupersede
         if (current.meta.kind === 'session' && current.meta.status === 'open-session') throw new Error(`${id} is an open session; close it before moving it`);
         if ((await listLocation(target)).some(note => note.meta.id === id)) throw new Error(`Note id already exists in the ${target.scope} brain: ${id}; nothing was moved`);
         const path = notePath(brainPath(target), current.meta, new Date(current.meta.created));
+        // Intent first: a crash after the copy is settled by the next move or maintain (see move-intent.ts).
+        const intent = await recordMove(source, { id, from: current.path, to: path, at: iso() });
         try { await exclusiveWrite(path, await readFile(current.path, 'utf8'), { root: brainPath(target) }); }
-        catch (error) { if (isAlreadyExists(error)) throw new Error(`${path} already exists; nothing was moved`); throw error; }
-        const copy = await readNote(path);
-        if (copy?.meta.id !== id) { await rm(path, { force: true }); throw new Error(`The copy of ${id} in the ${target.scope} brain could not be read back; nothing was moved`); }
-        const exposure = (await readLedger(source.root)).notes[id];
-        if (exposure) {
-          await updateLedger(target.root, ledger => { if (ledger.notes[id]) return false; ledger.notes[id] = exposure; return true; });
-          await updateLedger(source.root, ledger => { delete ledger.notes[id]; return true; });
+        catch (error) {
+          await rm(intent, { force: true });
+          if (isAlreadyExists(error)) throw new Error(`${path} already exists; nothing was moved`);
+          throw error;
         }
+        const copy = await readNote(path);
+        if (copy?.meta.id !== id) {
+          await rm(path, { force: true }); await rm(intent, { force: true });
+          throw new Error(`The copy of ${id} in the ${target.scope} brain could not be read back; nothing was moved`);
+        }
+        await carryExposure(id, source.root, target.root);
         await rm(current.path);
+        await rm(intent, { force: true });
         return copy;
       });
       for (const loc of [source, target]) await appendLog(brainPath(loc), { op: `move:${target.scope}`, id, title: moved.meta.title, agent: core.agent });
       for (const loc of [source, target]) {
         if (loc === primary) await self().rebuildIndex();
-        else await writeCatalog(brainPath(loc), await overlayNotes(locations.slice(locations.indexOf(loc))), core.liveReferrer);
+        else await withRoots([loc.root], async () => writeCatalog(brainPath(loc), await overlayNotes(locations.slice(locations.indexOf(loc))), core.liveReferrer));
       }
       return (await withExposure([moved]))[0]!;
     },

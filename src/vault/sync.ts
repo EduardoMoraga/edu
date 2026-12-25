@@ -143,7 +143,8 @@ export function mergeAppendOnly(upstream: string, local: string): string {
 }
 
 /** Ignore rules every brain repository needs; added once, never duplicated. */
-export const REPO_IGNORES = ['.edu-local/'];
+// Leftovers of an interrupted write (`atomicWrite`/`exclusiveWrite` temp files and claims) are never published.
+export const REPO_IGNORES = ['.edu-local/', '*.md.*.tmp', '*.md.claim'];
 
 const LOCAL_PATHSPEC = ':(glob)**/.edu-local/**';
 
