@@ -2004,19 +2004,34 @@ function resolvePolicy(flags, env) {
   return { readonly, ...writeFolders ? { writeFolders } : {} };
 }
 var NOT_AN_AUTHORITY = /[@/\\?#\s\p{Cc}]/u;
-function splitScopedHost(host) {
-  const bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
-  const percent = bare.indexOf("%");
-  return percent >= 0 ? { addr: bare.slice(0, percent), zone: bare.slice(percent + 1) } : { addr: bare };
+function splitScopedIpv6(value) {
+  const parts = value.split("%");
+  if (parts.length > 2) return void 0;
+  const addr = parts[0];
+  if (isIP(addr) !== 6) return void 0;
+  if (parts.length === 1) return { addr };
+  const zone = parts[1];
+  if (!zone || /[:%[\]]/.test(zone)) return void 0;
+  return { addr, zone };
+}
+function hasEmbeddedPort(host) {
+  const bracketPort = /^\[([^[\]]+)\]:(.+)$/.exec(host);
+  if (bracketPort) return splitScopedIpv6(bracketPort[1]) !== void 0;
+  if (host.includes("[") || host.includes("]") || host.includes("%")) return false;
+  return isIP(host) !== 6 && host.includes(":");
 }
 function isInvalidRemoteHost(host) {
   if (NOT_AN_AUTHORITY.test(host)) return true;
-  const { addr, zone } = splitScopedHost(host);
-  if (zone !== void 0 && (!zone || isIP(addr) !== 6)) return true;
+  if (host.includes("[") || host.includes("]")) {
+    const bracketed = /^\[([^[\]]+)\]$/.exec(host);
+    return !bracketed || splitScopedIpv6(bracketed[1]) === void 0;
+  }
+  if (host.includes("%")) return splitScopedIpv6(host) === void 0;
   return false;
 }
 function isWildcardHost(host) {
-  const { addr } = splitScopedHost(host);
+  const bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  const addr = bare.includes("%") ? bare.slice(0, bare.indexOf("%")) : bare;
   if (addr === "0.0.0.0" || addr === "::") return true;
   try {
     const normalized = new URL(isIP(addr) === 6 ? `http://[${addr}]` : `http://${addr}`).hostname;
@@ -2024,11 +2039,6 @@ function isWildcardHost(host) {
   } catch {
     return false;
   }
-}
-function hasEmbeddedPort(host) {
-  if (/^\[[^\]]+\]:/.test(host)) return true;
-  const { addr } = splitScopedHost(host);
-  return !host.startsWith("[") && isIP(addr) !== 6 && host.includes(":");
 }
 function resolveMcpLaunch(flags, base) {
   const { toolProfile, sessionProfile: sessionProfile2 } = parseProfileFlags(flags.profile);
@@ -2038,8 +2048,9 @@ function resolveMcpLaunch(flags, base) {
     remoteHost = flags.remote.trim();
     if (!remoteHost) throw new Error("--remote needs a host address, e.g. your Tailscale IP");
     if (flags.host !== void 0) throw new Error("Pass --remote <host> or --host <ip>, not both");
-    if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
+    if (NOT_AN_AUTHORITY.test(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
+    if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
   }
   const http = Boolean(flags.http || remoteHost);
@@ -2704,4 +2715,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-DEULCH4T.js.map
+//# sourceMappingURL=chunk-VGOZENEI.js.map

@@ -100,21 +100,37 @@ export function resolvePolicy(flags: Pick<McpFlags, 'http' | 'remote' | 'readonl
 /** Characters no plain hostname or IP literal has: credentials, path, query, fragment, whitespace, control. */
 const NOT_AN_AUTHORITY = /[@/\\?#\s\p{Cc}]/u;
 
-function splitScopedHost(host: string): { addr: string; zone?: string } {
-  const bare = host.replace(/^\[(.*)\]$/, '$1').toLowerCase();
-  const percent = bare.indexOf('%');
-  return percent >= 0 ? { addr: bare.slice(0, percent), zone: bare.slice(percent + 1) } : { addr: bare };
+function splitScopedIpv6(value: string): { addr: string; zone?: string } | undefined {
+  const parts = value.split('%');
+  if (parts.length > 2) return undefined;
+  const addr = parts[0]!;
+  if (isIP(addr) !== 6) return undefined;
+  if (parts.length === 1) return { addr };
+  const zone = parts[1]!;
+  if (!zone || /[:%[\]]/.test(zone)) return undefined;
+  return { addr, zone };
+}
+
+function hasEmbeddedPort(host: string): boolean {
+  const bracketPort = /^\[([^[\]]+)\]:(.+)$/.exec(host);
+  if (bracketPort) return splitScopedIpv6(bracketPort[1]!) !== undefined;
+  if (host.includes('[') || host.includes(']') || host.includes('%')) return false;
+  return isIP(host) !== 6 && host.includes(':');
 }
 
 function isInvalidRemoteHost(host: string): boolean {
   if (NOT_AN_AUTHORITY.test(host)) return true;
-  const { addr, zone } = splitScopedHost(host);
-  if (zone !== undefined && (!zone || isIP(addr) !== 6)) return true;
+  if (host.includes('[') || host.includes(']')) {
+    const bracketed = /^\[([^[\]]+)\]$/.exec(host);
+    return !bracketed || splitScopedIpv6(bracketed[1]!) === undefined;
+  }
+  if (host.includes('%')) return splitScopedIpv6(host) === undefined;
   return false;
 }
 
 function isWildcardHost(host: string): boolean {
-  const { addr } = splitScopedHost(host);
+  const bare = host.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  const addr = bare.includes('%') ? bare.slice(0, bare.indexOf('%')) : bare;
   if (addr === '0.0.0.0' || addr === '::') return true;
   try {
     const normalized = new URL(isIP(addr) === 6 ? `http://[${addr}]` : `http://${addr}`).hostname;
@@ -122,12 +138,6 @@ function isWildcardHost(host: string): boolean {
   } catch {
     return false;
   }
-}
-
-function hasEmbeddedPort(host: string): boolean {
-  if (/^\[[^\]]+\]:/.test(host)) return true;
-  const { addr } = splitScopedHost(host);
-  return !host.startsWith('[') && isIP(addr) !== 6 && host.includes(':');
 }
 
 export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: NodeJS.ProcessEnv }): McpLaunch {
@@ -138,8 +148,9 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
     remoteHost = flags.remote.trim();
     if (!remoteHost) throw new Error('--remote needs a host address, e.g. your Tailscale IP');
     if (flags.host !== undefined) throw new Error('Pass --remote <host> or --host <ip>, not both');
-    if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
+    if (NOT_AN_AUTHORITY.test(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
+    if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
   }
   const http = Boolean(flags.http || remoteHost);

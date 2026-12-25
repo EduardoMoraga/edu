@@ -140,6 +140,16 @@ describe('transport and policy flags', () => {
       transport: 'http',
       options: { host: 'fd7a:115c:a1e0::1', allowRemote: true, remoteFlag: '--remote' },
     });
+    const scopedIpv6 = resolveMcpLaunch({ remote: 'fe80::1%en0' }, base);
+    expect(scopedIpv6).toMatchObject({
+      transport: 'http',
+      options: { host: 'fe80::1%en0', allowRemote: true, remoteFlag: '--remote' },
+    });
+    const bracketedIpv6 = resolveMcpLaunch({ remote: '[fd7a:115c:a1e0::1]' }, base);
+    expect(bracketedIpv6).toMatchObject({
+      transport: 'http',
+      options: { host: '[fd7a:115c:a1e0::1]', allowRemote: true, remoteFlag: '--remote' },
+    });
     const rw = resolveMcpLaunch({ remote: '100.64.0.10', port: '9000', readwrite: true, writeFolders: '2-episodic', profile: ['personal'] }, base);
     expect(rw).toMatchObject({
       transport: 'http', expectedProfile: 'personal',
@@ -150,10 +160,10 @@ describe('transport and policy flags', () => {
     for (const wildcard of ['0', '0.0', '0.0.0', '0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0', '::%0', '[::%0]', '::%en0', '0:0:0:0:0:0:0:0%eth0', '::ffff:0.0.0.0%0']) {
       expect(() => resolveMcpLaunch({ remote: wildcard }, base), wildcard).toThrow('refuses wildcard address');
     }
-    for (const withPort of ['100.64.0.10:8787', 'edu.example.ts.net:9000', '[fd7a::1]:8787']) {
+    for (const withPort of ['100.64.0.10:8787', 'edu.example.ts.net:9000', '[fd7a::1]:8787', '[fe80::1%en0]:8787']) {
       expect(() => resolveMcpLaunch({ remote: withPort }, base), withPort).toThrow('pass --port <n> separately');
     }
-    for (const invalid of ['user@100.64.0.10', '100.64.0.10/mcp', '100.64.0.10?a=1', '100.64.0.10#frag', '100.64.0.10\\x', '100.64.0.10 extra', '100.64.0.10%0', 'fe80::1%']) {
+    for (const invalid of ['user@100.64.0.10', '100.64.0.10/mcp', '100.64.0.10?a=1', '100.64.0.10#frag', '100.64.0.10\\x', '100.64.0.10 extra', '100.64.0.10%0', 'fe80::1%', 'fe80::1%en0:9999', 'fe80::1%en0%1', '[::1', '::1]', '[100.64.0.10]', '[[::1]]']) {
       expect(() => resolveMcpLaunch({ remote: invalid }, base), invalid).toThrow('--remote takes a plain host or IP address');
     }
   });
