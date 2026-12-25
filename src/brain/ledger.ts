@@ -56,9 +56,13 @@ function sanitize(raw: unknown): UsageLedger {
   return out;
 }
 
+/** A ledger that does not exist (yet). Any other read error is real: `updateLedger` rethrows it. */
+const missing = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+
 /**
- * Reads the ledger of a brain root (cached per process, validated by stat). A missing ledger is empty.
- * A corrupt ledger reads as empty; the next write moves it aside instead of silently discarding it.
+ * Reads the ledger of a brain root (cached per process, validated by stat). A missing ledger is empty. Ranking
+ * only reads it, so an unreadable or corrupt ledger also reads as empty here (never cached); writes go through
+ * `updateLedger`, which refuses to replace a ledger it cannot read.
  */
 export async function readLedger(root: string): Promise<UsageLedger> {
   const path = resolve(ledgerPath(root));
@@ -82,7 +86,9 @@ export async function readLedger(root: string): Promise<UsageLedger> {
 export async function updateLedger(root: string, mutate: (ledger: UsageLedger) => boolean): Promise<void> {
   const path = ledgerPath(root);
   if (!await safeLocalTarget(root, path)) return;
-  const raw = await readFile(path, 'utf8').catch(() => undefined);
+  // Only a missing ledger starts empty: a ledger that cannot be read now (EACCES, EBUSY, EIO) is kept, and the
+  // update fails, instead of being overwritten with an empty history.
+  const raw = await readFile(path, 'utf8').catch((error: unknown) => { if (missing(error)) return undefined; throw error; });
   let ledger = empty();
   if (raw !== undefined) {
     try { ledger = sanitize(JSON.parse(raw)); }

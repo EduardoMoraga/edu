@@ -15,7 +15,7 @@ import { brainPath, isInside } from './location.js';
 import { withUsageLock } from './note-lock.js';
 import { REDACTED_TAG, redactSecrets, redactValue } from './redact.js';
 import { assertInsideBrain } from './safe-path.js';
-import { PathTakenError, atomicWrite, encodeNote, exclusiveWrite, inspectNote, isAlreadyExists, listLocation, overlay, overlayScan, type NoteProblem } from './store.js';
+import { PathTakenError, atomicWrite, encodeNote, exclusiveWrite, inspectNote, isAlreadyExists, listLocation, overlay, overlayScan, recordedSupersessions, type NoteProblem } from './store.js';
 import type { ViewOptions } from './views.js';
 
 export const iso = (d = new Date()) => d.toISOString();
@@ -145,7 +145,7 @@ export function createBrainCore(locations: BrainLocation[], viewOptions: ViewOpt
       await withRoots(affected.map(loc => loc.root), async () => {
         // Each location is listed once; the catalog of location i is the overlay of locations i…n.
         const lists = await Promise.all(locations.map(loc => listLocation(loc)));
-        for (const [index, loc] of affected.entries()) await writeCatalog(brainPath(loc), overlay(lists.slice(index)), liveReferrer);
+        for (const [index, loc] of affected.entries()) await writeCatalog(brainPath(loc), overlay(lists.slice(index), await recordedSupersessions(locations.slice(index))), liveReferrer);
       });
     } catch (error) {
       process.emitWarning(`catalog not refreshed: ${error instanceof Error ? error.message : String(error)}`, 'EduWarning');

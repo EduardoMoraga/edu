@@ -402,9 +402,11 @@ edu sync --status                     # último resultado, programador, copias d
 edu sync --cloud                      # sandboxes en la nube: contadores y bases de Obsidian quedan locales
 ```
 
-Los archivos que Edu regenera (`0-index/`, `Panel.md`, `*.base`) nunca detienen el sync: gana la
-copia de GitHub y Edu los reescribe. Los conflictos que solo difieren en contadores de uso se
-fusionan solos (el mayor contador y la fecha más reciente). Un conflicto real conserva ambos
+Los archivos que Edu regenera (`0-index/`, incluidas sus propias vistas `.base`, y `Panel.md`)
+nunca detienen el sync: gana la copia de GitHub y Edu los reescribe. Una vista `.base` que usted
+creó es suya y se sincroniza como una nota. Los conflictos que solo difieren en contadores de uso
+se fusionan solos (el mayor contador y la fecha más reciente); el feedback de ambos equipos se suma
+y conserva cada id de evento. Un conflicto real conserva ambos
 lados: la versión de GitHub mantiene la ruta y la suya se publica al lado como
 `<nombre>.conflict-<host>-<sha>.md`; sus commits también quedan respaldados en
 `sync-conflict/<host>-<sha>`. Recibe una notificación de escritorio; lleve lo que necesite a la

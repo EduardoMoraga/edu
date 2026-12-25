@@ -32,7 +32,11 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv 
 export const GIT_TIMEOUT_MS = 60_000;
 export const GIT_TIMED_OUT = 124;
 
-export interface GitCallOptions { timeoutMs?: number }
+export interface GitCallOptions {
+  timeoutMs?: number;
+  /** Sequence editor for this one call (an interactive rebase that must prove itself); every other call gets `true`. */
+  sequenceEditor?: string;
+}
 
 /**
  * Runs Git without a terminal: stdin is closed at once (nothing can wait for input), and a call that outlives
@@ -44,7 +48,9 @@ export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv, option
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
     const finish = (result: Git) => { if (settled) return; settled = true; clearTimeout(timer); done(result); };
-    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: gitEnv(env ?? process.env), windowsHide: true }, (error, stdout, stderr) => {
+    const childEnv = gitEnv(env ?? process.env);
+    if (options.sequenceEditor !== undefined) childEnv.GIT_SEQUENCE_EDITOR = options.sequenceEditor;
+    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: childEnv, windowsHide: true }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
       finish({ code, out: String(stdout), err: String(stderr) });
     });
@@ -53,6 +59,33 @@ export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv, option
       child.stdout?.destroy();
       child.stderr?.destroy();
       finish({ code: GIT_TIMED_OUT, out: '', err: `git ${args.filter(arg => !arg.startsWith('-')).slice(0, 1).join('')} timed out after ${timeoutMs} ms` });
+    }, timeoutMs);
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end();
+  });
+}
+
+export interface GitBuffer { code: number; out: Buffer; err: string }
+
+/**
+ * Like `git`, but stdout stays raw bytes: a blob read this way (`git cat-file blob`) is byte-for-byte the stored
+ * file, so a binary file is never mangled by a UTF-8 round trip.
+ */
+export function gitBuffer(cwd: string, args: string[], env?: NodeJS.ProcessEnv, options: GitCallOptions = {}): Promise<GitBuffer> {
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  return new Promise(done => {
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (result: GitBuffer) => { if (settled) return; settled = true; clearTimeout(timer); done(result); };
+    const child = execFile('git', args, { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(env ?? process.env), windowsHide: true, encoding: 'buffer' }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+      finish({ code, out: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout), err: stderr.toString('utf8') });
+    });
+    timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish({ code: GIT_TIMED_OUT, out: Buffer.alloc(0), err: `git ${args.filter(arg => !arg.startsWith('-')).slice(0, 1).join('')} timed out after ${timeoutMs} ms` });
     }, timeoutMs);
     child.stdin?.on('error', () => undefined);
     child.stdin?.end();
