@@ -38,6 +38,7 @@
     "test": "vitest run --project unit --project contracts",
     "test:perf": "vitest run --project perf",
     "test:journey": "vitest run --project journey",
+    "test:e2e": "tsc -p test/e2e && vitest run --config test/e2e/vitest.config.ts",
     "test:all": "vitest run",
     "test:coverage": "vitest run --coverage --testTimeout=60000 --project unit --project contracts",
     "build:plugins": "node --experimental-strip-types scripts/build-plugins.ts",
