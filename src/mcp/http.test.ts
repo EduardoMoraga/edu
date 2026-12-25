@@ -1,5 +1,5 @@
 import { request } from 'node:http';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -7,9 +7,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadSessionProfile } from '../profile/profile.js';
 import { profilePathGuard } from '../cli/commands/mcp.js';
+import { openBrain } from '../brain/index.js';
+import { resetNoteCache, scanLocation } from '../brain/store.js';
+import type { CrewStore } from '../crew/store.js';
 import {
-  assertBindAllowed, isLoopbackHost, metadataUrl, oauthDiscovery, startHttpServer,
-  type HttpServerOptions, type RunningHttpServer,
+  assertBindAllowed, hostnameOf, isLoopbackHost, MAX_HTTP_SESSIONS, metadataUrl, oauthDiscovery, originHostname, parseCorsOrigin,
+  startHttpServer, type HttpServerOptions, type RunningHttpServer,
 } from './http.js';
 
 const TOKEN = 'a'.repeat(24) + 'B7c9D1e3F5g7';
@@ -239,6 +242,24 @@ describe('RFC 9728 discovery', () => {
     return [`${origin}/.well-known/oauth-protected-resource`, `${origin}/.well-known/oauth-protected-resource/mcp`];
   };
 
+  it('answers a browser preflight for the metadata from the configured origin', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env: { ...env, EDU_OAUTH_ISSUER: 'https://auth.example.com', EDU_MCP_TOKEN: TOKEN }, cwd, corsOrigin: 'https://app.example' });
+    for (const route of routes(running.url)) {
+      const preflight = await raw(route, { method: 'OPTIONS', headers: { origin: 'https://app.example', 'access-control-request-method': 'GET' } });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers['access-control-allow-origin']).toBe('https://app.example');
+      expect(preflight.headers['access-control-allow-methods']).toBe('GET, HEAD, OPTIONS');
+      const fetched = await raw(route, { headers: { origin: 'https://app.example' } });
+      expect(fetched.status).toBe(200);
+      expect(fetched.headers['access-control-allow-origin']).toBe('https://app.example');
+    }
+    const plain = await start({ env, cwd, corsOrigin: 'https://app.example' });
+    for (const route of routes(plain.url)) {
+      expect((await raw(route, { method: 'OPTIONS', headers: { origin: 'https://app.example' } })).status).toBe(404);
+    }
+  });
+
   it('fails closed with 404 when EDU_OAUTH_ISSUER is unset', async () => {
     const { env, cwd } = await home();
     const running = await start({ env, cwd });
@@ -275,5 +296,269 @@ describe('RFC 9728 discovery', () => {
   it('refuses to start on an invalid issuer', async () => {
     const { env, cwd } = await home();
     await expect(startHttpServer(await options({ env: { ...env, EDU_OAUTH_ISSUER: 'ftp://auth.example.com' }, cwd }))).rejects.toThrow('EDU_OAUTH_ISSUER');
+  });
+});
+
+describe('edu mcp --http Host and Origin parsing', () => {
+  it('reads a Host header only when it is exactly host[:port]', () => {
+    expect(hostnameOf('127.0.0.1:8787')).toBe('127.0.0.1');
+    expect(hostnameOf('localhost')).toBe('localhost');
+    expect(hostnameOf('[::1]:8787')).toBe('[::1]');
+    for (const value of ['evil.example@127.0.0.1', 'user:pass@127.0.0.1:8787', '127.0.0.1/evil', '127.0.0.1?x=1', '127.0.0.1#x',
+      '127.0.0.1\\evil', '127.0.0.1 evil', '127.0.0.1\tx', '127.0.0.1\u0000', '', 'http://127.0.0.1']) {
+      expect(hostnameOf(value), JSON.stringify(value)).toBeUndefined();
+    }
+    for (const value of ['evil.example@127.0.0.1', '127.0.0.1/evil', 'localhost?x', '127.0.0.1 /x']) expect(isLoopbackHost(value), value).toBe(false);
+  });
+
+  it('reads an Origin only when it is exactly http(s)://host[:port]', () => {
+    expect(originHostname('http://localhost:3000')).toBe('localhost');
+    expect(originHostname('https://127.0.0.1')).toBe('127.0.0.1');
+    for (const value of ['null', 'http://evil.example@127.0.0.1', 'http://127.0.0.1/evil', 'http://127.0.0.1/', 'http://127.0.0.1?x',
+      'file:///etc', 'ftp://127.0.0.1', 'http://127.0.0.1 ', '']) {
+      expect(originHostname(value), JSON.stringify(value)).toBeUndefined();
+    }
+  });
+
+  it('refuses a Host with userinfo or a path on a loopback bind and opens no session', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const port = new URL(running.url).port;
+    for (const host of ['evil.example@127.0.0.1', `evil.example@127.0.0.1:${port}`, '127.0.0.1/evil', `127.0.0.1:${port}/evil`]) {
+      const response = await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, host }, body: initialize });
+      // Node's parser may reject a malformed Host first (400); either way the request never reaches a session.
+      expect([400, 403], host).toContain(response.status);
+    }
+    expect((await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, host: `127.0.0.1:${port}`, origin: 'http://evil.example@127.0.0.1' }, body: initialize })).status).toBe(403);
+    expect(running.sessionCount()).toBe(0);
+  });
+});
+
+describe('edu mcp --http protocol', () => {
+  it('answers 405 with Allow for methods the endpoint does not support', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env: { ...env, EDU_MCP_TOKEN: TOKEN }, cwd });
+    for (const method of ['PUT', 'PATCH', 'OPTIONS', 'HEAD']) {
+      const response = await raw(running.url, { method, headers: { 'mcp-session-id': 'whatever' } });
+      expect(response.status, method).toBe(405);
+      expect(response.headers.allow, method).toBe('GET, POST, DELETE');
+    }
+  });
+
+  it(`never holds more than MAX_HTTP_SESSIONS (${MAX_HTTP_SESSIONS}), even when initializes race`, async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const target = new URL(running.url);
+    // Every initialize sends its headers and half its body, so all of them are inside the server at once.
+    const half = Math.floor(initialize.length / 2);
+    const inFlight = Array.from({ length: MAX_HTTP_SESSIONS + 4 }, () => {
+      let finish!: () => void;
+      const response = new Promise<number>((resolve, reject) => {
+        const req = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers: { ...mcpHeaders, 'content-length': String(Buffer.byteLength(initialize)) } }, (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode ?? 0));
+        });
+        req.on('error', reject);
+        req.write(initialize.slice(0, half));
+        finish = () => req.end(initialize.slice(half));
+      });
+      return { response, finish: () => finish() };
+    });
+    await new Promise(done => setTimeout(done, 150));
+    for (const request of inFlight) request.finish();
+    const statuses = await Promise.all(inFlight.map(request => request.response));
+    expect(statuses.filter(status => status === 200)).toHaveLength(MAX_HTTP_SESSIONS);
+    expect(statuses.filter(status => status === 503)).toHaveLength(4);
+    expect(running.sessionCount()).toBe(MAX_HTTP_SESSIONS);
+  });
+
+  /** A crew store whose listing waits until released: `edu_crew_status` becomes a tool call that takes as long as the test wants. */
+  function slowCrew() {
+    let release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    let started!: () => void;
+    const begun = new Promise<void>(done => { started = done; });
+    const store = { list: async () => { started(); await gate; return []; } } as unknown as CrewStore;
+    return { crewOptions: { store }, release, begun };
+  }
+
+  it('does not evict a session while a tool call runs past the idle timeout', async () => {
+    const { env, cwd } = await home();
+    const crew = slowCrew();
+    const running = await start({ env, cwd, policy: { readonly: false }, idleMs: 40, crewOptions: crew.crewOptions });
+    const client = await connect(running.url);
+    const call = client.callTool({ name: 'edu_crew_status', arguments: {} });
+    await crew.begun;
+    await new Promise(done => setTimeout(done, 200));
+    expect(running.sessionCount()).toBe(1);
+    crew.release();
+    const result = await call;
+    expect(result.isError, text(result)).not.toBe(true);
+  });
+
+  it('shuts down gracefully: refuses new work, lets the running call finish, then closes', async () => {
+    const { env, cwd } = await home();
+    const crew = slowCrew();
+    const running = await startHttpServer(await options({ env, cwd, policy: { readonly: false }, crewOptions: crew.crewOptions, drainMs: 5_000 }));
+    const client = new Client({ name: 'drain', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(running.url)));
+    const call = client.callTool({ name: 'edu_crew_status', arguments: {} });
+    await crew.begun;
+    let closed = false;
+    const closing = running.close().then(() => { closed = true; });
+    await new Promise(done => setTimeout(done, 50));
+    expect(closed).toBe(false);
+    // No new connection is accepted while draining.
+    await expect(raw(running.url, { method: 'POST', headers: mcpHeaders, body: initialize })).rejects.toThrow();
+    crew.release();
+    const result = await call;
+    expect(result.isError, text(result)).not.toBe(true);
+    await closing;
+    expect(closed).toBe(true);
+    expect(running.sessionCount()).toBe(0);
+    await client.close().catch(() => undefined);
+  });
+});
+
+describe('edu mcp --http read-only shutdown', () => {
+  it('keeps note-cache saves suspended until the last running call has finished', async () => {
+    const { home: eduHome, env, cwd } = await home();
+    const location = { scope: 'global' as const, root: eduHome };
+    const brain = openBrain([location]);
+    await brain.init(location);
+    await brain.write({ tier: 'transitive', kind: 'lesson', title: 'Cache stays cold', body: 'body' });
+    const cacheFile = join(eduHome, '.edu-local', 'notes-cache.json');
+    await rm(cacheFile, { force: true });
+    resetNoteCache();
+    let release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    let started!: () => void;
+    const begun = new Promise<void>(done => { started = done; });
+    const store = { artifact: async () => { started(); await gate; return { content: '', nextOffset: null }; } } as unknown as CrewStore;
+    const running = await startHttpServer(await options({ env, cwd, crewOptions: { store } }));
+    const client = new Client({ name: 'drain', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(running.url)));
+    const call = client.callTool({ name: 'edu_crew_artifact', arguments: { jobId: 'job', kind: 'output' } });
+    await begun;
+    const closing = running.close();
+    await new Promise(done => setTimeout(done, 30));
+    await scanLocation(location);
+    expect(await readdir(join(eduHome, '.edu-local')).catch(() => [])).not.toContain('notes-cache.json');
+    release();
+    await call;
+    await closing;
+    resetNoteCache();
+    await scanLocation(location);
+    expect(await readdir(join(eduHome, '.edu-local'))).toContain('notes-cache.json');
+    await client.close().catch(() => undefined);
+  });
+});
+
+describe('edu mcp --http idle and shutdown edges', () => {
+  it('keeps a session alive while its event stream is open, and lets it idle out once closed', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, idleMs: 40 });
+    const opened = await raw(running.url, { method: 'POST', headers: mcpHeaders, body: initialize });
+    const session = String(opened.headers['mcp-session-id']);
+    const sessionHeaders = { ...mcpHeaders, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' };
+    await raw(running.url, { method: 'POST', headers: sessionHeaders, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+    const target = new URL(running.url);
+    const stream = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'GET', headers: { ...sessionHeaders, accept: 'text/event-stream' } });
+    const connected = new Promise<number>(resolve => stream.on('response', res => { res.resume(); resolve(res.statusCode ?? 0); }));
+    stream.on('error', () => undefined);
+    stream.end();
+    expect(await connected).toBe(200);
+    await new Promise(done => setTimeout(done, 200));
+    expect(running.sessionCount()).toBe(1);
+    stream.destroy();
+    const deadline = Date.now() + 2_000;
+    while (running.sessionCount() > 0 && Date.now() < deadline) await new Promise(done => setTimeout(done, 20));
+    expect(running.sessionCount()).toBe(0);
+  });
+
+  it('holds read-only cache suppression past the drain timeout until the running call returns', async () => {
+    const { home: eduHome, env, cwd } = await home();
+    const location = { scope: 'global' as const, root: eduHome };
+    const brain = openBrain([location]);
+    await brain.init(location);
+    await brain.write({ tier: 'transitive', kind: 'lesson', title: 'Cache stays cold', body: 'body' });
+    await rm(join(eduHome, '.edu-local', 'notes-cache.json'), { force: true });
+    resetNoteCache();
+    let release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    let started!: () => void;
+    const begun = new Promise<void>(done => { started = done; });
+    const store = { artifact: async () => { started(); await gate; return { content: '', nextOffset: null }; } } as unknown as CrewStore;
+    const running = await startHttpServer(await options({ env, cwd, crewOptions: { store }, drainMs: 20 }));
+    const client = new Client({ name: 'drain', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(running.url)));
+    const call = client.callTool({ name: 'edu_crew_artifact', arguments: { jobId: 'job', kind: 'output' } }).catch(() => undefined);
+    await begun;
+    let closed = false;
+    const closing = running.close().then(() => { closed = true; });
+    // Past the drain timeout: sessions and connections are gone, the call itself is still running.
+    await new Promise(done => setTimeout(done, 150));
+    expect(closed).toBe(false);
+    expect(running.sessionCount()).toBe(0);
+    await scanLocation(location);
+    expect(await readdir(join(eduHome, '.edu-local')).catch(() => [])).not.toContain('notes-cache.json');
+    release();
+    await closing;
+    // The call's connection was dropped at the drain timeout: closing the client settles its pending request.
+    await client.close().catch(() => undefined);
+    await call;
+    resetNoteCache();
+    await scanLocation(location);
+    expect(await readdir(join(eduHome, '.edu-local'))).toContain('notes-cache.json');
+  });
+});
+
+describe('edu mcp --http CORS', () => {
+  it('sends no CORS headers unless --cors-origin is set', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const response = await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, origin: 'http://localhost:3000' }, body: initialize });
+    expect(response.status).toBe(200);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('answers a preflight and exposes the session header for the one configured origin only', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd, corsOrigin: 'https://app.example' });
+    const preflight = await raw(running.url, { method: 'OPTIONS', headers: { origin: 'https://app.example', 'access-control-request-method': 'POST' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers['access-control-allow-origin']).toBe('https://app.example');
+    expect(preflight.headers['access-control-allow-methods']).toBe('GET, POST, DELETE, OPTIONS');
+    expect(preflight.headers['access-control-allow-headers']).toBe('Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID');
+    const posted = await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, origin: 'https://app.example' }, body: initialize });
+    expect(posted.status).toBe(200);
+    expect(posted.headers['access-control-allow-origin']).toBe('https://app.example');
+    expect(posted.headers['access-control-expose-headers']).toBe('Mcp-Session-Id, WWW-Authenticate');
+    expect((await raw(running.url, { method: 'OPTIONS', headers: { origin: 'https://other.example' } })).status).toBe(403);
+    expect((await raw(running.url, { method: 'POST', headers: { ...mcpHeaders, origin: 'https://other.example' }, body: initialize })).status).toBe(403);
+  });
+
+  it('refuses a wildcard or malformed --cors-origin before listening', async () => {
+    expect(parseCorsOrigin('https://App.Example:8443')).toBe('https://app.example:8443');
+    for (const value of ['*', 'https://app.example/path', 'https://user@app.example', 'app.example', 'https://app.example/', 'null']) {
+      expect(() => parseCorsOrigin(value), value).toThrow('--cors-origin');
+    }
+    const { env, cwd } = await home();
+    await expect(startHttpServer(await options({ env, cwd, corsOrigin: '*' }))).rejects.toThrow('--cors-origin');
+  });
+});
+
+describe('edu mcp --http instructions symlink guard', () => {
+  it.skipIf(process.platform === 'win32')('refuses an EDU.md or --instructions file that is a symbolic link', async () => {
+    const { home: eduHome, env, cwd } = await home();
+    const secret = join(cwd, 'secret.txt');
+    await writeFile(secret, 'SENTINEL-SECRET\n');
+    await symlink(secret, join(eduHome, 'EDU.md'));
+    await expect(startHttpServer(await options({ env, cwd }))).rejects.toThrow('symbolic link');
+    await rm(join(eduHome, 'EDU.md'));
+    await writeFile(join(eduHome, 'EDU.md'), '# Rules\n');
+    const linked = join(cwd, 'rules.md');
+    await symlink(secret, linked);
+    await expect(startHttpServer(await options({ env, cwd, instructionsPath: linked }))).rejects.toThrow('symbolic link');
   });
 });

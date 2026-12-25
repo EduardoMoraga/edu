@@ -40,6 +40,7 @@ export function registerMcpProject(program: Command, ctx: CliContext): void {
     .option('--readwrite', 'allow memory writes over --http')
     .option('--write-folders <csv>', 'with --readwrite: brain-relative folders writes must stay in, e.g. 2-episodic,3-transitive (env EDU_MCP_WRITE_FOLDERS)')
     .option('--allow-cheil-http', 'allow --http on a cheil profile (refused by default)')
+    .option('--cors-origin <origin>', 'with --http: let one browser origin call the server, e.g. https://app.example (never *)')
     .option('--instructions <path>', 'MCP server instructions file (default with --http: the workspace EDU.md)')
     .action(
       action<McpFlags>(ctx, async ({ g, opts }) => {
