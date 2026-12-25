@@ -2005,6 +2005,7 @@ function resolvePolicy(flags, env) {
 }
 var NOT_AN_AUTHORITY = /[@/\\?#\s\p{Cc}]/u;
 function splitScopedIpv6(value) {
+  if (isIP(value) !== 6) return void 0;
   const parts = value.split("%");
   if (parts.length > 2) return void 0;
   const addr = parts[0];
@@ -2052,6 +2053,7 @@ function resolveMcpLaunch(flags, base) {
     if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
     if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
+    if (remoteHost.startsWith("[") && remoteHost.endsWith("]")) remoteHost = remoteHost.slice(1, -1);
   }
   const http = Boolean(flags.http || remoteHost);
   const host = remoteHost ?? flags.host;
@@ -2090,7 +2092,7 @@ function resolveMcpLaunch(flags, base) {
 
 // src/cli/commands/mcp.ts
 async function profilePathGuard(profile, physical) {
-  const resolvePhysical = physical ?? (await import("./http-CCE2TM45.js")).physicalPath;
+  const resolvePhysical = physical ?? (await import("./http-5NCGAMTZ.js")).physicalPath;
   const resolved = { ...profile, home: await resolvePhysical(profile.home), brain: await resolvePhysical(profile.brain) };
   return (physicalPath) => pathBelongsToOtherProfile(profile, physicalPath) && pathBelongsToOtherProfile(resolved, physicalPath);
 }
@@ -2115,7 +2117,7 @@ function registerMcpProject(program, ctx) {
         await runStdioServer({ ...launch.options, ...instructions ? { instructions } : {} });
         return;
       }
-      const { startHttpServer } = await import("./http-CCE2TM45.js");
+      const { startHttpServer } = await import("./http-5NCGAMTZ.js");
       if (!profile) throw new Error("HTTP MCP needs the session profile of the served home");
       const running = await startHttpServer({ ...launch.options, profile, isForeignPath: await profilePathGuard(profile) });
       const policy = launch.options.policy;
@@ -2715,4 +2717,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-VGOZENEI.js.map
+//# sourceMappingURL=chunk-EMDWSTZP.js.map

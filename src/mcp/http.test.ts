@@ -277,4 +277,10 @@ describe('RFC 9728 discovery', () => {
     const { env, cwd } = await home();
     await expect(startHttpServer(await options({ env: { ...env, EDU_OAUTH_ISSUER: 'ftp://auth.example.com' }, cwd }))).rejects.toThrow('EDU_OAUTH_ISSUER');
   });
+
+  it('strips validated outer IPv6 brackets before listen() and restores them in the formatted URL', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ host: '[::1]', env, cwd });
+    expect(running.url).toMatch(/^http:\/\/\[::1\]:\d+\/mcp$/);
+  });
 });

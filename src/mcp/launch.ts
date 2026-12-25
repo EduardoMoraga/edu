@@ -101,6 +101,7 @@ export function resolvePolicy(flags: Pick<McpFlags, 'http' | 'remote' | 'readonl
 const NOT_AN_AUTHORITY = /[@/\\?#\s\p{Cc}]/u;
 
 function splitScopedIpv6(value: string): { addr: string; zone?: string } | undefined {
+  if (isIP(value) !== 6) return undefined;
   const parts = value.split('%');
   if (parts.length > 2) return undefined;
   const addr = parts[0]!;
@@ -152,6 +153,7 @@ export function resolveMcpLaunch(flags: McpFlags, base: { cwd: string; env: Node
     if (hasEmbeddedPort(remoteHost)) throw new Error(`--remote takes a host without a port (got "${remoteHost}"); pass --port <n> separately`);
     if (isInvalidRemoteHost(remoteHost)) throw new Error(`--remote takes a plain host or IP address (got "${remoteHost}")`);
     if (isWildcardHost(remoteHost)) throw new Error(`--remote refuses wildcard address "${remoteHost}"; bind a specific address (e.g. your Tailscale IP), or pass --http --host ${remoteHost} --allow-remote explicitly`);
+    if (remoteHost.startsWith('[') && remoteHost.endsWith(']')) remoteHost = remoteHost.slice(1, -1);
   }
   const http = Boolean(flags.http || remoteHost);
   const host = remoteHost ?? flags.host;

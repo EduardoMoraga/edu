@@ -252,7 +252,9 @@ async function assertBrainsBelongToProfile(locations, profile, isForeignPath, ex
 }
 async function startHttpServer(opts) {
   const env = opts.env ?? process.env;
-  const host = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const rawHost = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const bareHost = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  const host = rawHost !== bareHost && isIP(bareHost) === 6 ? bareHost : rawHost;
   const port = opts.port ?? DEFAULT_HTTP_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error("HTTP MCP needs an explicit tool policy");
@@ -409,4 +411,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-CCE2TM45.js.map
+//# sourceMappingURL=http-5NCGAMTZ.js.map

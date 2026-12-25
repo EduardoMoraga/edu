@@ -265,7 +265,9 @@ interface Session { transport: StreamableHTTPServerTransport; server: McpServer;
 /** Starts the HTTP server; resolves once it listens. Every refusal happens before a port is opened. */
 export async function startHttpServer(opts: HttpServerOptions): Promise<RunningHttpServer> {
   const env = opts.env ?? process.env;
-  const host = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const rawHost = opts.host?.trim() || DEFAULT_HTTP_HOST;
+  const bareHost = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  const host = rawHost !== bareHost && isIP(bareHost) === 6 ? bareHost : rawHost;
   const port = opts.port ?? DEFAULT_HTTP_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be an integer from 1 to 65535, got ${String(port)}`);
   if (!opts.policy) throw new Error('HTTP MCP needs an explicit tool policy');

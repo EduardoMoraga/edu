@@ -15,7 +15,7 @@ Where v8 feels heavier than it needs to is **surface ceremony and repo sprawl**,
 
 1. **`edu mcp` grew to 13 flags in `#46` and 16 flags in `#50`**, rendered as an ungrouped wall in `--help`, requiring 3 flags (`--http --host <ip> --allow-remote`) for the primary Tailscale use case, overloading `--profile` for two unrelated concepts, and introducing a CLI secret flag (`--oauth-approval-secret`) that contradicts `#46`'s env-only token rule.
 2. **The install journey is not yet one-command across hosts**: Claude Desktop users currently build `dist/edu.mcpb` from a source checkout (`npm run build:mcpb`, as `#44` documents) because `scripts/release.ts` and `.github/workflows/release.yml` do not build or publish `edu.mcpb` as a GitHub Release asset yet; Codex non-default pinning requires hand-editing TOML unless you have a git checkout; `templates/gemini-extension.json` is hand-maintained outside `scripts/build-plugins.ts`; and `edu install` (legacy) still sits above `edu setup` in `edu --help`.
-3. **Tracked `dist/` code-split chunks dominate PR diffs**: 480 `dist/` file touches across `#45`, `#46`, `#50`, and `#51` (up to 96% of a PR's changed files), guaranteeing merge conflicts across stacked PRs and truncating GitHub PR file listings.
+3. **Tracked `dist/` code-split chunks dominate PR diffs**: 630 `dist/` file touches across `#45`, `#46`, `#50`, and `#51` (up to 94% of a PR's changed files), guaranteeing merge conflicts across stacked PRs and truncating GitHub PR file listings.
 4. **Small internal redundancies accumulated**: a dead duplicate `mcp` command registration in `src/cli/commands/integrations.ts` and three separate copies of CLI-name validation across `src/cli/commands/{setup,plugins,crew}.ts`.
 
 This PR implements the safe, zero-risk **Cut now** items directly (`--remote <host>` fail-closed preset, grouped `edu mcp --help` with examples, removing the dead duplicate `mcp` command, and deduplicating CLI argument parsing) and ranks the remaining cuts for pre-`v8.0.0` integration.
@@ -27,13 +27,13 @@ This PR implements the safe, zero-risk **Cut now** items directly (`--remote <ho
 | PR | Branch → Base | Non-`dist/` Files | `dist/` Churn | Summary | Simplicity Assessment |
 |---|---|---:|---:|---|---|
 | `#44` | `feat/v8-readme-extensions` → `main` | 6 | 0 | Concise v8 READMEs (`-938` lines), `ARCHITECTURE.md`, `MIGRATION-7-to-8.md`, `templates/gemini-extension.json` | Big simplification win on docs; `templates/gemini-extension.json` (currently `"8.0.0"`) is still hand-maintained outside `scripts/build-plugins.ts` |
-| `#45` | `feat/v8-packaging-mcpb` → `main` | 9 | 57 | `scripts/build-mcpb.ts`, portable plugin `--home`/`--profile`, `edu doctor` portable readiness | Clean, zero-dep ZIP builder; `.mcpb` not yet wired into `release.ts`/`release.yml`; `--home` plugin build requires source checkout |
-| `#46` | `feat/v8-portable-mcp-http` → `main` | 17 | 143 | `edu mcp --http` Streamable HTTP, Bearer auth, `--readonly`/`--write-folders`, `--cors-origin`, profile guards, `MCP_INSTRUCTIONS` | Solid fail-closed core; 13 flat flags, `--profile` overload, 3-flag remote ceremony |
+| `#45` | `feat/v8-packaging-mcpb` → `main` | 9 | 151 | `scripts/build-mcpb.ts`, portable plugin `--home`/`--profile`, `edu doctor` portable readiness | Clean, zero-dep ZIP builder; `.mcpb` not yet wired into `release.ts`/`release.yml`; `--home` plugin build requires source checkout |
+| `#46` | `feat/v8-portable-mcp-http` → `main` | 29 | 187 | `edu mcp --http` Streamable HTTP, Bearer auth, `--readonly`/`--write-folders`, `--cors-origin`, profile guards, `MCP_INSTRUCTIONS` | Solid fail-closed core; 13 flat flags, `--profile` overload, 3-flag remote ceremony |
 | `#47` | `feat/v8-e2e-swarm` → `#45` | 11 | 0 | Cross-OS `test/e2e/` + `.github/workflows/e2e.yml` (`.mcpb`, tarball, stdio/HTTP, concurrent writes, Git sync, opt-in CLIs) | Lean (559 LOC); now overlaps with older manual smoke scripts in `scripts/` |
 | `#48` | `feat/v8-test-isolation` → `#45` | 13 | 0 | Global Vitest setup isolating `HOME`/`CODEX_HOME`/`CLAUDE_CONFIG_DIR`/`GEMINI_CLI_HOME`/`EDU_HOME` + teardown guard | Essential safety net (133 LOC); keep as-is |
 | `#49` | `feat/v8-benchmark` → `#45` | 54 | 0 | Synthetic corpus, 30 queries (`3ecbf63`), `bench/run.ts`, `bench/results.json` (3,712 LOC at `3ecbf63`), `docs/BENCHMARK.md` | Honest methodology; overlaps conceptually with `edu bench` (`src/bench/`) and commits a 3,712-line machine-specific JSON snapshot |
 | `#50` | `feat/v8-oauth21` → `#46` | 12 | 140 | Built-in OAuth 2.1 AS (PKCE S256, RFC 8414/9728/7591/8707/9207/7009, CIMD SSRF guard, Windows ACLs, owner consent) | Strong security posture; adds 3 more flags to `edu mcp`, including CLI-argv `--oauth-approval-secret` |
-| `#51` | `feat/v8-security-hardening` → `#46` | 9 | 140 | `O_NOFOLLOW` + `fstat` guidance reads, symlink tier-scan fixes, hidden-char stripping, adversarial test suite, `SECURITY-AUDIT-V8.md` | High-value, surgical hardening; 140 of 146 changed files (initial wave) were `dist/` chunk churn |
+| `#51` | `feat/v8-security-hardening` → `#46` | 9 | 152 | `O_NOFOLLOW` + `fstat` guidance reads, symlink tier-scan fixes, hidden-char stripping, adversarial test suite, `SECURITY-AUDIT-V8.md` | High-value, surgical hardening; 152 of 161 changed files (three-dot diff vs `#46`) are `dist/` chunk churn |
 
 ---
 
@@ -107,7 +107,7 @@ Today, a new or upgrading user encounters **six different setup paths** across d
 
 ### 3.1 Tracked `dist/` Hashed-Chunk Churn (Highest Repo Friction)
 `tsup.config.ts` uses ESM default `splitting: true`, emitting ~50 content-hashed chunks (`dist/chunk-XXXXXXXX.js` + `.js.map`) that are tracked in git and enforced by `scripts/check-dist.mjs`.
-- **Measured impact in v8 PRs:** `#45` (57/66 files = 86%), `#46` (143/160 = 89%), `#50` (140/152 = 92% on three-dot diff vs `#46`), `#51` (140/146 = 96%).
+- **Measured impact in v8 PRs (fetched three-dot diffs against each PR's base):** `#45` (151/160 = 94%), `#46` (187/216 = 87%), `#50` (140/152 = 92%), `#51` (152/161 = 94%) — 630 `dist/` files total.
 - **Why it hurts:** Every 10-line fix rotates chunk hashes, causes guaranteed merge conflicts across stacked branches, and triggers GitHub's 100-file truncation in PR review and `gh pr view`.
 - **Recommendation (Cut before v8.0):** Keep `dist/` buildable in `prepack` / CI / release, and either (a) stop tracking `dist/` in git if direct git-branch installs are no longer supported (note: `install.sh`, `install.ps1`, and `edu update` all install verified release tarballs, not git URLs), **or** (b) disable chunk splitting (`splitting: false`) so only `dist/cli.js` and `dist/index.js` change per PR instead of 140 files.
 
