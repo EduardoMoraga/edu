@@ -31,6 +31,13 @@ Plain Obsidian Markdown + Git. Zero databases. Zero Docker. Zero vendor lock-in.
 
 </div>
 
+### 🎬 Watch the 67-second tour
+
+https://github.com/user-attachments/assets/0d2bbc99-38e3-47dd-ad64-d8ea443fdb79
+
+<sub>Versión en español: [docs/README.es.md](docs/README.es.md#-mira-el-recorrido-de-67-segundos)</sub>
+
+
 ---
 
 ## Why Edu?

@@ -31,6 +31,13 @@ Markdown plano compatible con Obsidian + Git. Cero bases de datos. Cero Docker. 
 
 </div>
 
+### 🎬 Mira el recorrido de 67 segundos
+
+https://github.com/user-attachments/assets/97574ab4-77d2-4c92-b5d3-448f66ed8f19
+
+<sub>English version: [README.md](../README.md#-watch-the-67-second-tour)</sub>
+
+
 ---
 
 ## ¿Por qué Edu?
