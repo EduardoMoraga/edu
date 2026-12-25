@@ -16,33 +16,35 @@ it('checks the selected home, live Git origin and host stdio command without sym
       HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot, EDU_CEILING_DIRECTORIES: root,
       PATH: root + delimiter + process.env.PATH,
     };
-    const doctor = (vars: NodeJS.ProcessEnv) => {
+    const doctor = (vars: NodeJS.ProcessEnv, expectedExit = 0) => {
       const result = spawnSync(process.execPath, [cli, 'doctor', '--json'], { cwd: root, env: vars, encoding: 'utf8', timeout: 15000 });
-      expect(result.status, result.stderr).toBe(0);
-      return JSON.parse(result.stdout).portable;
+      expect(result.status, result.stderr || result.stdout).toBe(expectedExit);
+      return JSON.parse(result.stdout);
     };
-    expect(doctor({ ...env, PATH: root })).toMatchObject({
+    expect(doctor({ ...env, PATH: root }, 1).portable).toMatchObject({
       profile: 'personal', homeSource: 'default', remote: 'unknown', mcp: { runnable: false },
     });
 
-    writeFileSync(join(home, 'profile.json'), JSON.stringify({ id: 'cheil', home, brain, remote: 'EduardoMCheil/cheil-vault' }));
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: brain, env });
-    git('init', '-q', home);
-    git('-C', home, 'remote', 'add', 'origin', 'https://github.com/example/parent.git');
-    expect(doctor({ ...env, EDU_HOME: home }).remote).toBe('unknown');
-    git('init', '-q');
-    git('remote', 'add', 'origin', 'git@github.com:EduardoMCheil/cheil-vault.git');
     if (process.platform === 'win32') {
       writeFileSync(join(root, 'edu.cmd'), `@"${process.execPath}" "${cli}" %*\r\n`);
     } else {
       writeFileSync(join(root, 'edu'), `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o755 });
     }
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: brain, env });
+    git('init', '-q', home);
+    git('-C', home, 'remote', 'add', 'origin', 'https://github.com/example/parent.git');
+    expect(doctor({ ...env, EDU_HOME: home }).portable.remote).toBe('unknown');
+    git('init', '-q');
+    git('remote', 'add', 'origin', 'https://github.com/example/other.git');
     const pinned = { ...env, EDU_HOME: home, EDU_MCP_PROFILE: 'memory' };
-    expect(doctor(pinned)).toEqual({
+    const mismatch = expect.stringContaining('Vault Git remote: mismatch');
+    expect(doctor(pinned).lines).toContainEqual({ level: 'warn', text: mismatch });
+    writeFileSync(join(home, 'profile.json'), JSON.stringify({ id: 'cheil', home, brain, remote: 'EduardoMCheil/cheil-vault' }));
+    expect(doctor(pinned, 1).lines).toContainEqual({ level: 'fail', text: mismatch });
+    git('remote', 'set-url', 'origin', 'git@github.com:EduardoMCheil/cheil-vault.git');
+    expect(doctor(pinned).portable).toEqual({
       profile: 'cheil', home, homeSource: 'EDU_HOME', remote: 'match',
       mcp: { transport: 'stdio', toolProfile: 'memory', runnable: true },
     });
-    git('remote', 'set-url', 'origin', 'https://github.com/example/other.git');
-    expect(doctor(pinned).remote).toBe('mismatch');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
