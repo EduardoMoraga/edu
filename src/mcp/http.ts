@@ -329,8 +329,14 @@ export async function assertBrainsBelongToProfile(
   }
 }
 
-/** Who a request is: no auth configured, the static token, or one OAuth grant (all tokens of one authorization). */
+/**
+ * Who a request is (no auth configured, the static token, or one OAuth grant: all tokens of one authorization) and
+ * the policy its token carries. `key` holds both, so a session answers only to tokens with the policy it runs.
+ */
 interface Caller { key: string; policy: ToolPolicy; scope?: readonly string[] }
+
+/** A stable spelling of a policy, for session binding. */
+const policyKey = (policy: ToolPolicy) => JSON.stringify([policy.readonly, [...(policy.writeFolders ?? [])].sort()]);
 
 interface Session { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number; caller: string }
 
@@ -407,7 +413,10 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     if (token && secretsMatch(presented, token)) return { key: 'static', policy: opts.policy };
     const grant = authServer?.authenticate(presented);
     if (!grant) return 'invalid';
-    return { key: `oauth:${grant.family}`, policy: grantPolicy(opts.policy, grant.scope), scope: grant.scope };
+    // The policy comes from this very token on every request: a narrower refresh narrows the request, not only
+    // sessions opened later.
+    const policy = grantPolicy(opts.policy, grant.scope);
+    return { key: `oauth:${grant.family}:${policyKey(policy)}`, policy, scope: grant.scope };
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -445,7 +454,9 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<RunningH
     const sessionId = Array.isArray(header) ? header[0] : header;
     if (sessionId) {
       const session = sessions.get(sessionId);
-      // A session belongs to the caller that opened it: another token (or grant) cannot even learn it exists.
+      // A session belongs to the caller that opened it, with the policy it was opened with: another grant cannot even
+      // learn it exists, and a token whose policy changed (a narrower refresh) must start a new session (MCP clients
+      // re-initialize on 404), which then runs with the narrower policy.
       if (!session || session.caller !== caller.key) return rpcError(res, 404, 'Session not found');
       session.lastSeen = Date.now();
       return session.transport.handleRequest(req, res, parsed?.body);

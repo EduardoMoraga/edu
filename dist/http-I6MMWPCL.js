@@ -65,15 +65,49 @@ import "./chunk-U76EFX5G.js";
 // src/mcp/http.ts
 import { randomUUID } from "crypto";
 import { createServer } from "http";
-import { readFile as readFile3, realpath } from "fs/promises";
+import { readFile, realpath } from "fs/promises";
 import { isIP as isIP2 } from "net";
 import { basename, dirname as dirname2, join as join2, resolve } from "path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
 // src/mcp/auth.ts
 import { createHash, timingSafeEqual } from "crypto";
-import { readFile, stat } from "fs/promises";
+import { constants } from "fs";
+import { open } from "fs/promises";
 var MIN_TOKEN_LENGTH = 32;
+var openReadOnly = (file, noFollow) => open(file, constants.O_RDONLY | (noFollow ? constants.O_NOFOLLOW ?? 0 : 0));
+async function readOwnerOnlyFile(file, label, opts = {}) {
+  let handle;
+  try {
+    handle = await (opts.open ?? openReadOnly)(file, Boolean(opts.noFollow));
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT") return void 0;
+    if (code === "ELOOP") throw new Error(`${label} must not be a symlink`);
+    throw new Error(`${label} cannot be read`);
+  }
+  try {
+    let info;
+    try {
+      info = await handle.stat();
+    } catch {
+      throw new Error(`${label} cannot be read`);
+    }
+    if (!info.isFile()) throw new Error(`${label} must be a regular file`);
+    if ((opts.platform ?? process.platform) !== "win32") {
+      const uid = opts.uid ?? process.getuid?.();
+      if (uid !== void 0 && info.uid !== uid) throw new Error(`${label} must be owned by the user running edu`);
+      if (info.mode & 63) throw new Error(`${label} must be readable only by its owner (chmod 600)`);
+    }
+    try {
+      return await handle.readFile({ encoding: "utf8" });
+    } catch {
+      throw new Error(`${label} cannot be read`);
+    }
+  } finally {
+    await handle.close().catch(() => void 0);
+  }
+}
 function validateToken(token, source) {
   if (token.length < MIN_TOKEN_LENGTH) throw new Error(`${source} must be at least ${MIN_TOKEN_LENGTH} characters`);
   if (/\s/.test(token)) throw new Error(`${source} must not contain whitespace`);
@@ -86,18 +120,8 @@ async function loadToken(env, source = {}) {
   if (hasInline && file) throw new Error("Set EDU_MCP_TOKEN or EDU_MCP_TOKEN_FILE, not both");
   if (hasInline) return validateToken(inline, "EDU_MCP_TOKEN");
   if (!file) return void 0;
-  const platform = source.platform ?? process.platform;
-  if (platform !== "win32") {
-    const mode = await (source.mode ?? (async (path) => (await stat(path)).mode))(file).catch(() => void 0);
-    if (mode === void 0) throw new Error("EDU_MCP_TOKEN_FILE cannot be read");
-    if (mode & 63) throw new Error("EDU_MCP_TOKEN_FILE must be readable only by its owner (chmod 600)");
-  }
-  let text;
-  try {
-    text = await (source.readFile ?? ((path) => readFile(path, "utf8")))(file);
-  } catch {
-    throw new Error("EDU_MCP_TOKEN_FILE cannot be read");
-  }
+  const text = await readOwnerOnlyFile(file, "EDU_MCP_TOKEN_FILE", source);
+  if (text === void 0) throw new Error("EDU_MCP_TOKEN_FILE cannot be read");
   return validateToken(text.replace(/^\uFEFF/, "").replace(/\r?\n$/, ""), "EDU_MCP_TOKEN_FILE");
 }
 var digest = (value) => createHash("sha256").update(value, "utf8").digest();
@@ -117,41 +141,34 @@ import { createHash as createHash3, timingSafeEqual as timingSafeEqual2 } from "
 
 // src/mcp/oauth-store.ts
 import { createHash as createHash2, randomBytes } from "crypto";
-import { chmod, mkdir, readFile as readFile2, rename, rm, stat as stat2, writeFile } from "fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "fs/promises";
 import { dirname, join } from "path";
 var OAUTH_STORE_FILE = "oauth-store.json";
 var STORE_VERSION = 1;
 var hashSecret = (value) => createHash2("sha256").update(value, "utf8").digest("hex");
 var newSecret = (prefix, bytes = 32) => `${prefix}${randomBytes(bytes).toString("base64url")}`;
 var OAuthStore = class _OAuthStore {
-  constructor(path, platform, now) {
+  constructor(path, options) {
     this.path = path;
-    this.platform = platform;
-    this.now = now;
+    this.options = options;
+    this.now = options.now;
   }
   path;
-  platform;
+  options;
   clients = /* @__PURE__ */ new Map();
   tokens = /* @__PURE__ */ new Map();
-  queue = Promise.resolve();
+  /** Every mutation runs under this lock: check, change and write, one at a time. */
+  lock = Promise.resolve();
   now;
-  /** Opens (or starts) the store in an Edu home. Throws on a corrupt or over-shared file. */
+  /** Opens (or starts) the store in an Edu home. Throws on a corrupt, foreign or over-shared file. */
   static async open(home, options = {}) {
-    const store = new _OAuthStore(join(home, OAUTH_STORE_FILE), options.platform ?? process.platform, options.now ?? Date.now);
+    const store = new _OAuthStore(join(home, OAUTH_STORE_FILE), { ...options, platform: options.platform ?? process.platform, now: options.now ?? Date.now });
     await store.load();
     return store;
   }
   async load() {
-    let text;
-    try {
-      text = await readFile2(this.path, "utf8");
-    } catch (error) {
-      if (error.code === "ENOENT") return;
-      throw new Error(`${OAUTH_STORE_FILE} cannot be read`);
-    }
-    if (this.platform !== "win32" && (await stat2(this.path)).mode & 63) {
-      throw new Error(`${this.path} must be readable only by its owner (chmod 600)`);
-    }
+    const text = await readOwnerOnlyFile(this.path, this.path, { ...this.options, noFollow: true });
+    if (text === void 0) return;
     let parsed;
     try {
       parsed = JSON.parse(text.replace(/^\ufeff/, ""));
@@ -168,27 +185,35 @@ var OAuthStore = class _OAuthStore {
       if (token && (token.kind === "access" || token.kind === "refresh") && typeof token.family === "string" && Array.isArray(token.scope)) this.tokens.set(hash, token);
     }
   }
-  /** Writes the current state atomically; calls are serialized so the last write wins with everything in it. */
-  persist() {
+  /** Runs a check-and-change under the store lock; the change is written before the lock is released. */
+  exclusive(change) {
     const run = async () => {
-      const now = this.now();
-      for (const [hash, token] of this.tokens) if (token.expires_at <= now) this.tokens.delete(hash);
-      const body = { version: STORE_VERSION, clients: Object.fromEntries(this.clients), tokens: Object.fromEntries(this.tokens) };
-      await mkdir(dirname(this.path), { recursive: true, mode: 448 });
-      const temp = `${this.path}.${randomBytes(6).toString("hex")}.tmp`;
-      try {
-        await writeFile(temp, `${JSON.stringify(body, null, 2)}
-`, { mode: 384 });
-        if (this.platform !== "win32") await chmod(temp, 384);
-        await rename(temp, this.path);
-      } catch (error) {
-        await rm(temp, { force: true }).catch(() => void 0);
-        throw error;
-      }
+      const { result, changed } = change();
+      if (changed) await this.write();
+      return result;
     };
-    const next = this.queue.then(run, run);
-    this.queue = next.catch(() => void 0);
+    const next = this.lock.then(run, run);
+    this.lock = next.then(() => void 0, () => void 0);
     return next;
+  }
+  /** Writes the current state atomically: a new temporary file (created exclusively, 0600), then rename. */
+  async write() {
+    const now = this.now();
+    for (const [hash, token] of this.tokens) if (token.expires_at <= now) this.tokens.delete(hash);
+    const body = { version: STORE_VERSION, clients: Object.fromEntries(this.clients), tokens: Object.fromEntries(this.tokens) };
+    await mkdir(dirname(this.path), { recursive: true, mode: 448 });
+    const temp = `${this.path}.${randomBytes(12).toString("hex")}.tmp`;
+    let created = false;
+    try {
+      await writeFile(temp, `${JSON.stringify(body, null, 2)}
+`, { mode: 384, flag: "wx" });
+      created = true;
+      if (this.options.platform !== "win32") await chmod(temp, 384);
+      await rename(temp, this.path);
+    } catch (error) {
+      if (created) await rm(temp, { force: true }).catch(() => void 0);
+      throw error;
+    }
   }
   clientCount() {
     return this.clients.size;
@@ -196,39 +221,59 @@ var OAuthStore = class _OAuthStore {
   client(id) {
     return this.clients.get(id);
   }
-  async addClient(client) {
-    this.clients.set(client.client_id, client);
-    await this.persist();
+  addClient(client) {
+    return this.exclusive(() => {
+      this.clients.set(client.client_id, client);
+      return { result: void 0, changed: true };
+    });
   }
-  /** A live token by its plaintext value; expired ones read as missing. */
+  /** A live token by its plaintext value; expired ones read as missing. Used refresh tokens are still found. */
   token(value) {
     const record = this.tokens.get(hashSecret(value));
     if (!record || record.expires_at <= this.now()) return void 0;
     return record;
   }
-  async addTokens(entries) {
-    for (const [value, record] of entries) this.tokens.set(hashSecret(value), record);
-    await this.persist();
+  addTokens(entries) {
+    return this.exclusive(() => {
+      for (const [value, record] of entries) this.tokens.set(hashSecret(value), record);
+      return { result: void 0, changed: true };
+    });
   }
-  /** Marks a refresh token used and stores its successors in one write. */
-  async rotate(used, successors) {
-    const record = this.tokens.get(hashSecret(used));
-    if (record) record.used = true;
-    for (const [value, next] of successors) this.tokens.set(hashSecret(value), next);
-    await this.persist();
+  /**
+   * Consumes a refresh token atomically, under the lock: of two concurrent uses only the first rotates; the second
+   * sees a used token, which is reuse, and revokes the whole family (the first one's successors included).
+   *
+   * `successors` validates the live record (it may throw, leaving the token unconsumed) and returns the new tokens.
+   * Rotation also revokes the family's earlier access tokens, so a narrower refresh really narrows access.
+   */
+  consumeRefresh(value, successors) {
+    return this.exclusive(() => {
+      const hash = hashSecret(value);
+      const record = this.tokens.get(hash);
+      if (!record || record.kind !== "refresh" || record.expires_at <= this.now()) return { result: { status: "unknown" }, changed: false };
+      if (record.used) return { result: { status: "reused" }, changed: this.dropFamily(record.family) };
+      const next = successors(record);
+      record.used = true;
+      for (const [other, token] of this.tokens) if (token.family === record.family && token.kind === "access") this.tokens.delete(other);
+      for (const [secret, token] of next) this.tokens.set(hashSecret(secret), token);
+      return { result: { status: "rotated", record }, changed: true };
+    });
   }
   /** Removes one token. */
-  async revokeToken(value) {
-    if (this.tokens.delete(hashSecret(value))) await this.persist();
+  revokeToken(value) {
+    return this.exclusive(() => ({ result: void 0, changed: this.tokens.delete(hashSecret(value)) }));
   }
   /** Removes every token of a family (all access and refresh tokens from one authorization). */
-  async revokeFamily(family) {
+  revokeFamily(family) {
+    return this.exclusive(() => ({ result: void 0, changed: this.dropFamily(family) }));
+  }
+  dropFamily(family) {
     let changed = false;
     for (const [hash, token] of this.tokens) if (token.family === family) {
       this.tokens.delete(hash);
       changed = true;
     }
-    if (changed) await this.persist();
+    return changed;
   }
 };
 
@@ -908,7 +953,8 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
     } else if (secret !== void 0) throw new OAuthError("invalid_client", "this is a public client; send no client_secret", 401);
     return client;
   }
-  async issue(client, family, scope, resource) {
+  /** New tokens for a grant. Synchronous on purpose: callers store them before anything else can interleave. */
+  issue(client, family, scope, resource) {
     const now = this.now();
     const access = newSecret("edu_at_");
     const base = { family, client_id: client.id, scope, resource, profile: this.opts.profile.id };
@@ -954,31 +1000,31 @@ ${cheil ? '<label><input type="checkbox" name="approve_cheil" value="yes"> I app
       if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError("invalid_grant", "authorization code was issued for another resource");
       record.used = true;
       record.family = newSecret("fam_", 16);
-      const { body, entries } = await this.issue(client, record.family, record.scope, record.resource);
+      const { body, entries } = this.issue(client, record.family, record.scope, record.resource);
       await this.opts.store.addTokens(entries);
       return json(res, 200, body);
     }
     if (grantType === "refresh_token") {
       const value = single(form, "refresh_token");
       if (!value) throw new OAuthError("invalid_request", "refresh_token is missing");
-      const record = this.opts.store.token(value);
-      if (!record || record.kind !== "refresh") throw new OAuthError("invalid_grant", "unknown, expired or revoked refresh token");
-      if (record.client_id !== client.id) throw new OAuthError("invalid_grant", "refresh token was issued to another client");
-      if (record.used) {
-        await this.opts.store.revokeFamily(record.family);
-        throw new OAuthError("invalid_grant", "refresh token reuse detected; every token of this authorization is revoked");
-      }
-      if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError("invalid_grant", "refresh token was issued for another resource");
       const requested = single(form, "scope");
-      let scope = record.scope;
-      if (requested !== void 0) {
-        const narrowed = parseScopes(requested);
-        const extra = narrowed.filter((item) => !record.scope.includes(item));
-        if (extra.length) throw new OAuthError("invalid_scope", `refresh cannot add scopes: ${extra.join(" ")}`);
-        scope = [.../* @__PURE__ */ new Set([SCOPE_READ, `${PROFILE_PREFIX}${this.opts.profile.id}`, ...narrowed])];
-      }
-      const { body, entries } = await this.issue(client, record.family, scope, record.resource);
-      await this.opts.store.rotate(value, entries);
+      const narrowed = requested === void 0 ? void 0 : parseScopes(requested);
+      let body = {};
+      const outcome = await this.opts.store.consumeRefresh(value, (record) => {
+        if (record.client_id !== client.id) throw new OAuthError("invalid_grant", "refresh token was issued to another client");
+        if (record.resource !== this.resource || record.profile !== this.opts.profile.id) throw new OAuthError("invalid_grant", "refresh token was issued for another resource");
+        let scope = record.scope;
+        if (narrowed) {
+          const extra = narrowed.filter((item) => !record.scope.includes(item));
+          if (extra.length) throw new OAuthError("invalid_scope", `refresh cannot add scopes: ${extra.join(" ")}`);
+          scope = [.../* @__PURE__ */ new Set([SCOPE_READ, `${PROFILE_PREFIX}${this.opts.profile.id}`, ...narrowed])];
+        }
+        const issued = this.issue(client, record.family, scope, record.resource);
+        body = issued.body;
+        return issued.entries;
+      });
+      if (outcome.status === "unknown") throw new OAuthError("invalid_grant", "unknown, expired or revoked refresh token");
+      if (outcome.status === "reused") throw new OAuthError("invalid_grant", "refresh token reuse detected; every token of this authorization is revoked");
       return json(res, 200, body);
     }
     throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
@@ -1179,7 +1225,7 @@ async function physicalPath(path) {
 async function declaredProfile(root) {
   let text;
   try {
-    text = await readFile3(join2(root, "profile.json"), "utf8");
+    text = await readFile(join2(root, "profile.json"), "utf8");
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return void 0;
     throw new Error(`Refusing to serve ${root}: its profile.json cannot be read`);
@@ -1216,6 +1262,7 @@ async function assertBrainsBelongToProfile(locations, profile, isForeignPath, ex
     if (isForeignPath(resolve(path)) || isForeignPath(await physicalPath(path))) throw refuse("the --instructions file");
   }
 }
+var policyKey = (policy) => JSON.stringify([policy.readonly, [...policy.writeFolders ?? []].sort()]);
 async function startHttpServer(opts) {
   const env = opts.env ?? process.env;
   const host = opts.host?.trim() || DEFAULT_HTTP_HOST;
@@ -1290,7 +1337,8 @@ async function startHttpServer(opts) {
     if (token && secretsMatch(presented, token)) return { key: "static", policy: opts.policy };
     const grant = authServer?.authenticate(presented);
     if (!grant) return "invalid";
-    return { key: `oauth:${grant.family}`, policy: grantPolicy(opts.policy, grant.scope), scope: grant.scope };
+    const policy = grantPolicy(opts.policy, grant.scope);
+    return { key: `oauth:${grant.family}:${policyKey(policy)}`, policy, scope: grant.scope };
   };
   const handle = async (req, res) => {
     if (loopback && !loopbackRequest(req, issuerUrl)) return rpcError(res, 403, "Forbidden: this server answers loopback requests only");
@@ -1410,9 +1458,9 @@ async function startHttpServer(opts) {
     async close() {
       clearInterval(sweep);
       releaseCache();
-      const open = [...sessions.values()];
+      const open2 = [...sessions.values()];
       sessions.clear();
-      await Promise.all(open.map((session) => session.server.close().catch(() => void 0)));
+      await Promise.all(open2.map((session) => session.server.close().catch(() => void 0)));
       http.closeAllConnections();
       await new Promise((done) => http.close(() => done()));
     }
@@ -1436,4 +1484,4 @@ export {
   protectedResourceMetadata,
   startHttpServer
 };
-//# sourceMappingURL=http-YTI3NCQK.js.map
+//# sourceMappingURL=http-I6MMWPCL.js.map

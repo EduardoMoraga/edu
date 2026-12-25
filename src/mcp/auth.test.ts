@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { bearerMatches, loadToken, MIN_TOKEN_LENGTH, validateToken } from './auth.js';
 
 const TOKEN = 'x'.repeat(MIN_TOKEN_LENGTH);
-const files = (text: string, mode = 0o100600) => ({ readFile: async () => text, mode: async () => mode, platform: 'linux' as const });
+const UID = 501;
+interface Fake { text?: string; mode?: number; uid?: number; file?: boolean; openError?: string; readError?: boolean }
+/** One fake file handle: what was checked is what gets read. */
+const files = (text: string, mode = 0o100600, fake: Omit<Fake, 'text' | 'mode'> = {}) => ({
+  platform: 'linux' as const, uid: UID,
+  open: async () => {
+    if (fake.openError) throw Object.assign(new Error(fake.openError), { code: fake.openError });
+    return {
+      stat: async () => ({ mode, uid: fake.uid ?? UID, isFile: () => fake.file ?? true }),
+      readFile: async () => { if (fake.readError) throw new Error('EACCES'); return text; },
+      close: async () => undefined,
+    };
+  },
+});
 
 describe('Bearer token', () => {
   it('requires 32+ characters and no whitespace, naming the source but never the value', () => {
@@ -25,8 +38,10 @@ describe('Bearer token', () => {
 
   it('refuses a token file others can read, or one that cannot be read', async () => {
     await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100644))).rejects.toThrow('chmod 600');
-    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN), mode: async () => { throw new Error('ENOENT'); } })).rejects.toThrow('cannot be read');
-    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN), readFile: async () => { throw new Error('EACCES'); } })).rejects.toThrow('cannot be read');
+    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { openError: 'ENOENT' }))).rejects.toThrow('cannot be read');
+    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { readError: true }))).rejects.toThrow('cannot be read');
+    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { uid: UID + 1 }))).rejects.toThrow('owned by the user');
+    await expect(loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, files(TOKEN, 0o100600, { file: false }))).rejects.toThrow('regular file');
     expect(await loadToken({ EDU_MCP_TOKEN_FILE: '/t' }, { ...files(TOKEN, 0o100644), platform: 'win32' })).toBe(TOKEN);
   });
 

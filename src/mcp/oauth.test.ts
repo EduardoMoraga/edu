@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { request } from 'node:http';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -13,7 +13,7 @@ import {
   fetchClientMetadataDocument, grantPolicy, grantScopes, isBlockedAddress, MAX_CLIENTS, parseClientMetadataDocument, parseScopes,
   pkceMatches, redirectMatches, validateApprovalSecret, validateClientMetadataUrl, validateRedirectUri,
 } from './oauth.js';
-import { OAUTH_STORE_FILE } from './oauth-store.js';
+import { OAUTH_STORE_FILE, OAuthStore } from './oauth-store.js';
 import type { ToolPolicy } from './policy.js';
 
 const SECRET = 'owner-approval-secret-0123456789';
@@ -153,6 +153,14 @@ const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
 const MCP = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 const mcpPost = (running: RunningHttpServer, bearer: string | undefined, body: string, extra: Record<string, string> = {}) =>
   send(running.url, { method: 'POST', headers: { ...MCP, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...extra }, body });
+
+/** The JSON-RPC message of a reply, whether it came as JSON or as one SSE event. */
+function rpcMessage(reply: Reply): { result?: { isError?: boolean; content?: { text: string }[] }; error?: unknown } {
+  const data = String(reply.headers['content-type']).includes('text/event-stream') ? /^data: (.*)$/m.exec(reply.body)?.[1] : reply.body;
+  return JSON.parse(data ?? 'null');
+}
+
+const notes = async (dir: string) => (await readdir(dir, { recursive: true }).catch(() => [] as string[])).filter(file => file.endsWith('.md'));
 
 describe('OAuth 2.1 discovery', () => {
   it('stays off without --oauth: no authorization server routes, no metadata', async () => {
@@ -311,6 +319,82 @@ describe('OAuth 2.1 happy path', () => {
     expect((await mcpPost(running, b.access_token, list, session2)).status).toBe(404);
     expect((await mcpPost(running, STATIC, list, session2)).status).toBe(404);
     expect((await mcpPost(running, a.access_token, list, session2)).status).toBe(200);
+  });
+});
+
+describe('OAuth refresh: narrowing, concurrency, restart', () => {
+  it('a narrower refresh removes folders from existing sessions too, and retires the wider access token', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const running = await start({ env, cwd, policy: { readonly: false, writeFolders: ['2-episodic', '3-transitive'] } });
+    const wide = await authorize(running, { scope: 'edu:write:2-episodic edu:write:3-transitive offline_access' });
+    const opened = await mcpPost(running, wide.access_token, initialize);
+    const session = { 'mcp-session-id': String(opened.headers['mcp-session-id']), 'mcp-protocol-version': '2025-06-18' };
+    await mcpPost(running, wide.access_token, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), session);
+    const remember = (id: number, title: string) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'edu_remember', arguments: { tier: 'transitive', kind: 'decision', band: 'hypothesis', title, body: 'x' } } });
+    const before = await mcpPost(running, wide.access_token, remember(2, 'Written while the scope was wide'), session);
+    expect(before.status).toBe(200);
+    expect(rpcMessage(before).result?.isError, before.body).not.toBe(true);
+    const transitive = join(eduHome, 'brain', '3-transitive');
+    const written = (await notes(transitive)).length;
+    expect(written).toBeGreaterThan(0);
+
+    const narrow = await token(running, { grant_type: 'refresh_token', refresh_token: wide.refresh_token, client_id: wide.client_id, scope: 'edu:write:2-episodic offline_access' });
+    expect(narrow.status).toBe(200);
+    expect(String(narrow.json.scope).split(' ')).not.toContain('edu:write:3-transitive');
+    const narrowToken = narrow.json.access_token as string;
+    // The wider access token is retired by the rotation, so it can no longer drive the old session.
+    expect((await mcpPost(running, wide.access_token, remember(3, 'Old token after narrowing'), session)).status).toBe(401);
+    // The narrower token cannot reach the session that runs with the wider policy.
+    expect((await mcpPost(running, narrowToken, remember(4, 'Narrow token on the wide session'), session)).status).toBe(404);
+    // A new session runs with the narrower policy: the removed folder stays closed.
+    const client = await connect(running.url, narrowToken);
+    const outside = await client.callTool({ name: 'edu_remember', arguments: { tier: 'transitive', kind: 'decision', band: 'hypothesis', title: 'Removed folder', body: 'no' } });
+    expect(outside.isError).toBe(true);
+    expect(text(outside)).toContain('outside --write-folders');
+    const inside = await client.callTool({ name: 'edu_remember', arguments: { tier: 'episodic', title: 'Kept folder', body: 'ok' } });
+    expect(inside.isError, text(inside)).not.toBe(true);
+    expect((await notes(transitive)).length).toBe(written);
+  });
+
+  it('concurrent refreshes with one token: exactly one rotates, the rest is reuse and revokes the family', async () => {
+    const { env, cwd } = await home();
+    const running = await start({ env, cwd });
+    const tokens = await authorize(running, { scope: 'edu:read offline_access' });
+    const results = await Promise.all(Array.from({ length: 6 }, () =>
+      token(running, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id })));
+    const won = results.filter(result => result.status === 200);
+    expect(won).toHaveLength(1);
+    const lost = results.filter(result => result.status !== 200);
+    expect(lost.every(result => result.json.error === 'invalid_grant')).toBe(true);
+    expect(lost.some(result => String(result.json.error_description).includes('reuse'))).toBe(true);
+    // The winner's successors die with the family: a race on one refresh token is treated as theft.
+    expect((await mcpPost(running, won[0]!.json.access_token as string, initialize)).status).toBe(401);
+    expect((await token(running, { grant_type: 'refresh_token', refresh_token: won[0]!.json.refresh_token as string, client_id: tokens.client_id })).json.error).toBe('invalid_grant');
+    // And the revocation is on disk.
+    const port = Number(new URL(running.url).port);
+    await running.close();
+    const again = await start({ env, cwd, port });
+    expect((await token(again, { grant_type: 'refresh_token', refresh_token: won[0]!.json.refresh_token as string, client_id: tokens.client_id })).json.error).toBe('invalid_grant');
+  });
+
+  it('rotation and reuse detection survive a restart', async () => {
+    const { env, cwd } = await home();
+    const first = await start({ env, cwd });
+    const port = Number(new URL(first.url).port);
+    const tokens = await authorize(first, { scope: 'edu:read offline_access' });
+    const rotated = await token(first, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id });
+    expect(rotated.status).toBe(200);
+    await first.close();
+    const second = await start({ env, cwd, port });
+    expect((await mcpPost(second, rotated.json.access_token as string, initialize)).status).toBe(200);
+    expect((await mcpPost(second, tokens.access_token, initialize)).status).toBe(401);
+    // The used refresh token is still known as used after the restart: replaying it revokes the family.
+    const replay = await token(second, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id });
+    expect(String(replay.json.error_description)).toContain('reuse');
+    expect((await mcpPost(second, rotated.json.access_token as string, initialize)).status).toBe(401);
+    await second.close();
+    const third = await start({ env, cwd, port });
+    expect((await token(third, { grant_type: 'refresh_token', refresh_token: rotated.json.refresh_token as string, client_id: tokens.client_id })).json.error).toBe('invalid_grant');
   });
 });
 
@@ -644,6 +728,22 @@ describe('OAuth store and startup', () => {
       await chmod(file, 0o644);
       await expect(startHttpServer(await options({ env, cwd }))).rejects.toThrow('chmod 600');
     }
+  });
+
+  it.skipIf(process.platform === 'win32')('reads the store through one checked handle: no symlink, no directory, no other owner', async () => {
+    const { env, cwd, home: eduHome } = await home();
+    const file = join(eduHome, OAUTH_STORE_FILE);
+    const elsewhere = join(eduHome, 'elsewhere.json');
+    await writeFile(elsewhere, JSON.stringify({ version: 1, clients: {}, tokens: {} }), { mode: 0o600 });
+    await symlink(elsewhere, file);
+    await expect(startHttpServer(await options({ env, cwd }))).rejects.toThrow('must not be a symlink');
+    await rm(file);
+    await mkdir(file);
+    await expect(OAuthStore.open(eduHome)).rejects.toThrow('regular file');
+    await rm(file, { recursive: true });
+    await writeFile(file, JSON.stringify({ version: 1, clients: {}, tokens: {} }), { mode: 0o600 });
+    await expect(OAuthStore.open(eduHome, { uid: (process.getuid?.() ?? 0) + 1 })).rejects.toThrow('owned by the user');
+    await expect(OAuthStore.open(eduHome)).resolves.toBeInstanceOf(OAuthStore);
   });
 
   it('generates an approval secret when none is set, takes EDU_OAUTH_APPROVAL_SECRET, refuses a weak one', async () => {
