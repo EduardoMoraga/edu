@@ -1,8 +1,8 @@
 import { measuredEngine } from '../engine/measurement.js';
 /** A single read only conversation turn on the configured CLI. */
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Brain } from '../brain/index.js';
+import { isGuidanceLinkError, readGuidanceFile } from '../context/guidance.js';
 import { buildContext } from '../context/index.js';
 import type { CliId, EduConfig, EduEvent, Engine } from '../core/contracts.js';
 
@@ -33,6 +33,26 @@ function contractCore(source: string): string {
   return (marked ?? source.split('<!-- edu:extended -->', 1)[0] ?? source).trim();
 }
 
+/** Paths already reported, so a later turn does not warn again for the same symlink. */
+const warnedContractLinks = new Set<string>();
+
+/**
+ * The contract text for the system prompt. A missing file is an empty contract.
+ * A symlink is never followed: the warning names the link, and the prompt gets nothing from the target.
+ */
+async function readContract(contractPath: string): Promise<string> {
+  try {
+    return await readGuidanceFile(contractPath) ?? '';
+  } catch (error) {
+    if (!isGuidanceLinkError(error)) throw error;
+    if (!warnedContractLinks.has(contractPath)) {
+      warnedContractLinks.add(contractPath);
+      process.emitWarning(`${error.message}; chat contract skipped`, 'EduWarning');
+    }
+    return '';
+  }
+}
+
 function promptFor(message: string, history: ChatHistory): string {
   const turns = history.turns.slice(-6);
   return [...turns.map(turn => `${turn.role === 'user' ? 'User' : 'Edu'}: ${turn.content}`), `User: ${message}`].join('\n\n');
@@ -44,7 +64,7 @@ export async function respond(options: RespondOptions): Promise<ChatResult> {
   const contractPath = options.contractPath ?? join(cwd, '.edu', 'EDU.md');
   const [pack, contract] = await Promise.all([
     buildContext(brain, { query: message, budgetTokens: config.context.budgetTokens }, { eduMdPath: contractPath }),
-    readFile(contractPath, 'utf8'),
+    readContract(contractPath),
   ]);
   const at = () => new Date().toISOString();
   const noteIds = [...new Set(pack.sections.flatMap(section => section.noteIds))];

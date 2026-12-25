@@ -2,12 +2,20 @@
  * MCP_INSTRUCTIONS: the working rules a client receives in `initialize` (the server `instructions` field), so a
  * remote host knows how to use the brain before its first tool call. They come from `--instructions <file>` or the
  * workspace's `.edu/EDU.md`, bounded to a token budget and cut at a line boundary.
+ *
+ * The bytes come from `readGuidanceFile`: one symlink-safe reader (lstat, POSIX `O_NOFOLLOW` and `O_NONBLOCK`,
+ * fstat device/inode, regular file, 64 KiB). This module only bounds that text and surfaces a symlink as
+ * `InstructionsLinkError`.
  */
-import { readFile } from 'node:fs/promises';
 import { estimateTokens, truncateToTokens } from '../context/tokens.js';
+import { GUIDANCE_BYTE_CAP, isGuidanceLinkError, readGuidanceFile, stripHiddenInstructionChars } from '../context/guidance.js';
 
 /** Hosts put server instructions in the model's context on every turn; keep them short. */
 export const INSTRUCTIONS_TOKEN_BUDGET = 1200;
+/** Same cap as `readGuidanceFile`. Re-exported so callers do not grow a second reader. */
+export const INSTRUCTIONS_BYTE_CAP = GUIDANCE_BYTE_CAP;
+
+export { InstructionsLinkError } from '../context/guidance.js';
 
 const MARKER = '\n\n[Instructions truncated; read the rest with edu_brief.]';
 
@@ -32,22 +40,28 @@ export function boundInstructions(text: string, budget = INSTRUCTIONS_TOKEN_BUDG
 export interface InstructionsSource {
   /** `--instructions <file>`: must exist. */
   explicit?: string;
-  /** The workspace's EDU.md: optional. */
   fallback?: string;
   budget?: number;
 }
 
-/** The bounded instructions, or undefined when there is no file or it is empty. A missing explicit file throws. */
+/**
+ * The bounded instructions, or undefined when there is no file or it is empty. A missing or unreadable explicit
+ * file throws; a symbolic link throws for either source, so HTTP startup fails closed.
+ */
 export async function loadInstructions(source: InstructionsSource): Promise<string | undefined> {
   const file = source.explicit ?? source.fallback;
   if (!file) return undefined;
-  let text: string;
-  try { text = await readFile(file, 'utf8'); }
+  let text: string | undefined;
+  try { text = await readGuidanceFile(file); }
   catch (error) {
+    if (isGuidanceLinkError(error)) throw error;
     if (source.explicit) throw new Error(`--instructions file cannot be read: ${source.explicit}`);
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+  if (text === undefined) {
+    if (source.explicit) throw new Error(`--instructions file cannot be read: ${source.explicit}`);
+    return undefined;
+  }
+  const clean = stripHiddenInstructionChars(text).replace(/\r\n/g, '\n').trim();
   return clean ? boundInstructions(clean, source.budget) : undefined;
 }
