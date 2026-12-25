@@ -133,7 +133,7 @@ A session has one profile, `personal` or `cheil`. The profile binds the Edu home
 
 A parsed profile cannot swap those bindings. `profile.json` in the home declares the profile. No `profile.json` means the implicit `personal` profile. The home is `EDU_HOME` when set, and otherwise `~/.edu` (`HOME`, then `USERPROFILE`). The brain is `<home>/brain`.
 
-`edu join --profile personal` attaches that home to `EduardoMoraga/edu-vault` (subdir `01-CONOCIMIENTO`). `edu join --profile cheil` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault` (subdir `_CONOCIMIENTO`). On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
+`edu join <repo-url> --profile personal --subdir 01-CONOCIMIENTO` attaches that home to `EduardoMoraga/edu-vault`. `edu join <repo-url> --profile cheil --subdir _CONOCIMIENTO` attaches its own `EDU_HOME` to `EduardoMCheil/cheil-vault`. On Windows the cheil vault defaults to `C:\Cheil`, and a cheil brain outside that root is refused. Join never deletes a note; an existing home brain is kept. `--install` schedules that profile's own sync task with that home's `EDU_HOME`.
 
 `edu sync` refuses to push when `origin` is the other profile's vault, or when a dirty path resolves into the other profile's territory (`C:\Cheil` for personal; any other Windows path outside the cheil home, brain, and vault). Each profile has its own scheduler name: `EduSync-personal` and `EduSync-cheil` on Windows, `edu-sync-<id>` on systemd, and `dev.edu.sync.<id>` on launchd.
 
@@ -304,9 +304,10 @@ Single sources worth knowing:
   endpoint (default `127.0.0.1:8787`, single `/mcp` endpoint) reading the real Markdown vault —
   replacing the separate `edu-cloud` store. Both transports accept `--home <path>` and
   `--profile <personal|cheil>` so hosts that strip environment variables (such as Codex stripping
-  `EDU_HOME`) can pin the exact home and profile via CLI arguments. On MCP `initialize`, the server
-  injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md` in the MCP
-  `instructions` response field so remote clients immediately receive working rules.
+  `EDU_HOME`) can pin the exact home and profile via CLI arguments. On MCP `initialize`, `--http`
+  automatically injects concise workspace/brain rules from `--instructions <path>` or `.edu/EDU.md`
+  in the MCP `instructions` response field so remote clients immediately receive working rules;
+  `stdio` sends no `instructions` unless `--instructions <path>` is passed explicitly.
 - **Hosts and packaging.** `edu setup` installs the generated plugins (`scripts/build-plugins.ts`
   builds `plugins/` from `templates/`, including `plugins/agy/` for Antigravity) through each
   host's own installer, and falls back to managed files. Separately,
@@ -451,7 +452,8 @@ global-home location of gates and decisions is what keeps a sandboxed agent out.
 - **Loopback by default, DNS-rebinding guard & reverse proxies:** binds to `127.0.0.1` (default
   port `8787`) and refuses non-loopback `Host`/`Origin` headers with `403`, **except** that
   `--oauth --oauth-issuer <https-origin>` admits the configured issuer host/origin so a loopback
-  server can sit behind a TLS reverse proxy (such as `tailscale serve`). Without
+  server can sit behind a TLS reverse proxy (such as `tailscale serve`), and `--cors-origin` is an
+  explicit opt-in `Origin` exception for allowed browser clients. Without
   `--oauth --oauth-issuer`, bind directly to your Tailscale IP with `--host <tailscale-ip> --allow-remote`.
   Any non-loopback bind is refused unless `--allow-remote` is passed **and** either a static Bearer
   token (`EDU_MCP_TOKEN` or `EDU_MCP_TOKEN_FILE`, ≥ 32 characters, no whitespace) **or** built-in
@@ -463,9 +465,11 @@ global-home location of gates and decisions is what keeps a sandboxed agent out.
   mutating/destructive tools; `edu_project_use` is always locked on HTTP). Opt-in writes require
   `--readwrite`; `--write-folders <csv>` (or `EDU_MCP_WRITE_FOLDERS`, which never loosens
   `--readonly`) confines **note file** writes to brain-relative folders (such as
-  `2-episodic,3-transitive`, not vault-root paths), rejects path traversal (`..`), and refuses
-  tools whose writes cannot be confined (crew, orchestration, and refreshing reads), while Edu's
-  own brain bookkeeping (catalog, index, log, usage ledger) continues normally.
+  `2-episodic,3-transitive` for `edu_remember`/`edu_session_open`, or all three tiers
+  `1-canonical,2-episodic,3-transitive` if clients also call `edu_session_close`, which runs
+  maintenance across all three tiers; never vault-root paths), rejects path traversal (`..`), and
+  refuses tools whose writes cannot be confined (crew, orchestration, and refreshing reads), while
+  Edu's own brain bookkeeping (catalog, index, log, usage ledger) continues normally.
 - **Hard Cheil profile guard & deployment isolation:** `--http` refuses to start when the resolved
   profile is `cheil` unless `--allow-cheil-http` is explicitly set, and verifies every resolved
   brain path belongs to the served profile. `src/profile/profile.ts` invariants remain untouched;

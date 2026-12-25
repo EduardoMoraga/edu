@@ -13,39 +13,61 @@ Git sync all keep working unchanged. Quality hooks remain **OFF by default**.
 
 ## 1. Back up your brain first
 
-Edu never deletes user memory, but always back up your `EDU_HOME` (default `~/.edu`) and active
-vault directory before upgrading. Resolve your active vault path with `edu sync --status --json`
-instead of assuming `~/Edu`, and keep **personal** and **Cheil** backups in completely separate
-destinations.
+Edu never deletes user memory, but always back up your `EDU_HOME` and active vault directory before
+upgrading. **Do not trust an inherited `EDU_HOME` environment variable** (for example, a shell still
+pointing at a Cheil profile): explicitly set `EDU_HOME` for the profile you are backing up, verify
+the resolved profile and vault path before copying, abort if either mismatches or is missing, and
+keep **personal** and **Cheil** backups in completely separate destinations.
 
 **macOS / Linux (personal profile):**
 
 ```bash
-edu sync --status --json
-stamp="$(date +%Y%m%d-%H%M%S)"
-backup="$HOME/edu-backups/personal/$stamp"
-mkdir -p "$backup"
-cp -R "${EDU_HOME:-$HOME/.edu}" "$backup/edu-home"
-vault="$(edu sync --status --json | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(d.vault || "");')"
-[ -n "$vault" ] && [ -d "$vault" ] && cp -R "$vault" "$backup/vault"
+(
+  set -euo pipefail
+  unset EDU_HOME
+  edu_home="$HOME/.edu"
+  profile="$(EDU_HOME="$edu_home" edu doctor --json | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(d.portable?.profile ?? ""));')"
+  [ "$profile" = "personal" ] || { echo "Expected personal profile, got: ${profile:-<empty>}" >&2; exit 1; }
+  vault="$(EDU_HOME="$edu_home" edu sync --status --json | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(d.vault ?? ""));')"
+  [ -n "$vault" ] && [ -d "$vault" ] || { echo "Active personal vault not found: ${vault:-<null>}" >&2; exit 1; }
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  backup="$HOME/edu-backups/personal/$stamp"
+  mkdir -p "$backup"
+  cp -R "$edu_home" "$backup/edu-home"
+  cp -R "$vault" "$backup/vault"
+)
 ```
 
 **Windows PowerShell (personal profile):**
 
 ```powershell
-edu sync --status --json
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = Join-Path $HOME "edu-backups\personal\$stamp"
-New-Item -ItemType Directory -Force -Path $backup | Out-Null
-$eduHome = if ($env:EDU_HOME) { $env:EDU_HOME } else { Join-Path $HOME '.edu' }
-Copy-Item -Recurse -Force $eduHome (Join-Path $backup 'edu-home')
-$vault = (edu sync --status --json | ConvertFrom-Json).vault
-if ($vault -and (Test-Path $vault)) {
+$ErrorActionPreference = 'Stop'
+$prevEduHome = $env:EDU_HOME
+try {
+  $eduHome = Join-Path $HOME '.edu'
+  $env:EDU_HOME = $eduHome
+  $profile = (edu doctor --json | ConvertFrom-Json).portable.profile
+  if ($profile -ne 'personal') { throw "Expected personal profile, got: $profile" }
+  $vault = (edu sync --status --json | ConvertFrom-Json).vault
+  if (-not $vault -or -not (Test-Path -Path $vault -PathType Container)) {
+    throw "Active personal vault not found: $vault"
+  }
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $backup = Join-Path $HOME "edu-backups\personal\$stamp"
+  New-Item -ItemType Directory -Force -Path $backup | Out-Null
+  Copy-Item -Recurse -Force $eduHome (Join-Path $backup 'edu-home')
   Copy-Item -Recurse -Force $vault (Join-Path $backup 'vault')
+} finally {
+  if ($null -eq $prevEduHome) { Remove-Item Env:EDU_HOME -ErrorAction SilentlyContinue }
+  else { $env:EDU_HOME = $prevEduHome }
 }
 ```
 
-If you maintain an isolated `cheil` profile, resolve it with its own `EDU_HOME` (`EDU_HOME="/absolute/cheil-home" edu sync --status --json`) and back up its `EDU_HOME` and vault root (for example `C:\Cheil` on Windows) into a separate Cheil backup destination (for example `C:\Cheil-backups\$stamp`) — never mix personal and Cheil paths.
+If you maintain an isolated `cheil` profile, run the same check with its explicit `EDU_HOME`
+(`EDU_HOME="/absolute/cheil-home"`), verify `portable.profile === "cheil"` and that `vault` is
+non-null and exists, and copy into a separate Cheil backup destination (for example
+`C:\Cheil-backups\$stamp` on Windows) — aborting on any profile mismatch or missing vault path, and
+never mixing personal and Cheil paths.
 
 ---
 
@@ -206,14 +228,17 @@ Stop the local server with `Ctrl+C`.
 - **Opt-in writes (`--write-folders` / `EDU_MCP_WRITE_FOLDERS`):** if you later want a remote
   client to write notes, pass both `--readwrite` and a `--write-folders` allowlist (or set
   `EDU_MCP_WRITE_FOLDERS`) using paths **relative to the brain folder** (for example
-  `--write-folders "2-episodic,3-transitive"`). The allowlist governs **note files** (Edu's own
-  brain bookkeeping — catalog, index, log, usage ledger — is still written, while tools whose
-  writes cannot be confined, such as crew/orchestration, are refused). Do **not** pass vault-root
-  paths like `01-CONOCIMIENTO/inbox`. Path traversal (`..`) is blocked.
+  `--write-folders "2-episodic,3-transitive"` for `edu_remember` / `edu_session_open`, or all three
+  tiers `--write-folders "1-canonical,2-episodic,3-transitive"` if clients also call
+  `edu_session_close`, which runs maintenance across all three tiers). The allowlist governs **note
+  files** (Edu's own brain bookkeeping — catalog, index, log, usage ledger — is still written,
+  while tools whose writes cannot be confined, such as crew/orchestration, are refused). Do **not**
+  pass vault-root paths like `01-CONOCIMIENTO/inbox`. Path traversal (`..`) is blocked.
 - **Loopback host/origin guard & reverse proxies:** loopback mode (`127.0.0.1`) enforces a
   DNS-rebinding guard that rejects non-loopback `Host` and `Origin` headers with `403`, **except**
-  when `--oauth --oauth-issuer <https-origin>` is configured (which allows the configured issuer
-  host/origin so a loopback server can sit behind a TLS reverse proxy such as `tailscale serve`).
+  when `--oauth --oauth-issuer <https-origin>` is configured (admitting the configured issuer
+  host/origin so a loopback server can sit behind a TLS reverse proxy such as `tailscale serve`)
+  and/or an explicit opt-in `--cors-origin <origin>` is configured for allowed browser origins.
   Without `--oauth --oauth-issuer`, bind directly to your Tailscale IP with
   `edu mcp --http --host <tailscale-ip> --allow-remote` and `EDU_MCP_TOKEN` / `EDU_MCP_TOKEN_FILE`.
   Never log `EDU_MCP_TOKEN`.

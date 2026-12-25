@@ -82,7 +82,7 @@ edu mcp --http --host "$(tailscale ip -4)" --allow-remote
 edu mcp --http --oauth --oauth-issuer https://edu.example.ts.net
 ```
 
-Abra cualquier agente conectado y pregunte: **"¿qué recuerdas?"** (o *"what do you remember?"*) — Edu responde desde su cerebro con contexto listo para decidir (`edu_brief`, más las reglas del espacio de trabajo en el campo `instructions` de la respuesta `initialize` de MCP).
+Abra cualquier agente conectado y pregunte: **"¿qué recuerdas?"** (o *"what do you remember?"*) — Edu responde desde su cerebro con contexto listo para decidir (`edu_brief`; sobre `--http`, Edu también carga automáticamente `EDU.md` en el campo `instructions` de la respuesta `initialize` de MCP, mientras que `stdio` requiere pasar `--instructions <ruta>` explícitamente).
 
 ## Tres verbos principales
 
