@@ -1,12 +1,4 @@
 import {
-  UnsupportedSkillEncodingError,
-  UnsupportedSkillPathError,
-  assertContained,
-  canonicalAnchor,
-  portablePath,
-  readSkillBundle
-} from "./chunk-6VKNJRFI.js";
-import {
   EDU_MCP_TOML_PATH,
   containsPatch,
   mergeJsonFile,
@@ -26,6 +18,22 @@ import {
   sectionDigest,
   upsertManagedBlock
 } from "./chunk-BIXUCKST.js";
+import {
+  baseFor,
+  configuredBases,
+  installDirs,
+  pathsFor,
+  pinConfiguredBases,
+  sharedTargetPaths
+} from "./chunk-KIXXX7TO.js";
+import {
+  UnsupportedSkillEncodingError,
+  UnsupportedSkillPathError,
+  assertContained,
+  canonicalAnchor,
+  portablePath,
+  readSkillBundle
+} from "./chunk-6VKNJRFI.js";
 import {
   retryFs,
   withFsRetry
@@ -51,100 +59,21 @@ import {
   parseFrontmatter
 } from "./chunk-U76EFX5G.js";
 
-// src/adapters/paths.ts
-import { join, resolve, sep } from "path";
-function hostConfigDirs(home, env = {}, options = {}) {
-  return {
-    claude: resolve((options.claudeConfig ?? true) && env.CLAUDE_CONFIG_DIR || join(home, ".claude")),
-    codex: resolve(env.CODEX_HOME || join(home, ".codex")),
-    pi: resolve(env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent")),
-    opencode: resolve(home, ".config", "opencode"),
-    gemini: resolve(home, ".gemini")
-  };
-}
-var installDirs = (home, env = {}) => hostConfigDirs(home, env, { claudeConfig: false });
-function pathsFor(cli, scope, root, home, dirs = installDirs(home)) {
-  const project = scope === "project";
-  const sharedSkills = join(project ? root : home, ".agents/skills");
-  switch (cli) {
-    case "claude": {
-      const base = join(project ? root : home, ".claude");
-      return {
-        instructions: [join(project ? root : base, "CLAUDE.md")],
-        skills: join(base, "skills"),
-        agents: join(base, "agents"),
-        mcp: join(project ? root : home, project ? ".mcp.json" : ".claude.json"),
-        settings: join(base, "settings.json"),
-        outputStyle: join(base, "output-styles/edu.md")
-      };
-    }
-    case "codex":
-      return {
-        instructions: [join(project ? root : dirs.codex, "AGENTS.md")],
-        skills: sharedSkills,
-        mcp: join(dirs.codex, "config.toml")
-      };
-    case "pi":
-      return {
-        instructions: [join(project ? root : dirs.pi, "AGENTS.md")],
-        skills: sharedSkills,
-        mcp: join(dirs.pi, "mcp.json")
-      };
-    case "opencode":
-      return {
-        instructions: [join(project ? root : dirs.opencode, "AGENTS.md")],
-        skills: sharedSkills,
-        mcp: join(project ? root : dirs.opencode, "opencode.json")
-      };
-    case "agy":
-      return {
-        instructions: project ? [join(root, "GEMINI.md"), join(root, "AGENTS.md")] : [join(dirs.gemini, "GEMINI.md"), join(dirs.gemini, "AGENTS.md")],
-        skills: sharedSkills
-      };
-  }
-}
-function sharedTargetPaths(home, dirs = installDirs(home)) {
-  return [join(dirs.codex, "config.toml"), join(dirs.pi, "mcp.json")];
-}
-function configuredBases(root, home, dirs = installDirs(home)) {
-  return [...new Set([root, home].flatMap((base) => [resolve(base), ...[".edu", ".agents", ".claude"].map((name) => resolve(base, name))]).concat([".codex", ".pi", ".config/opencode", ".gemini"].map((name) => resolve(home, name))).concat([dirs.codex, dirs.pi]))];
-}
-async function pinConfiguredBases(root, home, dirs = installDirs(home)) {
-  return Promise.all(configuredBases(root, home, dirs).map(async (path) => ({ path, canonical: await canonicalAnchor(path) })));
-}
-function baseFor(path, pins) {
-  const target = resolve(path);
-  return pins.filter((pin) => target === pin.path || target.startsWith(pin.path + sep)).sort((a, b) => b.path.length - a.path.length)[0];
-}
-function nativePath(value) {
-  if (typeof value !== "string") return value;
-  if (/^\\\\\?\\UNC\\/i.test(value)) return `\\\\${value.slice(8)}`;
-  return /^\\\\\?\\[A-Za-z]:\\/.test(value) ? value.slice(4) : value;
-}
-function samePath(a, b, platform = process.platform) {
-  if (typeof a !== "string" || typeof b !== "string") return false;
-  const left = nativePath(a);
-  const right = nativePath(b);
-  if (platform !== "win32") return left === right;
-  const normal = (path) => path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-  return normal(left) === normal(right);
-}
-
 // src/adapters/installer.ts
 import { randomUUID } from "crypto";
 import { readFile as readFile5, readdir as readdir2, rename as rename2, rmdir, unlink, writeFile as writeFile3 } from "fs/promises";
 import { homedir } from "os";
-import { basename, dirname as dirname3, isAbsolute, join as join7, resolve as resolve4 } from "path";
+import { basename, dirname as dirname3, isAbsolute, join as join6, resolve as resolve3 } from "path";
 
 // src/adapters/claude.ts
 import { readFile as readFile3 } from "fs/promises";
-import { join as join4 } from "path";
+import { join as join3 } from "path";
 
 // src/adapters/common.ts
 import { readdir, readFile, lstat } from "fs/promises";
-import { join as join2 } from "path";
+import { join } from "path";
 function protocol(scope, home, brainRoot) {
-  const pointer = scope === "project" ? "@.edu/EDU.md" : `@${join2(brainRoot ?? join2(home, ".edu"), "EDU.md")}`;
+  const pointer = scope === "project" ? "@.edu/EDU.md" : `@${join(brainRoot ?? join(home, ".edu"), "EDU.md")}`;
   return `${pointer}
 1. Reuse an injected Edu brief; call \`edu_brief\` only if absent or explicitly refreshing.
 2. Retain an injected Edu session id; only if absent, \`edu_session_open\` (title, source) and keep its exact returned id per workspace.
@@ -165,8 +94,8 @@ function instructionActions(cli, scope, root, options) {
 async function skillActions(cli, scope, root, options) {
   const bases = options.bases ?? await pinConfiguredBases(root, options.home);
   const destination = pathsFor(cli, scope, root, options.home).skills;
-  const brain = join2(scope === "project" ? root : options.home, ".edu/skills");
-  const sources = [{ root: join2(options.templatesDir, "skills"), anchor: options.templatesDir }, { root: brain, custom: true, anchor: join2(scope === "project" ? root : options.home, ".edu") }];
+  const brain = join(scope === "project" ? root : options.home, ".edu/skills");
+  const sources = [{ root: join(options.templatesDir, "skills"), anchor: options.templatesDir }, { root: brain, custom: true, anchor: join(scope === "project" ? root : options.home, ".edu") }];
   const skills = /* @__PURE__ */ new Map();
   for (const source of sources) {
     const sourceCanonical = await canonicalAnchor(source.anchor);
@@ -187,7 +116,7 @@ async function skillActions(cli, scope, root, options) {
     }
     for (const name of (await readdir(source.root)).sort()) {
       if (!/^[a-zA-Z0-9][\w-]*$/.test(name)) continue;
-      const directory = join2(source.root, name), file = join2(directory, "SKILL.md");
+      const directory = join(source.root, name), file = join(directory, "SKILL.md");
       if (source.custom) {
         try {
           await assertContained(source.anchor, directory);
@@ -225,23 +154,23 @@ async function skillActions(cli, scope, root, options) {
         continue;
       }
       for (const requirement of bundle.metadata.requires) if (!await (options.detectBinary ?? binaryOnPath)(requirement)) throw new Error(`Missing bundle requirement: ${requirement}`);
-      const destinationBase = join2(scope === "project" ? root : options.home, cli === "claude" ? ".claude" : ".agents");
+      const destinationBase = join(scope === "project" ? root : options.home, cli === "claude" ? ".claude" : ".agents");
       const destinationPin = baseFor(destinationBase, bases);
       skills.set(name, bundle.files.map((file2) => ({
         cli,
         kind: "file",
-        path: join2(destination, name, file2.path),
+        path: join(destination, name, file2.path),
         description: `Install ${name} skill bundle ${file2.path}`,
         content: file2.content,
         bundle: {
           name,
           bases,
           base: destinationPin,
-          root: join2(destination, name),
+          root: join(destination, name),
           anchor: scope === "project" ? root : options.home,
           scope,
           relative: file2.path,
-          source: { path: join2(directory, file2.path), anchor: source.anchor, canonical: sourceCanonical, sha256: file2.sha256 }
+          source: { path: join(directory, file2.path), anchor: source.anchor, canonical: sourceCanonical, sha256: file2.sha256 }
         }
       })));
     }
@@ -249,10 +178,10 @@ async function skillActions(cli, scope, root, options) {
   return [...skills.values()].flat();
 }
 async function agentTemplates(templatesDir) {
-  const dir = join2(templatesDir, "agents");
+  const dir = join(templatesDir, "agents");
   const result = [];
   for (const filename of (await readdir(dir)).filter((name) => name.endsWith(".md")).sort()) {
-    const text = await readFile(join2(dir, filename), "utf8");
+    const text = await readFile(join(dir, filename), "utf8");
     let template;
     try {
       template = parseFrontmatter(text);
@@ -271,7 +200,7 @@ async function agentTemplates(templatesDir) {
 // src/adapters/operations.ts
 import { createHash } from "crypto";
 import { access, lstat as lstat2, mkdir, readFile as readFile2, writeFile, chmod } from "fs/promises";
-import { dirname, join as join3, resolve as resolve2, sep as sep2 } from "path";
+import { dirname, join as join2, resolve, sep } from "path";
 function sha256(content) {
   return createHash("sha256").update(content).digest("hex");
 }
@@ -331,7 +260,7 @@ async function ensureParents(path, createdDirs, transaction) {
 async function applyStandaloneActions(actions, home) {
   const bundle = actions.find((action) => action.bundle)?.bundle;
   if (bundle) {
-    const { applyInstall: applyInstall2 } = await import("./installer-4QDZ2XN4.js");
+    const { applyInstall: applyInstall2 } = await import("./installer-2J3WXQNX.js");
     const manifest = await applyInstall2({ scope: bundle.scope, root: bundle.anchor, home, templatesDir: packageTemplatesDir(), notes: [], actions });
     return manifest.actions.filter((action) => actions.some((planned) => planned.path === action.path));
   }
@@ -343,7 +272,7 @@ async function applyStandaloneActions(actions, home) {
     if (before?.equals(after)) continue;
     let backup;
     if (before !== void 0) {
-      backup = join3(home, ".edu/backups", `standalone-${Date.now()}`, `${index}-${sha256(action.path)}`);
+      backup = join2(home, ".edu/backups", `standalone-${Date.now()}`, `${index}-${sha256(action.path)}`);
       await ensureParents(backup, created);
       await writeFile(backup, before);
     }
@@ -361,8 +290,8 @@ var FileTransaction = class {
   bases = /* @__PURE__ */ new Map();
   async check(path) {
     if (!this.anchors.size) return;
-    const absolute = resolve2(path);
-    const anchor = [...this.anchors, ...this.bases.keys()].filter((root) => absolute === root || absolute.startsWith(root + sep2)).sort((a, b) => b.length - a.length)[0];
+    const absolute = resolve(path);
+    const anchor = [...this.anchors, ...this.bases.keys()].filter((root) => absolute === root || absolute.startsWith(root + sep)).sort((a, b) => b.length - a.length)[0];
     if (!anchor) throw new Error(`Installer path escapes containment: ${path}`);
     await assertContained(anchor, absolute, this.bases.get(anchor));
   }
@@ -434,10 +363,10 @@ async function validateBundleAction(action, bases = []) {
   if (!action.bundle) return;
   const { root, anchor, relative, source } = action.bundle;
   portablePath(relative);
-  if (action.kind !== "file" || action.path !== join3(root, relative)) throw new Error(`Invalid bundle target: ${action.path}`);
+  if (action.kind !== "file" || action.path !== join2(root, relative)) throw new Error(`Invalid bundle target: ${action.path}`);
   const pin = action.bundle.base ?? baseFor(action.path, bases);
-  if (pin && pin.path !== anchor && pin.path !== join3(anchor, action.cli === "claude" ? ".claude" : ".agents")) throw new Error("Untrusted bundle base");
-  if (pin && pin.path !== anchor && !pin.path.startsWith(resolve2(anchor) + sep2)) throw new Error("Bundle base escapes scope");
+  if (pin && pin.path !== anchor && pin.path !== join2(anchor, action.cli === "claude" ? ".claude" : ".agents")) throw new Error("Untrusted bundle base");
+  if (pin && pin.path !== anchor && !pin.path.startsWith(resolve(anchor) + sep)) throw new Error("Bundle base escapes scope");
   await assertContained(pin?.path ?? anchor, root, pin?.canonical);
   await assertContained(pin?.path ?? anchor, action.path, pin?.canonical);
   if (source) {
@@ -468,13 +397,13 @@ description: ${JSON.stringify(agent.description)}
 tools: ${agent.tools}
 ---
 `;
-    actions.push({ cli: "claude", kind: "file", path: join4(paths.agents, `${agent.name}.md`), description: `Install ${agent.name} subagent`, content: `${header}
+    actions.push({ cli: "claude", kind: "file", path: join3(paths.agents, `${agent.name}.md`), description: `Install ${agent.name} subagent`, content: `${header}
 ${agent.prompt}
 ` });
   }
   actions.push({ cli: "claude", kind: "json-merge", path: paths.mcp, description: "Register Edu MCP server", jsonPatch: { mcpServers: { edu: { ...eduMcpLaunch(options.platform) } } } });
-  const identityPath = join4(scope === "project" ? root : options.home, ".edu/EDU.md");
-  const identity = await readGuidanceFile(identityPath).catch(() => void 0) ?? await readFile3(join4(options.templatesDir, "EDU.md"), "utf8");
+  const identityPath = join3(scope === "project" ? root : options.home, ".edu/EDU.md");
+  const identity = await readGuidanceFile(identityPath).catch(() => void 0) ?? await readFile3(join3(options.templatesDir, "EDU.md"), "utf8");
   const voice = identity.match(/\*\*Voice\.\*\*[\s\S]*?(?=\n\n|$)/)?.[0] ?? "Direct, warm, evidence-first.";
   actions.push({ cli: "claude", kind: "file", path: paths.outputStyle, description: "Install Edu output style", content: `# Edu output style
 
@@ -494,10 +423,10 @@ function createClaudeIntegration(options) {
 }
 
 // src/adapters/codex.ts
-import { dirname as dirname2, join as join5 } from "path";
+import { dirname as dirname2, join as join4 } from "path";
 function codexNotifyArgv(templatesDir, platform = process.platform, execPath = process.execPath) {
   if (platform !== "win32") return ["edu", "hook", "codex-notify"];
-  return [execPath, join5(dirname2(templatesDir), "dist", "cli.js"), "hook", "codex-notify"];
+  return [execPath, join4(dirname2(templatesDir), "dist", "cli.js"), "hook", "codex-notify"];
 }
 async function plan2(scope, root, options) {
   const paths = pathsFor("codex", scope, root, options.home, options.dirs);
@@ -561,12 +490,12 @@ function createAgyIntegration(options) {
 import { AsyncLocalStorage } from "async_hooks";
 import { mkdir as mkdir2, readFile as readFile4, rename, rm, stat, writeFile as writeFile2 } from "fs/promises";
 import { hostname } from "os";
-import { join as join6, resolve as resolve3 } from "path";
+import { join as join5, resolve as resolve2 } from "path";
 var INSTALL_LOCK_WAIT_MS = 12e4;
 var OWNERLESS_STALE_MS = 1e4;
 var held = new AsyncLocalStorage();
 function installLockPath(home) {
-  return join6(resolve3(home), ".edu-install.lock");
+  return join5(resolve2(home), ".edu-install.lock");
 }
 function alive(pid) {
   try {
@@ -578,7 +507,7 @@ function alive(pid) {
 }
 async function stale(path) {
   try {
-    const owner = await readFile4(join6(path, "owner"), "utf8").catch(() => void 0);
+    const owner = await readFile4(join5(path, "owner"), "utf8").catch(() => void 0);
     if (owner === void 0) return Date.now() - (await stat(path)).mtimeMs > OWNERLESS_STALE_MS;
     const [pid, host] = owner.trim().split(/\s+/, 2);
     if (host && host !== hostname()) return false;
@@ -615,7 +544,7 @@ async function withInstallLock(home, body, options = {}) {
     await sleep(50);
   }
   try {
-    await writeFile2(join6(path, "owner"), `${process.pid} ${hostname()}
+    await writeFile2(join5(path, "owner"), `${process.pid} ${hostname()}
 `);
     return await held.run(/* @__PURE__ */ new Set([...store ?? [], path]), body);
   } finally {
@@ -625,7 +554,7 @@ async function withInstallLock(home, body, options = {}) {
 
 // src/adapters/installer.ts
 function sharedRegistryPath(home) {
-  return join7(home, ".edu/shared-targets.json");
+  return join6(home, ".edu/shared-targets.json");
 }
 function ownDigest(kind, content) {
   const text = content.toString("utf8");
@@ -707,12 +636,12 @@ function parseStateFile(path, content) {
   }
 }
 function getManifestPath(scope, root, home) {
-  return join7(scope === "project" ? root : home, ".edu/manifest.json");
+  return join6(scope === "project" ? root : home, ".edu/manifest.json");
 }
 async function planInstall(options) {
-  const root = resolve4(options.root);
-  const home = resolve4(options.home ?? homedir());
-  const templatesDir = resolve4(options.templatesDir ?? packageTemplatesDir());
+  const root = resolve3(options.root);
+  const home = resolve3(options.home ?? homedir());
+  const templatesDir = resolve3(options.templatesDir ?? packageTemplatesDir());
   const clis = options.clis === "all" ? [...CLI_IDS] : [...new Set(options.clis)];
   for (const cli of clis) if (!CLI_IDS.includes(cli)) throw new Error(`Unknown CLI: ${cli}`);
   const notes = clis.includes("agy") ? ["agy MCP: manual step"] : [];
@@ -768,14 +697,14 @@ function publicAction(action, after, backup, shared = false, hash = sha256(after
 }
 var BACKUP_IGNORE = "*\n";
 async function ignoreBackups(dir, createdDirs, transaction) {
-  const path = join7(dir, ".gitignore");
+  const path = join6(dir, ".gitignore");
   await ensureParents(path, createdDirs, transaction);
   if (!await readTarget(path)) await transaction.write(path, BACKUP_IGNORE);
 }
 async function dropBackupIgnore(dir, transaction) {
   const entries = await readdir2(dir).catch(() => void 0);
-  if (entries?.length === 1 && entries[0] === ".gitignore" && (await readTarget(join7(dir, ".gitignore")))?.toString("utf8") === BACKUP_IGNORE) {
-    await transaction.remove(join7(dir, ".gitignore"));
+  if (entries?.length === 1 && entries[0] === ".gitignore" && (await readTarget(join6(dir, ".gitignore")))?.toString("utf8") === BACKUP_IGNORE) {
+    await transaction.remove(join6(dir, ".gitignore"));
   }
 }
 async function ownerAction(owners, path) {
@@ -802,8 +731,8 @@ async function applyInstall(plan6, options = {}) {
 }
 async function applyPreparedInstall(plan6, transaction, explicitManifest) {
   const manifestPath = explicitManifest ?? getManifestPath(plan6.scope, plan6.root, plan6.home);
-  transaction.anchors.add(resolve4(plan6.root));
-  transaction.anchors.add(resolve4(plan6.home));
+  transaction.anchors.add(resolve3(plan6.root));
+  transaction.anchors.add(resolve3(plan6.home));
   const dirs = plan6.dirs ?? installDirs(plan6.home);
   const sharedPaths = new Set(sharedTargetPaths(plan6.home, dirs));
   const isSharedTarget = (path) => sharedPaths.has(path);
@@ -891,8 +820,8 @@ async function applyPreparedInstall(plan6, transaction, explicitManifest) {
       if (!target) {
         let backup2;
         if (prior?.backup || before) {
-          const backups = join7(plan6.home, ".edu/shared-backups");
-          backup2 = join7(backups, `${backupStamp}-${index}-${basename(action.path)}`);
+          const backups = join6(plan6.home, ".edu/shared-backups");
+          backup2 = join6(backups, `${backupStamp}-${index}-${basename(action.path)}`);
           await ensureParents(backup2, shared.createdDirs, transaction);
           await ignoreBackups(backups, shared.createdDirs, transaction);
           if (prior?.backup) {
@@ -927,8 +856,8 @@ async function applyPreparedInstall(plan6, transaction, explicitManifest) {
     }
     let backup = prior?.backup;
     if (before && !prior) {
-      const backups = join7(dirname3(manifestPath), "backups");
-      backup = join7(backups, backupStamp, `${index}-${basename(action.path)}`);
+      const backups = join6(dirname3(manifestPath), "backups");
+      backup = join6(backups, backupStamp, `${index}-${basename(action.path)}`);
       await ensureParents(backup, createdDirs, transaction);
       await ignoreBackups(backups, createdDirs, transaction);
       await transaction.write(backup, before);
@@ -1067,7 +996,7 @@ async function uninstallPrepared(manifest, manifestPath, force, transaction) {
     await saveSharedRegistry(manifest.home, shared, transaction);
     for (const backup of sharedBackups) await removeIfPresent(backup);
   }
-  const backupRoots = /* @__PURE__ */ new Set([join7(dirname3(manifestPath), "backups"), ...registryEmptied ? [join7(manifest.home, ".edu/shared-backups")] : []]);
+  const backupRoots = /* @__PURE__ */ new Set([join6(dirname3(manifestPath), "backups"), ...registryEmptied ? [join6(manifest.home, ".edu/shared-backups")] : []]);
   const dirs = [.../* @__PURE__ */ new Set([...manifest.createdDirs ?? [], ...registryEmptied ? shared.createdDirs : []])].sort((a, b) => b.length - a.length);
   for (const dir of dirs) {
     if (backupRoots.has(dir)) await dropBackupIgnore(dir, transaction);
@@ -1129,12 +1058,6 @@ function isEmptyJson(value) {
 }
 
 export {
-  hostConfigDirs,
-  installDirs,
-  pathsFor,
-  pinConfiguredBases,
-  nativePath,
-  samePath,
   instructionActions,
   skillActions,
   createCodexIntegration,
@@ -1154,4 +1077,4 @@ export {
   validateBundleAction,
   createClaudeIntegration
 };
-//# sourceMappingURL=chunk-AGCAR22E.js.map
+//# sourceMappingURL=chunk-H4XPUEJG.js.map

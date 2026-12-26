@@ -5,13 +5,14 @@ import {
 import {
   FileTransaction,
   applyInstall
-} from "./chunk-AGCAR22E.js";
+} from "./chunk-H4XPUEJG.js";
+import "./chunk-JDKSN576.js";
+import "./chunk-BIXUCKST.js";
+import "./chunk-KIXXX7TO.js";
 import {
   ProposalBundleSchema,
   validateSkillBundle
 } from "./chunk-6VKNJRFI.js";
-import "./chunk-JDKSN576.js";
-import "./chunk-BIXUCKST.js";
 import "./chunk-AINX4RRX.js";
 import {
   consolidatePending,
@@ -145,4 +146,4 @@ export {
   reflect,
   rejectProposal
 };
-//# sourceMappingURL=reflect-R75TRYJ4.js.map
+//# sourceMappingURL=reflect-6C2ORPVF.js.map

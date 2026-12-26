@@ -2,14 +2,14 @@ import {
   t
 } from "./chunk-RRYWWZZB.js";
 import {
-  detectTheme,
-  getGlyphs
-} from "./chunk-IK4YS5DS.js";
-import {
   exists,
   globalHome,
   resolveGlobals
 } from "./chunk-EJNODNER.js";
+import {
+  detectTheme,
+  getGlyphs
+} from "./chunk-IK4YS5DS.js";
 import {
   loadSessionProfile
 } from "./chunk-D4XEW6AN.js";
@@ -113,7 +113,7 @@ function registerSetup(program, ctx) {
         clis = await ctx.detectClis();
         if (!clis.length) throw new Error(t(g.lang, "install.noCli"));
       }
-      const { planInstall, describePlan, applyInstall, getManifestPath } = await import("./adapters-RNZTZ5F5.js");
+      const { planInstall, describePlan, applyInstall, getManifestPath } = await import("./adapters-SGOSUG5T.js");
       const plan = await planInstall({ clis, scope, root: g.cwd, home: ctx.home, templatesDir: packageTemplatesDir(), env: ctx.env });
       const json = g.json || opts.json;
       if (json && opts.dryRun) {
@@ -156,7 +156,7 @@ function registerSetup(program, ctx) {
       const brainRoot = globalHome(ctx);
       let purgeBrain = false;
       if (opts.purgeBrain) {
-        const { assertPurgeableBrain } = await import("./uninstall-C2T37SHW.js");
+        const { assertPurgeableBrain } = await import("./uninstall-TCDUXBRZ.js");
         if (await exists(join(brainRoot, "EDU.md"))) {
           await assertPurgeableBrain(brainRoot, ctx.home);
           const question = es ? `\xBFBorrar el cerebro ${brainRoot} con todas sus notas? Esto no se puede deshacer.` : `Delete the brain ${brainRoot} and all its notes? This cannot be undone.`;
@@ -166,7 +166,7 @@ function registerSetup(program, ctx) {
           if (!purgeBrain) ctx.out(es ? "El cerebro se conserva." : "Keeping the brain.");
         }
       }
-      const { uninstallEdu } = await import("./uninstall-C2T37SHW.js");
+      const { uninstallEdu } = await import("./uninstall-TCDUXBRZ.js");
       const profile = await loadSessionProfile({ env: { ...ctx.env, EDU_HOME: brainRoot } });
       const report = await uninstallEdu({ home: ctx.home, cwd: g.cwd, brainRoot, scope, force: Boolean(opts.force), purgeBrain, profileId: profile.id });
       if (g.json) {
@@ -191,7 +191,7 @@ function promptFor(cli, lang) {
 }
 async function runPluginSetup(ctx, g, options = {}) {
   const [{ applySetup, planSetup }, { formatHostTable, hostRows }, { binaryOnPath }] = await Promise.all([
-    import("./setup-JAPZBXFI.js"),
+    import("./setup-EPOIUHU2.js"),
     import("./report-72LHBOJ6.js"),
     import("./platform-S25BWZ6L.js")
   ]);
@@ -250,7 +250,7 @@ function registerPluginSetup(program, ctx) {
   }));
 }
 async function shouldRunFirstSetup(ctx) {
-  const { needsFirstRunSetup } = await import("./setup-JAPZBXFI.js");
+  const { needsFirstRunSetup } = await import("./setup-EPOIUHU2.js");
   return needsFirstRunSetup(globalHome(ctx));
 }
 
@@ -267,4 +267,4 @@ export {
   registerPluginSetup,
   shouldRunFirstSetup
 };
-//# sourceMappingURL=chunk-CNDLIZT4.js.map
+//# sourceMappingURL=chunk-VUCHGFPS.js.map
