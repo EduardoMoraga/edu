@@ -5,6 +5,19 @@ All notable changes to Edu (`edu-agent`) are listed here. The format follows
 [Semantic Versioning](https://semver.org/). Entries before 6.0 are short summaries of the release
 commits and of each version's README.
 
+## [8.0.1] - 2026-12-26
+
+### Fixed
+
+- **One Edu MCP server in Claude Code and Antigravity.** `edu setup` and plugin installs could leave
+  Edu registered twice, once by the plugin's own MCP declaration and once in the host's user-level
+  MCP config. Setup now reconciles both: when the user-level config already registers `edu`, the
+  plugin declaration is moved aside into `<brain>/backups/plugin-mcp-dedupe/`, and the user-level
+  registration stays with its profile pin. When there is no user-level registration, the plugin
+  declaration is the one Edu server; it is restored if an earlier run moved it aside, and pinned
+  with `--home` and `--profile` when the bound profile is not the default personal home. A Windows
+  upgrade no longer fails when the Claude plugin MCP file was moved aside. (#57)
+
 ## [8.0.0] - 2026-12-25
 
 Edu v8: one portable brain for every agent and every machine. The same Markdown vault is served
