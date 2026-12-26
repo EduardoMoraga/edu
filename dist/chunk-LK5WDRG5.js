@@ -11,7 +11,7 @@ import {
   registerPluginSetup,
   registerSetup,
   statusLine
-} from "./chunk-CNDLIZT4.js";
+} from "./chunk-VUCHGFPS.js";
 import {
   t,
   uiLang
@@ -29,19 +29,13 @@ import {
   sessionEnd,
   sessionStart,
   workspaceBrief
-} from "./chunk-YN7L7UPN.js";
+} from "./chunk-EU43FPXP.js";
 import {
   statuslineText
-} from "./chunk-2YHLWZCS.js";
+} from "./chunk-KMKQWENZ.js";
 import {
   parseWriteFolders
 } from "./chunk-B44GPNM5.js";
-import {
-  detectTheme,
-  formatTokens,
-  getGlyphs,
-  renderBanner
-} from "./chunk-IK4YS5DS.js";
 import {
   announcePresence,
   exists,
@@ -52,6 +46,12 @@ import {
   resolveGlobals,
   sessionEnv
 } from "./chunk-EJNODNER.js";
+import {
+  detectTheme,
+  formatTokens,
+  getGlyphs,
+  renderBanner
+} from "./chunk-IK4YS5DS.js";
 import {
   listPresence,
   touchPresence
@@ -206,7 +206,7 @@ function registerBench(program, ctx) {
       report.retrieval = await runRetrievalBench(options);
     }
     if (!suite || suite === "context") {
-      const { runContextBench } = await import("./bench-context-7VY46OBJ.js");
+      const { runContextBench } = await import("./bench-context-QNVPCXX4.js");
       report.context = await runContextBench();
     }
     await emit(report, [
@@ -1247,7 +1247,7 @@ function registerDoctor(program, ctx) {
         { readSyncState },
         { checkCorrections }
       ] = await Promise.all([
-        import("./diagnose-P52IZ5KP.js"),
+        import("./diagnose-RTCPGYPO.js"),
         import("./profiles-7LRWGUZQ.js"),
         import("./link-B6LOVKLP.js"),
         import("./sync-C2YVZU7J.js"),
@@ -1835,14 +1835,14 @@ function registerIntegrations(program, ctx) {
   hook.command("guard-delete").description("deny direct recursive deletes of protected paths in a shell tool call").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "guard-delete", async () => {
-      const { guardDelete } = await import("./quality-hooks-H7WZOH2W.js");
+      const { guardDelete } = await import("./quality-hooks-ZBPDAHRM.js");
       await guardDelete(ctx, g.cwd, opts.host);
     });
   });
   hook.command("format-typecheck").description("run a trusted project\u2019s npm formatter and typecheck scripts at Stop").addOption(new Option("--host <host>").choices([...QUALITY_HOSTS]).default("claude")).action(async (opts, cmd) => {
     const g = resolveGlobals(ctx, cmd.optsWithGlobals());
     await safeHook(ctx, "format-typecheck", async () => {
-      const { formatTypecheck } = await import("./quality-hooks-H7WZOH2W.js");
+      const { formatTypecheck } = await import("./quality-hooks-ZBPDAHRM.js");
       await formatTypecheck(ctx, g.cwd, opts.host);
     });
   });
@@ -1908,7 +1908,7 @@ function registerLearn(program, ctx) {
       if (!available.length) throw new Error(t(g.lang, "reflect.noCli"));
       const config = await effectiveConfig(ws.primary.root, available);
       const cli = available.includes(config.defaultCli) ? config.defaultCli : available[0];
-      const [{ reflect }, { createEngine }] = await Promise.all([import("./reflect-R75TRYJ4.js"), import("./engine-OAKPCQFQ.js")]);
+      const [{ reflect }, { createEngine }] = await Promise.all([import("./reflect-6C2ORPVF.js"), import("./engine-OAKPCQFQ.js")]);
       const report = await reflect({ brain: ws.brain, engine: createEngine(cli), since: opts.since ?? "7d", brainRoot: ws.primary.root });
       if (g.json || opts.json) return printJson(ctx, report);
       if (report.message) return ctx.out(report.message);
@@ -1926,7 +1926,7 @@ function registerLearn(program, ctx) {
   proposals.command("list").description("proposals waiting for a decision").option("--json", "machine-readable output").action(
     action(ctx, async ({ g, opts }) => {
       const ws = await openWorkspace(ctx, g.cwd);
-      const { listProposals } = await import("./reflect-R75TRYJ4.js");
+      const { listProposals } = await import("./reflect-6C2ORPVF.js");
       const items = (await listProposals(ws.brain, ws.primary.root)).filter((p) => p.status === "proposed");
       if (g.json || opts.json) return printJson(ctx, items);
       if (!items.length) return ctx.out(t(g.lang, "proposals.empty"));
@@ -1936,7 +1936,7 @@ function registerLearn(program, ctx) {
   proposals.command("accept").description("apply a proposal").argument("<id>", "proposal id").action(
     action(ctx, async ({ g }, id) => {
       const ws = await openWorkspace(ctx, g.cwd);
-      const { acceptProposal } = await import("./reflect-R75TRYJ4.js");
+      const { acceptProposal } = await import("./reflect-6C2ORPVF.js");
       const accepted = await acceptProposal(ws.brain, id ?? "", ws.primary.root);
       ctx.out(t(g.lang, "proposals.accepted", { id: accepted.id, path: accepted.path }));
     })
@@ -1944,7 +1944,7 @@ function registerLearn(program, ctx) {
   proposals.command("reject").description("discard a proposal").argument("<id>", "proposal id").action(
     action(ctx, async ({ g }, id) => {
       const ws = await openWorkspace(ctx, g.cwd);
-      const { rejectProposal } = await import("./reflect-R75TRYJ4.js");
+      const { rejectProposal } = await import("./reflect-6C2ORPVF.js");
       await rejectProposal(ws.brain, id ?? "", ws.primary.root);
       ctx.out(t(g.lang, "proposals.rejected", { id: id ?? "" }));
     })
@@ -2223,7 +2223,7 @@ function registerWatch(program, ctx) {
         }))
       };
       const id = jobId?.trim() || void 0;
-      const { watchInTui, watchPlain } = await import("./watch-RZAPM4OV.js");
+      const { watchInTui, watchPlain } = await import("./watch-NDUCIJBO.js");
       if (!ctx.isTTY) return watchPlain(ctx, { source, jobId: id, lang: g.lang });
       const { cliDispatch, selfRunner } = await import("./commands-TSE7NXKM.js");
       const explicitLang = cmd.optsWithGlobals().lang !== void 0;
@@ -2251,7 +2251,7 @@ function printPlain(ctx, events) {
   }
 }
 async function openHome(ctx, g) {
-  const { shouldRunFirstSetup, runPluginSetup } = await import("./plugins-CEGSDNQE.js");
+  const { shouldRunFirstSetup, runPluginSetup } = await import("./plugins-K6XSBHHR.js");
   if (await shouldRunFirstSetup(ctx)) {
     await runPluginSetup(ctx, g);
     return;
@@ -2264,7 +2264,7 @@ async function openHome(ctx, g) {
   ctx.out(t(g.lang, "home.brain", { total: stats.total, lessons: lessonCount(stats.byStatus) }));
   ctx.out(clis.length ? t(g.lang, "home.clis", { clis: clis.join(", ") }) : t(g.lang, "home.noClis"));
   ctx.out(t(g.lang, "home.hint"));
-  const { runHome } = await import("./live-HCYPBOFM.js");
+  const { runHome } = await import("./live-K77DFI25.js");
   await runHome(ctx, { cwd: g.cwd, lang: g.lang, name });
 }
 function modeFrom(opts) {
@@ -2310,7 +2310,7 @@ function registerLive(program, ctx) {
       }
       if (ctx.isTTY) {
         const ws = await openWorkspace(ctx, g.cwd);
-        const { runInTui } = await import("./live-HCYPBOFM.js");
+        const { runInTui } = await import("./live-K77DFI25.js");
         const result = await runInTui(ctx, { goal: text, cwd: g.cwd, lang: g.lang, mode, harnessLevel, cli, playbook: opts.playbook, autoApprove: Boolean(opts.yes), allowUnregisteredChecks: Boolean(opts.allowUnregisteredChecks), name: await identityName(ws.primary.root) });
         if (result) ctx.out(t(g.lang, "run.done", { status: t(g.lang, result.ok ? "run.ok" : "run.failed"), summary: result.summary }));
         if (!result?.ok) ctx.setExitCode(1);
@@ -2331,7 +2331,7 @@ function registerLive(program, ctx) {
       const run = await loadRun(opts.replay);
       for (const issue of run.issues) ctx.err(`${opts.replay}:${issue.line}: ${issue.message} (skipped)`);
       if (!ctx.isTTY) return printPlain(ctx, run.events);
-      const { playInTui } = await import("./live-HCYPBOFM.js");
+      const { playInTui } = await import("./live-K77DFI25.js");
       await playInTui(timedEvents(run.events, { speed, maxDelayMs: 2e3 }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2346,7 +2346,7 @@ function registerLive(program, ctx) {
         ctx.out(t(g.lang, "demo.plain"));
         return printPlain(ctx, events);
       }
-      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-HCYPBOFM.js")]);
+      const [{ timedEvents }, { playInTui }] = await Promise.all([import("./replay-MTGKHMKG.js"), import("./live-K77DFI25.js")]);
       await playInTui(timedEvents(events, { speed }), "Edu", uiLang(g.lang, ctx.env));
     })
   );
@@ -2730,4 +2730,4 @@ function createProgram(overrides = {}, options = {}) {
 export {
   createProgram
 };
-//# sourceMappingURL=chunk-2O3BTKUW.js.map
+//# sourceMappingURL=chunk-LK5WDRG5.js.map

@@ -7,11 +7,9 @@ import {
   createPiIntegration,
   describePlan,
   getManifestPath,
-  pathsFor,
   planInstall,
   uninstall
-} from "./chunk-AGCAR22E.js";
-import "./chunk-6VKNJRFI.js";
+} from "./chunk-H4XPUEJG.js";
 import {
   mergeJson,
   mergeToml,
@@ -22,6 +20,10 @@ import {
   removeManagedBlock,
   upsertManagedBlock
 } from "./chunk-BIXUCKST.js";
+import {
+  pathsFor
+} from "./chunk-KIXXX7TO.js";
+import "./chunk-6VKNJRFI.js";
 import "./chunk-AINX4RRX.js";
 import "./chunk-R37WVHIK.js";
 import "./chunk-I5GLGCYA.js";
@@ -48,4 +50,4 @@ export {
   unmergeToml,
   upsertManagedBlock
 };
-//# sourceMappingURL=adapters-RNZTZ5F5.js.map
+//# sourceMappingURL=adapters-SGOSUG5T.js.map

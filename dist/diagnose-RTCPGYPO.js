@@ -1,16 +1,18 @@
 import {
   getManifestPath,
-  hostConfigDirs,
   isActionIntact,
-  readTarget,
-  samePath
-} from "./chunk-AGCAR22E.js";
-import "./chunk-6VKNJRFI.js";
+  readTarget
+} from "./chunk-H4XPUEJG.js";
 import {
   hasTopLevelTomlKey,
   tomlEnabledTables
 } from "./chunk-JDKSN576.js";
 import "./chunk-BIXUCKST.js";
+import {
+  hostConfigDirs,
+  samePath
+} from "./chunk-KIXXX7TO.js";
+import "./chunk-6VKNJRFI.js";
 import "./chunk-AINX4RRX.js";
 import "./chunk-R37WVHIK.js";
 import {
@@ -220,4 +222,4 @@ export {
   installProblems,
   quarantineProblem
 };
-//# sourceMappingURL=diagnose-P52IZ5KP.js.map
+//# sourceMappingURL=diagnose-RTCPGYPO.js.map

@@ -300,7 +300,9 @@ async function localizeUpgradeSources(plan: SetupPlan, options: ApplySetupOption
     const text = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
     const windows = text(shapes(eduMcpLaunch('win32'))[0]);
     const known = new Set([...shapes(eduMcpLaunch('linux')), ...shapes(eduMcpLaunch('win32'))].map(text));
-    if (!before || !known.has(before.toString('utf8'))) throw new Error(`Manual conflict: custom candidate MCP ${path}`);
+    // A missing declaration was moved aside by the duplicate-MCP reconciliation: nothing to localize.
+    if (!before) continue;
+    if (!known.has(before.toString('utf8'))) throw new Error(`Manual conflict: custom candidate MCP ${path}`);
     if (before.toString('utf8') !== windows) changed.push(path);
   }
   if (!changed.length) return;
@@ -469,6 +471,13 @@ async function prepareUpgrade(plan: SetupPlan, options: ApplySetupOptions, brain
   return { installed: [], fallback: previous?.fallback ?? [], alreadyInstalled: [...new Set([...plan.alreadyInstalled, ...(previous?.native ?? [])])], failed: [], upgraded: true, ...(notes.length ? { notes } : {}), ...(deferred.length && options.addNew ? { deferred } : {}) };
 }
 
+/** Setup must leave one Edu MCP server per host: see plugin-mcp-dedupe.ts. */
+async function withPluginMcpReconcile<T extends SetupReport>(report: T, plan: SetupPlan, options: ApplySetupOptions, brainRoot: string): Promise<T> {
+  const { reconcilePluginMcp } = await import('./plugin-mcp-dedupe.js');
+  const { notes } = await reconcilePluginMcp({ home: plan.home, packageRoot: plan.packageRoot, env: options.env ?? process.env, brainRoot });
+  return notes.length ? { ...report, notes: [...(report.notes ?? []), ...notes] } : report;
+}
+
 export async function applySetup(plan: SetupPlan, options: ApplySetupOptions = {}): Promise<SetupReport> {
   return withInstallLock(plan.home, () => applySetupLocked(plan, options));
 }
@@ -476,18 +485,19 @@ export async function applySetup(plan: SetupPlan, options: ApplySetupOptions = {
 async function applySetupLocked(plan: SetupPlan, options: ApplySetupOptions): Promise<SetupReport> {
   const brainRoot = resolve(options.brainRoot ?? process.env.EDU_HOME ?? join(plan.home, '.edu'));
   const upgraded = await prepareUpgrade(plan, options, brainRoot);
-  if (upgraded && !upgraded.deferred?.length) return upgraded;
+  if (upgraded && !upgraded.deferred?.length) return withPluginMcpReconcile(upgraded, plan, options, brainRoot);
   if (upgraded) {
     // Explicitly requested new hosts on an existing installation: a fresh setup of only those hosts.
     const added = new Set(upgraded.deferred);
     const fresh = await applyFreshSetup({ ...plan, clis: plan.clis.filter(cli => added.has(cli)), commands: plan.commands.filter(c => added.has(c.cli)), fallback: plan.fallback.filter(cli => added.has(cli)), alreadyInstalled: plan.alreadyInstalled.filter(cli => added.has(cli)) }, options, brainRoot);
-    return {
+    const merged = {
       installed: fresh.installed, fallback: [...new Set([...upgraded.fallback, ...fresh.fallback])],
       alreadyInstalled: [...new Set([...upgraded.alreadyInstalled, ...fresh.alreadyInstalled])], failed: fresh.failed, upgraded: true,
       ...(upgraded.notes?.length || fresh.notes?.length ? { notes: [...(upgraded.notes ?? []), ...(fresh.notes ?? [])] } : {}),
     };
+    return withPluginMcpReconcile(merged, plan, options, brainRoot);
   }
-  return applyFreshSetup(plan, options, brainRoot);
+  return withPluginMcpReconcile(await applyFreshSetup(plan, options, brainRoot), plan, options, brainRoot);
 }
 
 async function applyFreshSetup(plan: SetupPlan, options: ApplySetupOptions, brainRoot: string): Promise<SetupReport> {

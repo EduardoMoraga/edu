@@ -11,20 +11,15 @@ import {
 import {
   applyInstall,
   getManifestPath,
-  hostConfigDirs,
-  installDirs,
   instructionActions,
-  nativePath,
-  pinConfiguredBases,
   planInstall,
   readTarget,
-  samePath,
   sha256,
   skillActions,
   uninstall,
   validateBundleAction,
   withInstallLock
-} from "./chunk-AGCAR22E.js";
+} from "./chunk-H4XPUEJG.js";
 import {
   UNION
 } from "./chunk-JDKSN576.js";
@@ -32,6 +27,13 @@ import {
   removeManagedBlock,
   upsertManagedBlock
 } from "./chunk-BIXUCKST.js";
+import {
+  hostConfigDirs,
+  installDirs,
+  nativePath,
+  pinConfiguredBases,
+  samePath
+} from "./chunk-KIXXX7TO.js";
 import {
   retryFs
 } from "./chunk-AINX4RRX.js";
@@ -948,7 +950,8 @@ async function localizeUpgradeSources(plan, options, brainRoot, native) {
 `;
     const windows = text(shapes(eduMcpLaunch("win32"))[0]);
     const known = new Set([...shapes(eduMcpLaunch("linux")), ...shapes(eduMcpLaunch("win32"))].map(text));
-    if (!before || !known.has(before.toString("utf8"))) throw new Error(`Manual conflict: custom candidate MCP ${path}`);
+    if (!before) continue;
+    if (!known.has(before.toString("utf8"))) throw new Error(`Manual conflict: custom candidate MCP ${path}`);
     if (before.toString("utf8") !== windows) changed.push(path);
   }
   if (!changed.length) return;
@@ -1107,17 +1110,22 @@ async function prepareUpgrade(plan, options, brainRoot) {
   if (deferred.length && !options.addNew) notes.push(`New CLI detected but not set up during this upgrade: ${deferred.join(", ")}. Add it with: edu setup --yes --cli ${deferred.join(",")}`);
   return { installed: [], fallback: previous?.fallback ?? [], alreadyInstalled: [.../* @__PURE__ */ new Set([...plan.alreadyInstalled, ...previous?.native ?? []])], failed: [], upgraded: true, ...notes.length ? { notes } : {}, ...deferred.length && options.addNew ? { deferred } : {} };
 }
+async function withPluginMcpReconcile(report, plan, options, brainRoot) {
+  const { reconcilePluginMcp } = await import("./plugin-mcp-dedupe-XUWYQ66R.js");
+  const { notes } = await reconcilePluginMcp({ home: plan.home, packageRoot: plan.packageRoot, env: options.env ?? process.env, brainRoot });
+  return notes.length ? { ...report, notes: [...report.notes ?? [], ...notes] } : report;
+}
 async function applySetup(plan, options = {}) {
   return withInstallLock(plan.home, () => applySetupLocked(plan, options));
 }
 async function applySetupLocked(plan, options) {
   const brainRoot = resolve2(options.brainRoot ?? process.env.EDU_HOME ?? join7(plan.home, ".edu"));
   const upgraded = await prepareUpgrade(plan, options, brainRoot);
-  if (upgraded && !upgraded.deferred?.length) return upgraded;
+  if (upgraded && !upgraded.deferred?.length) return withPluginMcpReconcile(upgraded, plan, options, brainRoot);
   if (upgraded) {
     const added = new Set(upgraded.deferred);
     const fresh = await applyFreshSetup({ ...plan, clis: plan.clis.filter((cli) => added.has(cli)), commands: plan.commands.filter((c) => added.has(c.cli)), fallback: plan.fallback.filter((cli) => added.has(cli)), alreadyInstalled: plan.alreadyInstalled.filter((cli) => added.has(cli)) }, options, brainRoot);
-    return {
+    const merged = {
       installed: fresh.installed,
       fallback: [.../* @__PURE__ */ new Set([...upgraded.fallback, ...fresh.fallback])],
       alreadyInstalled: [.../* @__PURE__ */ new Set([...upgraded.alreadyInstalled, ...fresh.alreadyInstalled])],
@@ -1125,8 +1133,9 @@ async function applySetupLocked(plan, options) {
       upgraded: true,
       ...upgraded.notes?.length || fresh.notes?.length ? { notes: [...upgraded.notes ?? [], ...fresh.notes ?? []] } : {}
     };
+    return withPluginMcpReconcile(merged, plan, options, brainRoot);
   }
-  return applyFreshSetup(plan, options, brainRoot);
+  return withPluginMcpReconcile(await applyFreshSetup(plan, options, brainRoot), plan, options, brainRoot);
 }
 async function applyFreshSetup(plan, options, brainRoot) {
   const runner = options.runner ?? plan.runner ?? defaultRunner;
@@ -1315,4 +1324,4 @@ export {
   uninstallSetup,
   needsFirstRunSetup
 };
-//# sourceMappingURL=chunk-BA3PC7RR.js.map
+//# sourceMappingURL=chunk-5MTLRMOV.js.map

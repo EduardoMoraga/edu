@@ -6,14 +6,15 @@ import {
   planSetup,
   setupManifestPath,
   uninstallSetup
-} from "./chunk-BA3PC7RR.js";
+} from "./chunk-5MTLRMOV.js";
 import "./chunk-EDMXEUGB.js";
 import "./chunk-UGTUDZYT.js";
 import "./chunk-3VXEVLMB.js";
-import "./chunk-AGCAR22E.js";
-import "./chunk-6VKNJRFI.js";
+import "./chunk-H4XPUEJG.js";
 import "./chunk-JDKSN576.js";
 import "./chunk-BIXUCKST.js";
+import "./chunk-KIXXX7TO.js";
+import "./chunk-6VKNJRFI.js";
 import "./chunk-AINX4RRX.js";
 import "./chunk-VM2K73ZW.js";
 import "./chunk-CPWCBBSN.js";
@@ -45,4 +46,4 @@ export {
   setupManifestPath,
   uninstallSetup
 };
-//# sourceMappingURL=setup-JAPZBXFI.js.map
+//# sourceMappingURL=setup-EPOIUHU2.js.map
