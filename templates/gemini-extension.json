@@ -1,6 +1,6 @@
 {
   "name": "edu",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "description": "Edu — a portable Markdown second brain over MCP with native skills for Gemini CLI.",
   "contextFileName": "EDU.md",
   "mcpServers": {
